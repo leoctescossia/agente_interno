@@ -1,0 +1,68 @@
+# Ambiente de desenvolvimento do Núcleo Ane.
+# Funciona com `podman compose` e `docker compose`.
+#   podman compose up -d postgres redis      → só a infraestrutura (para rodar PHP e testes no host)
+#   podman compose up -d                     → tudo (app, horizon, scheduler)
+name: ane-nucleo
+
+x-app: &app
+  build:
+    context: .
+    dockerfile: docker/Dockerfile
+  image: localhost/ane-nucleo-app:dev
+  env_file: .env
+  environment:
+    DB_HOST: postgres
+    DB_PORT: 5432
+    REDIS_HOST: redis
+    REDIS_PORT: 6379
+  volumes:
+    - .:/var/www/html:z
+  depends_on:
+    postgres: { condition: service_healthy }
+    redis: { condition: service_healthy }
+
+services:
+  postgres:
+    image: docker.io/pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: ane
+      POSTGRES_PASSWORD: ane
+      POSTGRES_DB: ane
+    ports: ["127.0.0.1:55432:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro,z
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ane -d ane"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: docker.io/library/redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports: ["127.0.0.1:56379:6379"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  app:
+    <<: *app
+    command: ["php", "artisan", "serve", "--host=0.0.0.0", "--port=8080"]
+    ports: ["127.0.0.1:8080:8080"]
+
+  horizon:
+    <<: *app
+    command: ["php", "artisan", "horizon"]
+
+  scheduler:
+    <<: *app
+    command: ["php", "artisan", "schedule:work"]
+
+volumes:
+  pgdata:
+  redisdata:

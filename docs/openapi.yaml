@@ -1,0 +1,679 @@
+openapi: 3.1.0
+info:
+  title: Núcleo de IA da Ane
+  version: 1.0.0-draft
+  summary: Recebe mensagens e anexos, processa com a agente Ane e devolve as respostas por callback.
+  description: |
+    Contrato da API v1 do núcleo de IA da Ane (Fase 0, proposta).
+
+    ## Fluxo de uso
+    1. `POST /api/v1/messages` → `202 Accepted` com o recurso da mensagem (`status: queued`).
+    2. O núcleo agrupa mensagens seguidas da mesma conversa (debounce), processa um **turno** e
+       entrega a resposta pelo webhook `responseReady` (callback assinado).
+    3. Alternativa síncrona: `GET /api/v1/messages/{id}?wait=20` faz long-poll até a resposta ficar pronta.
+
+    ## Autenticação
+    Chave de API por cliente no cabeçalho `Authorization: Bearer ane_live_<prefixo>_<segredo>`.
+
+    ## Idempotência
+    `message_id` (do chamador) é a chave de idempotência por tenant. Reenviar o mesmo payload devolve
+    `200` com o mesmo recurso; reenviar o mesmo `message_id` com conteúdo diferente devolve `409`.
+
+    ## Erros
+    Todas as respostas de erro usam `application/problem+json` (RFC 9457) com um `code` estável.
+
+    ## Rate limit
+    Cabeçalhos `RateLimit-Limit`, `RateLimit-Remaining` e `RateLimit-Reset` em todas as respostas autenticadas.
+
+    ## Rastreamento
+    Toda resposta traz `X-Request-Id`. O chamador pode enviar o próprio `X-Request-Id`.
+servers:
+  - url: https://ane.example.com
+    description: Produção (URL a definir)
+  - url: http://localhost:8080
+    description: Desenvolvimento local
+security:
+  - apiKey: []
+tags:
+  - name: Mensagens
+  - name: Conversas
+  - name: Utilitários
+  - name: Saúde
+
+paths:
+  /api/v1/messages:
+    post:
+      tags: [Mensagens]
+      operationId: createMessage
+      summary: Enviar mensagem do cliente (texto e/ou anexos)
+      description: |
+        Registra a mensagem e agenda o processamento. A resposta da Ane **não** vem neste request.
+
+        Anexos podem vir por URL temporária (JSON) ou como arquivo (multipart). No multipart, o campo
+        `payload` traz o JSON da mensagem e cada arquivo vai no campo `files[<attachment id>]`, com o
+        mesmo `id` declarado em `payload.attachments[]` (sem `url`).
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MessageInput'
+            examples:
+              texto:
+                summary: Só texto
+                value:
+                  message_id: ext-123
+                  conversation_key: conta1:+5584999990000
+                  timestamp: '2026-11-16T10:00:00-03:00'
+                  text: Oi, quero saber mais
+              comAnexo:
+                summary: Texto com anexo por URL
+                value:
+                  message_id: ext-124
+                  conversation_key: conta1:+5584999990000
+                  timestamp: '2026-11-16T10:00:05-03:00'
+                  text: segue minha conta de luz
+                  attachments:
+                    - id: a1
+                      kind: image
+                      mime: image/jpeg
+                      filename: foto.jpg
+                      size: 183422
+                      url: https://files.example.com/tmp/abc
+                      expires_at: '2026-11-16T11:00:00Z'
+          multipart/form-data:
+            schema:
+              type: object
+              required: [payload]
+              properties:
+                payload:
+                  description: JSON de `MessageInput` serializado.
+                  type: string
+                  contentMediaType: application/json
+                files:
+                  type: object
+                  description: 'Mapa `files[<attachment id>]` → arquivo binário.'
+                  additionalProperties:
+                    type: string
+                    contentMediaType: application/octet-stream
+      responses:
+        '202':
+          description: Mensagem aceita e enfileirada.
+          headers:
+            Location:
+              schema: { type: string }
+              description: URL do recurso da mensagem.
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Message' }
+              example:
+                id: 0193a1b2-7c4d-7e8f-9a0b-1c2d3e4f5a6b
+                message_id: ext-123
+                conversation_key: conta1:+5584999990000
+                seq: 42
+                status: queued
+                turn_id: null
+                received_at: '2026-11-16T13:00:00.120Z'
+                response: null
+        '200':
+          description: Reenvio idempotente (mesmo `message_id` e mesmo conteúdo). Devolve o recurso existente.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Message' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: '`message_id` já usado com conteúdo diferente (`idempotency_conflict`).'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '413':
+          description: Payload ou arquivo acima do limite (`payload_too_large`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '415':
+          description: Content-Type não suportado.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/v1/messages/{id}:
+    get:
+      tags: [Mensagens]
+      operationId: getMessage
+      summary: Consultar o processamento e a resposta de uma mensagem
+      description: |
+        Com `wait`, o servidor segura a conexão por até `wait` segundos e responde assim que a mensagem
+        sair dos estados `queued` e `processing` (long-poll). Se o tempo esgotar, devolve o estado atual (200).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: '`id` interno devolvido no POST.'
+          schema: { type: string, format: uuid }
+        - name: wait
+          in: query
+          required: false
+          description: Segundos de long-poll (1 a 25).
+          schema: { type: integer, minimum: 1, maximum: 25 }
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200':
+          description: Estado atual da mensagem.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Message' }
+              example:
+                id: 0193a1b2-7c4d-7e8f-9a0b-1c2d3e4f5a6b
+                message_id: ext-123
+                conversation_key: conta1:+5584999990000
+                seq: 42
+                status: answered
+                turn_id: 0193a1b2-9999-7e8f-9a0b-1c2d3e4f5a6b
+                received_at: '2026-11-16T13:00:00.120Z'
+                response:
+                  event: response.ready
+                  delivery_id: 0193a1b3-0000-7000-8000-000000000001
+                  delivery_seq: 7
+                  conversation_key: conta1:+5584999990000
+                  in_reply_to: [ext-123]
+                  messages:
+                    - { seq: 1, type: text, text: 'Oi! Que bom falar com você.', delay_ms: 1200 }
+                  actions: []
+                  state: { etapa: coleta_nome, status: aguardando_cliente }
+                  flow_version: fixture_neutro@3
+                  shadow: false
+                  created_at: '2026-11-16T13:00:06.400Z'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/v1/conversations/{conversation_key}:
+    get:
+      tags: [Conversas]
+      operationId: getConversation
+      summary: Estado da conversa
+      description: Dados pessoais vêm mascarados. Campos em `dados` seguem o schema do fluxo.
+      parameters:
+        - $ref: '#/components/parameters/ConversationKey'
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200':
+          description: Estado atual.
+          headers:
+            X-Request-Id: { $ref: '#/components/headers/RequestId' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Conversation' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/v1/conversations/{conversation_key}/handoff:
+    post:
+      tags: [Conversas]
+      operationId: handoffConversation
+      summary: Humano assume a conversa (o bot silencia)
+      description: |
+        Idempotente: chamar com a conversa já em `humano` devolve `200` com o estado atual.
+        Turnos em andamento são descartados no commit e não entregam resposta.
+      parameters:
+        - $ref: '#/components/parameters/ConversationKey'
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string, maxLength: 200, examples: [atendente_assumiu] }
+                agent: { type: string, maxLength: 120, description: Identificador do atendente (opcional). }
+      responses:
+        '200':
+          description: Conversa em `humano`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Conversation' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Transição inválida (por exemplo, conversa `encerrada`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /api/v1/conversations/{conversation_key}/resume:
+    post:
+      tags: [Conversas]
+      operationId: resumeConversation
+      summary: Devolve a conversa ao bot
+      description: |
+        Idempotente. A etapa é preservada. Por padrão o bot espera a próxima mensagem do cliente;
+        com `reply_now: true`, processa imediatamente as mensagens recebidas durante o handoff.
+      parameters:
+        - $ref: '#/components/parameters/ConversationKey'
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reply_now: { type: boolean, default: false }
+                reason: { type: string, maxLength: 200 }
+      responses:
+        '200':
+          description: Conversa devolvida ao bot.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Conversation' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Transição inválida.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /api/v1/phone-numbers/normalize:
+    get:
+      tags: [Utilitários]
+      operationId: normalizePhoneNumber
+      summary: Normalizar telefone para E.164
+      parameters:
+        - name: number
+          in: query
+          required: true
+          schema: { type: string, maxLength: 40 }
+          example: (84) 99999-0000
+        - name: region
+          in: query
+          required: false
+          description: Região ISO 3166-1 alfa-2 usada quando o número não tem DDI.
+          schema: { type: string, pattern: '^[A-Z]{2}$', default: BR }
+      responses:
+        '200':
+          description: Resultado da normalização.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [valid]
+                properties:
+                  valid: { type: boolean }
+                  e164: { type: [string, 'null'], examples: ['+5584999990000'] }
+                  type: { type: [string, 'null'], enum: [mobile, fixed_line, other, null] }
+                  region: { type: [string, 'null'] }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+
+  /api/health:
+    get:
+      tags: [Saúde]
+      operationId: health
+      summary: Healthcheck
+      security: []
+      responses:
+        '200':
+          description: Saudável.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Health' }
+        '503':
+          description: Alguma dependência indisponível.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Health' }
+
+webhooks:
+  responseReady:
+    post:
+      summary: Resposta da Ane pronta (callback)
+      description: |
+        Enviado para o `callback_url` do cliente de API.
+
+        **Assinatura:** `Ane-Signature: t=<unix>,v1=<hex>` onde
+        `v1 = HMAC-SHA256(segredo, "<t>." + corpo_bruto)`. Durante a rotação de segredo podem vir dois `v1`.
+        Rejeite `t` com mais de 300 s de diferença.
+
+        **Entrega at-least-once:** deduplique por `delivery_id`. Ordene por `delivery_seq` dentro da conversa.
+        Qualquer `2xx` confirma; outros códigos ou timeout (10 s) geram retentativa com backoff exponencial.
+      parameters:
+        - name: Ane-Signature
+          in: header
+          required: true
+          schema: { type: string }
+        - name: Ane-Delivery-Id
+          in: header
+          required: true
+          schema: { type: string, format: uuid }
+        - name: Ane-Event
+          in: header
+          required: true
+          schema: { type: string, enum: [response.ready, conversation.status_changed] }
+        - name: Ane-Delivery-Seq
+          in: header
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - $ref: '#/components/schemas/ResponseReadyEvent'
+                - $ref: '#/components/schemas/StatusChangedEvent'
+              discriminator:
+                propertyName: event
+                mapping:
+                  response.ready: '#/components/schemas/ResponseReadyEvent'
+                  conversation.status_changed: '#/components/schemas/StatusChangedEvent'
+      responses:
+        '2XX':
+          description: Recebido. Qualquer outro código gera retentativa.
+
+components:
+  securitySchemes:
+    apiKey:
+      type: http
+      scheme: bearer
+      bearerFormat: ane_live_<prefixo>_<segredo>
+
+  parameters:
+    ConversationKey:
+      name: conversation_key
+      in: path
+      required: true
+      description: 'Chave da conversa com percent-encoding (ex.: `conta1%3A%2B5584999990000`).'
+      schema:
+        $ref: '#/components/schemas/ConversationKey'
+    RequestId:
+      name: X-Request-Id
+      in: header
+      required: false
+      description: Id de correlação do chamador. Se ausente, o servidor gera um.
+      schema: { type: string, maxLength: 128 }
+
+  headers:
+    RequestId:
+      description: Id de correlação desta requisição.
+      schema: { type: string }
+
+  responses:
+    BadRequest:
+      description: Requisição malformada (JSON inválido, `conversation_key` com formato inválido).
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unauthorized:
+      description: Chave ausente, inválida ou revogada.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Forbidden:
+      description: A chave não tem o escopo necessário.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    NotFound:
+      description: Recurso inexistente neste tenant.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    ValidationFailed:
+      description: Falhas de validação (todas listadas em `errors`).
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: https://ane.example.com/problems/validation_failed
+            title: Dados inválidos
+            status: 422
+            code: validation_failed
+            request_id: req_01J...
+            errors:
+              - { field: conversation_key, code: invalid_format, message: Formato esperado conta:identificador }
+              - { field: attachments.0.url, code: required_without_file, message: Informe url ou envie o arquivo }
+    TooManyRequests:
+      description: Rate limit excedido.
+      headers:
+        Retry-After:
+          schema: { type: integer }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+
+  schemas:
+    ConversationKey:
+      type: string
+      pattern: '^[a-z0-9_-]{1,64}:[A-Za-z0-9+._-]{1,128}$'
+      examples: ['conta1:+5584999990000']
+
+    MessageInput:
+      type: object
+      required: [message_id, conversation_key, timestamp]
+      additionalProperties: false
+      properties:
+        message_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Id da mensagem no sistema chamador. Chave de idempotência por tenant.
+        conversation_key: { $ref: '#/components/schemas/ConversationKey' }
+        timestamp:
+          type: string
+          format: date-time
+          description: Momento informado pelo chamador. Só informativo; a ordem é dada pelo `seq` atribuído na ingestão.
+        author:
+          type: string
+          enum: [cliente, atendente]
+          default: cliente
+          description: '`atendente` registra no histórico uma mensagem enviada por humano durante o handoff; não dispara turno.'
+        text:
+          type: [string, 'null']
+          maxLength: 8000
+        attachments:
+          type: array
+          maxItems: 10
+          items: { $ref: '#/components/schemas/AttachmentInput' }
+        context:
+          type: object
+          description: Campos livres do chamador (guardados e disponíveis ao fluxo como `externo`). Máx. 16 KB.
+          additionalProperties: true
+        shadow:
+          type: boolean
+          default: false
+          description: Processa normalmente, mas não entrega a resposta (modo sombra da migração).
+      anyOf:
+        - required: [text]
+        - required: [attachments]
+
+    AttachmentInput:
+      type: object
+      required: [id, kind]
+      additionalProperties: false
+      properties:
+        id: { type: string, maxLength: 64, description: Único dentro da mensagem. }
+        kind: { type: string, enum: [image, document, audio, video, other] }
+        mime: { type: string, maxLength: 100, description: Declarado pelo chamador; o tipo real é detectado pelo conteúdo. }
+        filename: { type: string, maxLength: 255 }
+        size: { type: integer, minimum: 0 }
+        url:
+          type: string
+          format: uri
+          description: URL temporária (https). Omitir quando o arquivo vier por multipart.
+        expires_at: { type: string, format: date-time }
+
+    Message:
+      type: object
+      required: [id, message_id, conversation_key, seq, status, received_at]
+      properties:
+        id: { type: string, format: uuid }
+        message_id: { type: string }
+        conversation_key: { $ref: '#/components/schemas/ConversationKey' }
+        seq: { type: integer, description: Ordem da mensagem na conversa. }
+        status:
+          type: string
+          description: |
+            `queued` aguardando debounce · `processing` em turno · `answered` resposta pronta ·
+            `no_reply` processada sem resposta (ex.: conversa em `humano`, autor `atendente`) ·
+            `failed` falhou e gerou handoff.
+          enum: [queued, processing, answered, no_reply, failed]
+        turn_id: { type: [string, 'null'], format: uuid }
+        received_at: { type: string, format: date-time }
+        attachments:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              status: { type: string, enum: [pending, downloaded, analyzed, rejected, purged] }
+              problem: { type: [string, 'null'] }
+        response:
+          description: Mesmo conteúdo do callback `response.ready`, quando pronto.
+          oneOf:
+            - $ref: '#/components/schemas/ResponseReadyEvent'
+            - type: 'null'
+
+    OutboundMessage:
+      type: object
+      required: [seq, type, text]
+      properties:
+        seq: { type: integer, minimum: 1 }
+        type: { type: string, enum: [text] }
+        text: { type: string }
+        delay_ms: { type: integer, minimum: 0, description: Atraso sugerido antes de enviar (simulação de digitação). }
+
+    Action:
+      type: object
+      required: [type]
+      properties:
+        type: { type: string, enum: [handoff, close] }
+        reason:
+          type: string
+          examples: [pedido_do_cliente, frustracao, falha_modelo, falha_midia, tentativas_estouradas, regra_fluxo]
+
+    ResponseReadyEvent:
+      type: object
+      required: [event, delivery_id, delivery_seq, conversation_key, in_reply_to, messages, actions, state, flow_version, shadow, created_at]
+      properties:
+        event: { type: string, const: response.ready }
+        delivery_id: { type: string, format: uuid }
+        delivery_seq: { type: integer, description: Crescente por conversa. }
+        conversation_key: { $ref: '#/components/schemas/ConversationKey' }
+        in_reply_to:
+          type: array
+          description: '`message_id`s do chamador cobertos por este turno (debounce pode agrupar várias).'
+          items: { type: string }
+        messages:
+          type: array
+          items: { $ref: '#/components/schemas/OutboundMessage' }
+        actions:
+          type: array
+          items: { $ref: '#/components/schemas/Action' }
+        state:
+          type: object
+          required: [etapa, status]
+          properties:
+            etapa: { type: [string, 'null'], description: Nulo até o motor de fluxo (Fase 3). }
+            status: { $ref: '#/components/schemas/ConversationStatus' }
+        flow_version: { type: [string, 'null'], examples: ['fixture_neutro@3'] }
+        shadow: { type: boolean }
+        created_at: { type: string, format: date-time }
+
+    StatusChangedEvent:
+      type: object
+      required: [event, delivery_id, delivery_seq, conversation_key, status, previous_status, source, created_at]
+      properties:
+        event: { type: string, const: conversation.status_changed }
+        delivery_id: { type: string, format: uuid }
+        delivery_seq: { type: integer }
+        conversation_key: { $ref: '#/components/schemas/ConversationKey' }
+        status: { $ref: '#/components/schemas/ConversationStatus' }
+        previous_status: { $ref: '#/components/schemas/ConversationStatus' }
+        source: { type: string, enum: [painel, api, motor] }
+        reason: { type: [string, 'null'] }
+        created_at: { type: string, format: date-time }
+
+    ConversationStatus:
+      type: string
+      enum: [em_andamento, aguardando_cliente, humano, encerrada, erro]
+
+    Conversation:
+      type: object
+      required: [conversation_key, status, etapa, flow_version, last_seq, updated_at]
+      properties:
+        conversation_key: { $ref: '#/components/schemas/ConversationKey' }
+        status: { $ref: '#/components/schemas/ConversationStatus' }
+        etapa: { type: [string, 'null'] }
+        flow_version: { type: [string, 'null'] }
+        aguardando_resposta: { type: boolean }
+        tempo_inativo_s: { type: [integer, 'null'] }
+        documentos:
+          type: object
+          description: Resumo do registro de documentos (sem dados pessoais).
+          additionalProperties: true
+          examples:
+            - identidade: { frente_recebida: true, verso_recebido: false }
+              fatura: { recebida: true, valida: true }
+        dados:
+          type: object
+          description: Campos do fluxo com envelope de fonte; valores pessoais mascarados.
+          additionalProperties: { $ref: '#/components/schemas/FieldValue' }
+        last_seq: { type: integer }
+        updated_at: { type: string, format: date-time }
+
+    FieldValue:
+      type: object
+      required: [valor, fonte]
+      properties:
+        valor: {}
+        fonte: { type: string, enum: [confirmado, inferido, documento, externo] }
+        confianca: { type: number, minimum: 0, maximum: 1 }
+        confirmado_em: { type: [string, 'null'], format: date-time }
+
+    Problem:
+      type: object
+      required: [type, title, status, code]
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer }
+        code:
+          type: string
+          description: Código estável legível por máquina.
+          examples: [validation_failed, idempotency_conflict, unauthorized, not_found, rate_limited, payload_too_large, invalid_transition]
+        detail: { type: string }
+        request_id: { type: string }
+        errors:
+          type: array
+          items:
+            type: object
+            required: [field, code, message]
+            properties:
+              field: { type: string }
+              code: { type: string }
+              message: { type: string }
+
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [ok, degraded, down] }
+        checks:
+          type: object
+          additionalProperties: { type: string, enum: [ok, fail] }

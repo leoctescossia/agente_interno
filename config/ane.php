@@ -1,0 +1,78 @@
+<?php
+
+/*
+|--------------------------------------------------------------------------
+| Núcleo Ane — configuração técnica
+|--------------------------------------------------------------------------
+|
+| Apenas padrões TÉCNICOS. Regras de negócio, limiares e textos ficam no
+| banco (flow_parameters, message_templates). Os valores marcados como
+| "sobrescrevível por tenant" podem ser alterados em tenants.settings
+| usando a mesma chave (ex.: settings.debounce.window_ms).
+|
+*/
+
+return [
+
+    'api_keys' => [
+        // Pepper do HMAC das chaves de API. Se vazio, usa APP_KEY.
+        'pepper' => env('ANE_API_KEY_PEPPER'),
+        'prefix' => 'ane_live_',
+    ],
+
+    // Sobrescrevível por tenant.
+    'debounce' => [
+        'window_ms' => 4000,
+        'max_wait_ms' => 15000,
+    ],
+
+    'turn' => [
+        'queue' => 'turns',
+        // Quantas vezes um turno pode ser substituído por mensagens novas antes de ser confirmado mesmo assim.
+        'max_supersede' => 3,
+        // Falhas (ex.: do modelo) antes de gerar handoff.
+        'max_failures' => 3,
+        'failure_backoff_s' => [10, 30, 90],
+        // Espera quando outra execução segura o lock da conversa.
+        'lock_busy_retry_s' => 1,
+        'lock_ttl_s' => 180,
+        // Turno em "processing" há mais tempo que isso é considerado órfão pelo sweeper.
+        'stale_processing_s' => 300,
+    ],
+
+    'delivery' => [
+        'queue' => 'deliveries',
+        'timeout_s' => 10,
+        'backoff_s' => [10, 30, 120, 600, 1800, 3600, 10800],
+        // Por quanto tempo uma entrega pendente segura as próximas da mesma conversa.
+        'order_block_timeout_s' => 900,
+        'order_wait_retry_s' => 2,
+        'require_https' => env('ANE_CALLBACK_REQUIRE_HTTPS', true),
+        'response_excerpt_bytes' => 500,
+    ],
+
+    'messages' => [
+        'max_text_chars' => 8000,
+        'max_attachments' => 10,
+        'max_context_bytes' => 16384,
+    ],
+
+    'media' => [
+        'disk' => 'media',
+        'max_upload_bytes' => 15 * 1024 * 1024,
+    ],
+
+    // Long-poll de GET /messages/{id}?wait=
+    'wait' => [
+        'max_s' => 25,
+        'poll_ms' => 250,
+    ],
+
+    'rate_limit' => [
+        'default_per_minute' => 600,
+    ],
+
+    'locks' => [
+        'store' => 'redis',
+    ],
+];
