@@ -16,6 +16,8 @@ Backend multi-tenant que recebe mensagens e anexos por API, controla o fluxo da 
 
 - **Fase 5:** análise de mídia (faturas e documentos de identidade): download seguro, tipo real, HEIC/PDF, métricas de qualidade, classificação e extração por visão com schema estrito, cruzamento com o texto do PDF, validação de CPF/CNPJ/datas, problemas padronizados, frente/verso, conferência de nomes, deduplicação e retenção.
 
+- **Fase 6:** base de conhecimento (documentos versionados e aprovados, trechos com embeddings no pgvector, busca top-k com limiar por tenant e categoria) e ferramentas (registro, limite por turno, cache, `tool_calls`). Dúvidas são respondidas só com base nos trechos, com fontes conferidas pelo validador. Comandos: `ane:kb:add`, `ane:kb:approve`, `ane:kb:search`.
+
 Para responder de verdade é preciso `OPENAI_API_KEY` no `.env`, um fluxo publicado (`ane:flow:import <tenant> <arquivo> --publish`) e, para custos, o preço do modelo (`ane:llm:price`).
 
 ## Rodando localmente

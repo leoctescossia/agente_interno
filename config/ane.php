@@ -128,6 +128,20 @@ return [
             'open_s' => 30,
         ],
         'history_interactions' => 30, // sobrescrevível por tenant (historico.interacoes)
+
+        // Base de conhecimento (Q2: modelo a confirmar). A dimensão vale para a migration: mudar exige reindexar.
+        'embeddings' => [
+            'model' => env('MODEL_EMBEDDINGS', 'text-embedding-3-small'),
+            'dimensions' => (int) env('ANE_EMBEDDING_DIMENSIONS', 1536),
+            'batch_size' => 64,
+        ],
+    ],
+
+    'knowledge' => [
+        'queue' => 'knowledge',
+        'chunk_chars' => 1800,   // ~450 tokens
+        'overlap_chars' => 250,
+        'max_document_chars' => 400_000,
     ],
 
     'flow' => [
@@ -160,6 +174,12 @@ return [
             'nomes.limiar_provavelmente_igual' => 0.85,
             // Regras de negócio SEM valor padrão (nulo = desligado): o fluxo comercial define.
             'fatura.idade_max_meses' => null,
+            // Conhecimento e ferramentas
+            'conhecimento.k' => 4,
+            'conhecimento.limiar_similaridade' => 0.45, // calibrar com o modelo de embeddings real
+            'conhecimento.categorias' => null,          // lista de categorias consultadas; nulo = todas
+            'conhecimento.sem_base_acao' => 'responder', // responder (template sem_base) | handoff
+            'ferramentas.max_por_turno' => 3,
         ],
         // Templates que o núcleo usa por conta própria e as variáveis que ele fornece a cada um.
         'core_templates' => [

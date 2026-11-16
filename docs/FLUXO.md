@@ -107,6 +107,10 @@ Valor final = padrão do núcleo → `padrao` do fluxo → valor do tenant → v
 | `fluxo.max_encadeamento` | 5 | Etapas encadeadas num turno antes de transferir (`erro_fluxo`) |
 | `saida.max_mensagens` | 2 | Mensagens por resposta (as excedentes são unidas) |
 | `saida.delay_base_ms`, `saida.ms_por_caractere`, `saida.delay_min_ms`, `saida.delay_max_ms` | 800, 25, 600, 4000 | `delay_ms` sugerido |
+| `conhecimento.k`, `conhecimento.limiar_similaridade` | 4, 0.45 | Trechos consultados por dúvida e similaridade mínima (abaixo dela: template `sem_base`) |
+| `conhecimento.categorias` | nulo (todas) | Lista de categorias consultadas (ex.: `[faq, "playbook:objecoes"]`) |
+| `conhecimento.sem_base_acao` | `responder` | `responder` (template `sem_base`) ou `handoff` |
+| `ferramentas.max_por_turno` | 3 | Limite de chamadas de ferramenta por turno |
 
 ## Ordem de decisão em um turno
 

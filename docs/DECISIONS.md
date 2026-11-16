@@ -77,6 +77,14 @@ Legenda de status: **Proposto** (aguardando confirmação; se não houver respos
 | D-63 | Validade da fatura e idade máxima são do fluxo (`campos_obrigatorios`, `fatura.idade_max_meses` sem padrão). | §0: não inventar regra de negócio. | Fase 5 |
 | D-64 | Limites de imagem: 8000 px por lado e 40 MP; `memory_limit` 512M nos containers. | GD descomprime a imagem inteira na memória. | Fase 5 |
 | D-65 | Falha repetida da análise (esgotadas 3 tentativas) gera o evento `falha_analise_midia` e o gatilho padrão de handoff `falha_midia`. | §12. | Fase 5 |
+| D-66 | Embeddings: `text-embedding-3-small`, 1536 dimensões, configuráveis (`MODEL_EMBEDDINGS`, `ANE_EMBEDDING_DIMENSIONS`). A dimensão vale na migration: trocar de modelo exige migration + reindexação. | Padrão provisório da Q2 (não verificado contra a API real). | Fase 6 |
+| D-67 | Ferramentas são chamadas pelo **backend** (o interpretador sinaliza `precisa_conhecimento`), nunca diretamente pelo modelo. | Controle, limite por turno e auditoria; menos superfície para prompt injection. | Fase 6 |
+| D-68 | Ciclo do documento: cadastrar (indexa) → aprovar (só versão indexada; aposenta a aprovada anterior) → aposentar. Só versões aprovadas de documentos ativos são consultadas. | §10: documentos aprovados, com versão. | Fase 6 |
+| D-69 | Resposta a dúvida com base: o Responder recebe só os trechos acima do limiar e precisa citar as fontes; o validador barra resposta sem fonte ou com fonte não fornecida (ancoragem). Reprovado duas vezes → template `sem_base`. | §10: "sem base suficiente, não inventar". | Fase 6 |
+| D-70 | `conhecimento.limiar_similaridade` = 0.45 e `conhecimento.k` = 4 como padrão. | **Calibrar** com o modelo de embeddings real e a base real. | Fase 6 |
+| D-71 | Cache das ferramentas no Redis (1 h) com chave que inclui a revisão da base (muda a cada aprovação/aposentadoria). | §10: cache enquanto a versão da base não mudar. | Fase 6 |
+| D-72 | Base vazia não gera embedding da consulta. | Custo. | Fase 6 |
+| D-73 | `ToolRegistry` é `scoped` (não singleton). | As ferramentas dependem do `TenantContext`; singleton faria um tenant vazar entre jobs do mesmo worker. | Fase 6 |
 
 ## Perguntas em aberto
 
@@ -85,7 +93,7 @@ Perguntas que alteram regra de negócio ou infraestrutura. Nenhuma bloqueia a Fa
 | ID | Pergunta | Fase | Padrão se não houver resposta |
 |---|---|---|---|
 | Q1 | O modelo `gpt-6.1-terra` está confirmado? Ele aceita visão, saída estruturada estrita, `reasoning_effort`, `prompt_cache_key` e retenção zero? Qual o preço por Mtok (entrada, cache, saída)? | 4 | Usar o nome configurado e descobrir as capacidades por teste de fumaça; o custo fica "desconhecido" até o preço ser cadastrado. |
-| Q2 | Qual modelo de embeddings (e dimensão) usar para a base de conhecimento? | 6 | Modelo de embeddings da OpenAI vigente; a dimensão é definida na migration da Fase 6. |
+| Q2 | Qual modelo de embeddings (e dimensão) usar para a base de conhecimento? | 6 | Adotado provisoriamente: `text-embedding-3-small`, 1536 (D-66). |
 | Q5 | Durante o handoff, o chamador consegue enviar as mensagens do atendente humano para o núcleo (para entrarem no histórico)? | 2 | Aceitar `author: atendente` como opcional. |
 | Q6 | Formato atual dos dados no n8n/Redis (chaves, estrutura do estado e do histórico)? Preciso de amostras anonimizadas. | 8 | — |
 | Q7 | Retenção de 30 dias aprovada pelo jurídico? Por quanto tempo guardar o texto das mensagens e os campos extraídos? | 5 | 30 dias para arquivos; mensagens e campos sem expiração até haver definição. |

@@ -3,6 +3,7 @@
 namespace Tests\Support;
 
 use App\Domain\Llm\Contracts\LlmProvider;
+use App\Domain\Llm\EmbeddingResponse;
 use App\Domain\Llm\LlmRequest;
 use App\Domain\Llm\LlmResponse;
 use Closure;
@@ -49,6 +50,38 @@ final class FakeLlmProvider implements LlmProvider
         return $step instanceof LlmResponse ? $step : self::json($step, $model);
     }
 
+    /** @var list<array{texts: list<string>, model: string}> */
+    public array $embeddings = [];
+
+    public ?Throwable $embedFailure = null;
+
+    /**
+     * Embeddings determinísticos: "saco de palavras" com hash, normalizado. Textos com palavras
+     * em comum ficam próximos (similaridade de cosseno), o que basta para testar a busca.
+     */
+    public function embed(array $texts, string $model, int $dimensions): EmbeddingResponse
+    {
+        $this->embeddings[] = ['texts' => $texts, 'model' => $model];
+        if ($this->embedFailure !== null) {
+            throw $this->embedFailure;
+        }
+
+        $vectors = [];
+        foreach ($texts as $text) {
+            $vector = array_fill(0, $dimensions, 0.0);
+            $ascii = strtolower((string) iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $text));
+            foreach (preg_split('/[^a-z0-9]+/', $ascii, -1, PREG_SPLIT_NO_EMPTY) ?: [] as $word) {
+                if (strlen($word) > 2) {
+                    $vector[crc32($word) % $dimensions] += 1.0;
+                }
+            }
+            $norm = sqrt(array_sum(array_map(fn ($v) => $v * $v, $vector))) ?: 1.0;
+            $vectors[] = array_map(fn ($v) => $v / $norm, $vector);
+        }
+
+        return new EmbeddingResponse($vectors, $model, array_sum(array_map(fn ($t) => (int) ceil(strlen($t) / 4), $texts)));
+    }
+
     /** @param array<string, mixed> $json */
     public static function json(array $json, string $model = 'fake', int $in = 1000, int $cached = 0, int $out = 100): LlmResponse
     {
@@ -88,8 +121,11 @@ final class FakeLlmProvider implements LlmProvider
             preg_match('/<plano>\n(.*)\n<\/plano>/s', $request->messages[1]['text'], $m);
             $plan = json_decode($m[1] ?? '[]', true) ?: [];
 
-            return ['itens' => array_values(array_map(fn ($i) => ['item_id' => $i['item_id'], 'texto' => $i['texto_base']],
-                array_filter($plan, fn ($i) => $i['acao'] === 'reescrever')))];
+            // reescrita devolve o texto-base; resposta com base usa o primeiro trecho e o cita
+            return ['itens' => array_values(array_map(fn ($i) => $i['acao'] === 'responder_com_base'
+                ? ['item_id' => $i['item_id'], 'texto' => 'Segundo nossa base: '.mb_substr(explode("\n\n", $i['trechos'][0]['texto'], 2)[1] ?? $i['trechos'][0]['texto'], 0, 200), 'fontes' => [$i['trechos'][0]['id']]]
+                : ['item_id' => $i['item_id'], 'texto' => $i['texto_base'], 'fontes' => []],
+                array_filter($plan, fn ($i) => in_array($i['acao'], ['reescrever', 'responder_com_base'], true))))];
         }
 
         if ($request->purpose === 'midia.classificacao') {

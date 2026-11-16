@@ -3,11 +3,13 @@
 namespace App\Domain\Llm\Providers;
 
 use App\Domain\Llm\Contracts\LlmProvider;
+use App\Domain\Llm\EmbeddingResponse;
 use App\Domain\Llm\LlmException;
 use App\Domain\Llm\LlmRequest;
 use App\Domain\Llm\LlmResponse;
 use App\Domain\Llm\ModelCapabilities;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -61,6 +63,41 @@ final class OpenAiProvider implements LlmProvider
             $message = (string) ($response->json('error.message') ?? 'erro HTTP '.$status);
             throw new LlmException("Provedor respondeu $status: $message", $retryable, $status);
         }
+    }
+
+    public function embed(array $texts, string $model, int $dimensions): EmbeddingResponse
+    {
+        $apiKey = config('ane.llm.openai.api_key');
+        if (! is_string($apiKey) || $apiKey === '') {
+            throw new LlmException('OPENAI_API_KEY não configurada.', retryable: false);
+        }
+
+        try {
+            $response = Http::withToken($apiKey)
+                ->baseUrl((string) config('ane.llm.openai.base_url'))
+                ->timeout((int) config('ane.llm.openai.timeout_s'))
+                ->connectTimeout((int) config('ane.llm.openai.connect_timeout_s'))
+                ->retry((int) config('ane.llm.openai.max_retries') + 1, 500, fn ($e) => $e instanceof ConnectionException
+                    || ($e instanceof RequestException && ($e->response->status() === 429 || $e->response->serverError())), throw: false)
+                ->acceptJson()
+                ->post('/embeddings', ['model' => $model, 'input' => $texts, 'dimensions' => $dimensions, 'encoding_format' => 'float']);
+        } catch (ConnectionException $e) {
+            throw new LlmException('Falha de conexão com o provedor: '.$e->getMessage());
+        }
+
+        if (! $response->successful()) {
+            $status = $response->status();
+            throw new LlmException("Provedor respondeu $status: ".($response->json('error.message') ?? ''), $status === 429 || $status >= 500, $status);
+        }
+
+        $data = (array) $response->json('data', []);
+        usort($data, fn ($a, $b) => ($a['index'] ?? 0) <=> ($b['index'] ?? 0));
+        $vectors = array_map(fn ($row) => array_values(array_map('floatval', (array) ($row['embedding'] ?? []))), $data);
+        if (count($vectors) !== count($texts) || ($vectors !== [] && count($vectors[0]) !== $dimensions)) {
+            throw new LlmException('Resposta de embeddings inconsistente (quantidade ou dimensão).', retryable: false, invalidOutput: true);
+        }
+
+        return new EmbeddingResponse($vectors, (string) ($response->json('model') ?? $model), (int) $response->json('usage.prompt_tokens', 0));
     }
 
     /** @return array<string, mixed> */

@@ -45,7 +45,7 @@ final class PlanRenderer
             }
 
             $mode = $item->mode === 'adaptavel' || $template->mode === 'adaptavel' ? 'adaptavel' : 'exato';
-            $items[] = new ResolvedItem(
+            $items[] = $resolved = new ResolvedItem(
                 'p'.(count($items) + 1),
                 $item->type,
                 $key,
@@ -56,6 +56,9 @@ final class PlanRenderer
                 $questionText,
                 $text,
             );
+            if ($item->type === PlanItem::KNOWLEDGE_ANSWER) {
+                $resolved->knowledgeQuery = $item->query;
+            }
         }
 
         return $items;

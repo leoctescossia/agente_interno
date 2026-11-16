@@ -64,3 +64,17 @@ Em todos os cenários de turno, a etapa, o histórico e os dados confirmados sã
 ## Limitação conhecida
 
 A concorrência real entre processos (duas requisições simultâneas com o mesmo `message_id`) é garantida por restrições do banco (único `(tenant_id, external_message_id)`, `INSERT … ON CONFLICT` da conversa, `FOR UPDATE`), e o caminho de recuperação existe no código, mas ainda não há um teste com processos paralelos. Entra na suíte `Concurrency` (Fase 2), com `DatabaseMigrations` e processos separados.
+
+### Conhecimento e ferramentas — Fase 6
+
+Embeddings determinísticos do `FakeLlmProvider` (saco de palavras com hash): textos com palavras em comum ficam próximos, o que basta para testar a busca no pgvector real.
+
+| Caso | Onde |
+|---|---|
+| Divisão em trechos (limite, sobreposição, seção) | `Unit/ChunkerTest` |
+| Indexação, custo do embedding, versão idempotente, falha → `failed` | `Knowledge/KnowledgeBaseTest` |
+| Aprovação (só indexada; aposenta a anterior), busca só em aprovadas e só do próprio tenant, limiar, categorias | `KnowledgeBaseTest` |
+| Ferramentas: registro em `tool_calls`, cache invalidado pela revisão da base, limite por turno, entrada inválida, falha | `KnowledgeBaseTest` |
+| Dúvida com base (fontes citadas, etapa preservada), ancoragem barrando resposta sem fonte/inventada, base vazia, `sem_base_acao = handoff` | `Knowledge/KnowledgeTurnTest` |
+| Formato da chamada de embeddings (lote, ordem, dimensão) | `Llm/OpenAiProviderTest` |
+

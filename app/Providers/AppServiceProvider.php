@@ -7,6 +7,8 @@ use App\Domain\Flow\Calculators\CalculatorRegistry;
 use App\Domain\Flow\FlowTurnHandler;
 use App\Domain\Flow\Interpretation\Interpreter;
 use App\Domain\Flow\Interpretation\LlmInterpreter;
+use App\Domain\Knowledge\Tools\KnowledgeSearchTool;
+use App\Domain\Knowledge\Tools\ToolRegistry;
 use App\Domain\Llm\Contracts\LlmProvider;
 use App\Domain\Llm\Providers\OpenAiProvider;
 use App\Domain\Media\Fetch\DnsHostResolver;
@@ -33,6 +35,11 @@ class AppServiceProvider extends ServiceProvider
         });
 
         $this->app->bind(HostResolver::class, DnsHostResolver::class);
+
+        // Ferramentas (§10). "scoped": dependem do TenantContext, que é recriado a cada request/job.
+        $this->app->scoped(ToolRegistry::class, fn ($app) => new ToolRegistry([
+            $app->make(KnowledgeSearchTool::class),
+        ]));
 
         // Calculadoras chegam com o fluxo comercial (§18): registre-as aqui.
         $this->app->singleton(CalculatorRegistry::class, fn () => new CalculatorRegistry([]));

@@ -88,6 +88,16 @@ final class OutputValidator
             $add('idioma', 'texto fora do português');
         }
 
+        // Ancoragem: resposta redigida a partir da base precisa citar só trechos que foram fornecidos.
+        if ($item->knowledge !== [] && $text !== trim($item->baseText)) {
+            $provided = array_column($item->knowledge, 'id');
+            if ($item->sources === []) {
+                $add('ancoragem', 'resposta de conhecimento sem fonte');
+            } elseif (array_diff($item->sources, $provided) !== []) {
+                $add('ancoragem', 'cita fonte que não foi fornecida');
+            }
+        }
+
         foreach ($item->requiredSnippets as $snippet) {
             if (! str_contains($text, $snippet)) {
                 $add('obrigatorio_ausente', 'trecho obrigatório removido: `'.$snippet.'`');

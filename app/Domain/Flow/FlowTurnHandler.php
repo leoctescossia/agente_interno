@@ -9,6 +9,7 @@ use App\Domain\Conversation\Turn\TurnFailed;
 use App\Domain\Conversation\Turn\TurnHandler;
 use App\Domain\Conversation\Turn\TurnResult;
 use App\Domain\Flow\Engine\FlowEngine;
+use App\Domain\Flow\Engine\PlanItem;
 use App\Domain\Flow\Engine\TurnInput;
 use App\Domain\Flow\Exceptions\FlowRuntimeError;
 use App\Domain\Flow\Interpretation\Interpreter;
@@ -17,6 +18,9 @@ use App\Domain\Flow\Templates\MessagePacker;
 use App\Domain\Flow\Templates\PlanRenderer;
 use App\Domain\Flow\Templates\ResolvedItem;
 use App\Domain\Flow\Templates\TemplateRepository;
+use App\Domain\Knowledge\Tools\KnowledgeSearchTool;
+use App\Domain\Knowledge\Tools\ToolContext;
+use App\Domain\Knowledge\Tools\ToolRunner;
 use App\Domain\Llm\LlmCallContext;
 use App\Domain\Llm\Models\OutputRule;
 use App\Domain\Llm\Prompts\PromptRepository;
@@ -47,6 +51,7 @@ final class FlowTurnHandler implements TurnHandler
         private readonly Responder $responder,
         private readonly PromptRepository $prompts,
         private readonly HistoryLoader $history,
+        private readonly ToolRunner $tools,
     ) {}
 
     public function handle(TurnContext $context): TurnResult
@@ -81,6 +86,7 @@ final class FlowTurnHandler implements TurnHandler
 
         $templates = $this->templates->forFlow($version->flow_definition_id);
         $items = $this->renderer->resolve($decision->plan, $templates, $state->core['ultima_pergunta'] ?? null);
+        $withoutBase = $this->groundKnowledge($items, $context, $params);
 
         $etapaFinal = $decision->etapa();
         $composed = $this->responder->compose(
@@ -92,6 +98,9 @@ final class FlowTurnHandler implements TurnHandler
         );
 
         $actions = $decision->actions;
+        if ($withoutBase && $params->get('conhecimento.sem_base_acao') === 'handoff' && ! in_array('handoff', array_column($actions, 'type'), true)) {
+            $actions[] = ['type' => 'handoff', 'reason' => 'sem_base_conhecimento'];
+        }
         if ($composed->handoffReason !== null && ! in_array('handoff', array_column($actions, 'type'), true)) {
             $actions[] = ['type' => 'handoff', 'reason' => $composed->handoffReason];
         }
@@ -120,6 +129,38 @@ final class FlowTurnHandler implements TurnHandler
                 'parameters' => $params->values,
             ],
         );
+    }
+
+    /**
+     * Para cada resposta de dúvida, busca trechos na base (ferramenta `busca_conhecimento`).
+     * Sem trechos acima do limiar, o item continua sendo o template `sem_base`: o LLM nem é chamado.
+     *
+     * @param  list<ResolvedItem>  $items
+     * @return bool true se alguma dúvida ficou sem base
+     */
+    private function groundKnowledge(array $items, TurnContext $context, ParameterSnapshot $params): bool
+    {
+        $toolContext = new ToolContext($params, $context->conversation->id, $context->turn->id);
+        $clientText = trim($context->messages->map(fn (Message $m) => (string) $m->content)->implode(' '));
+        $categories = $params->get('conhecimento.categorias');
+        $withoutBase = false;
+
+        foreach ($items as $item) {
+            if ($item->planType !== PlanItem::KNOWLEDGE_ANSWER) {
+                continue;
+            }
+            $query = trim((string) ($item->knowledgeQuery ?? '')) !== '' ? (string) $item->knowledgeQuery : $clientText;
+            $item->knowledgeQuery = $query;
+            $result = mb_strlen($query) >= 2
+                ? $this->tools->run(KnowledgeSearchTool::NAME, ['consulta' => mb_substr($query, 0, 1000), 'categorias' => is_array($categories) ? array_values($categories) : null], $toolContext)
+                : null;
+
+            $chunks = $result?->ok ? (array) ($result->output['trechos'] ?? []) : [];
+            $item->knowledge = array_values(array_map(fn ($c) => ['id' => (string) $c['id'], 'texto' => (string) $c['texto']], $chunks));
+            $withoutBase = $withoutBase || $item->knowledge === [];
+        }
+
+        return $withoutBase;
     }
 
     /** @return array<string, mixed> evento completo para o motor (com valores; fica só no backend) */

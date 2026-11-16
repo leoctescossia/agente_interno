@@ -46,7 +46,8 @@ final class Responder
                     break;
                 }
                 foreach ($adaptive as $item) {
-                    $item->text = $rewritten[$item->id] ?? $item->baseText;
+                    $item->text = $rewritten[$item->id]['texto'] ?? $item->baseText;
+                    $item->sources = $rewritten[$item->id]['fontes'] ?? [];
                     $item->origin = isset($rewritten[$item->id]) ? 'llm' : 'template';
                 }
 
@@ -58,7 +59,8 @@ final class Responder
                 $reasons = $violations;
                 if ($attempt === 2) {
                     foreach ($adaptive as $item) {
-                        $item->text = $item->baseText; // texto aprovado do template
+                        $item->text = $item->baseText; // texto aprovado do template (sem_base para dúvidas)
+                        $item->sources = [];
                         $item->origin = 'template_contingencia';
                     }
                 }
@@ -91,12 +93,18 @@ final class Responder
      * @param  list<ResolvedItem>  $items
      * @param  array<string, mixed>  $context
      * @param  list<Violation>  $reasons
-     * @return array<string, string>|null item_id => texto; null se o LLM falhou
+     * @return array<string, array{texto: string, fontes: list<string>}>|null null se o LLM falhou
      */
     private function rewrite(array $items, array $context, array $reasons, LlmCallContext $call): ?array
     {
         $prompt = $this->prompts->get('responder');
-        $plan = array_map(fn (ResolvedItem $i) => [
+        $plan = array_map(fn (ResolvedItem $i) => $i->knowledge !== [] ? [
+            'item_id' => $i->id,
+            'acao' => 'responder_com_base',
+            'pergunta' => $i->knowledgeQuery,
+            'trechos' => array_map(fn ($c) => ['id' => $c['id'], 'texto' => $c['texto']], $i->knowledge),
+            'texto_se_nao_houver_resposta' => $i->baseText,
+        ] : [
             'item_id' => $i->id,
             'acao' => $i->adaptive() ? 'reescrever' : 'fixo',
             'texto_base' => $i->baseText,
@@ -115,8 +123,8 @@ final class Responder
 
         $ids = array_values(array_map(fn (ResolvedItem $i) => $i->id, array_filter($items, fn (ResolvedItem $i) => $i->adaptive())));
         $schema = ['type' => 'object', 'additionalProperties' => false, 'required' => ['itens'], 'properties' => [
-            'itens' => ['type' => 'array', 'items' => ['type' => 'object', 'additionalProperties' => false, 'required' => ['item_id', 'texto'],
-                'properties' => ['item_id' => ['type' => 'string', 'enum' => $ids], 'texto' => ['type' => 'string']]]],
+            'itens' => ['type' => 'array', 'items' => ['type' => 'object', 'additionalProperties' => false, 'required' => ['item_id', 'texto', 'fontes'],
+                'properties' => ['item_id' => ['type' => 'string', 'enum' => $ids], 'texto' => ['type' => 'string'], 'fontes' => ['type' => 'array', 'items' => ['type' => 'string']]]]],
         ]];
 
         try {
@@ -130,7 +138,10 @@ final class Responder
         $out = [];
         foreach ((array) ($response->json['itens'] ?? []) as $row) {
             if (is_array($row) && isset($row['item_id'], $row['texto']) && in_array($row['item_id'], $ids, true)) {
-                $out[(string) $row['item_id']] = trim((string) $row['texto']);
+                $out[(string) $row['item_id']] = [
+                    'texto' => trim((string) $row['texto']),
+                    'fontes' => array_values(array_filter((array) ($row['fontes'] ?? []), 'is_string')),
+                ];
             }
         }
 

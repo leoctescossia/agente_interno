@@ -58,6 +58,38 @@ final class LlmGateway
         throw $last;
     }
 
+    /**
+     * Embeddings (slot de conhecimento). Também registrado em llm_calls, com custo.
+     *
+     * @param  list<string>  $texts
+     *
+     * @throws LlmException
+     */
+    public function embed(array $texts, string $purpose, LlmCallContext $context): EmbeddingResponse
+    {
+        $model = (string) config('ane.llm.embeddings.model');
+        if ($this->breaker->isOpen($model)) {
+            throw new LlmException("Disjuntor aberto para $model.");
+        }
+
+        $started = hrtime(true);
+        $request = new LlmRequest('knowledge', $purpose, []);
+        try {
+            $response = $this->provider->embed($texts, $model, (int) config('ane.llm.embeddings.dimensions'));
+        } catch (LlmException $e) {
+            if ($e->retryable) {
+                $this->breaker->recordFailure($model);
+            }
+            $this->record($request, $context, $model, null, $started, 1, $e->getMessage());
+            throw $e;
+        }
+
+        $this->breaker->recordSuccess($model);
+        $this->record($request, $context, $model, new LlmResponse('', null, $response->model, $response->inputTokens), $started, 1, null);
+
+        return $response;
+    }
+
     private function record(LlmRequest $request, LlmCallContext $context, string $model, ?LlmResponse $response, int|float $started, int $attempt, ?string $error): void
     {
         LlmCall::create([

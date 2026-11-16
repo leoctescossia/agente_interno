@@ -93,3 +93,18 @@ it('trata JSON inválido, recusa, resposta incompleta e chave ausente', function
     config(['ane.llm.openai.api_key' => null]);
     expect(fn () => (new OpenAiProvider)->generate($this->request, 'gpt-6.1-terra'))->toThrow(LlmException::class, 'OPENAI_API_KEY');
 });
+
+it('gera embeddings em lote na ordem dos textos e confere a dimensão', function () {
+    Http::fake(['api.openai.com/v1/embeddings' => Http::response([
+        'model' => 'text-embedding-3-small',
+        'data' => [['index' => 1, 'embedding' => [0.0, 1.0]], ['index' => 0, 'embedding' => [1.0, 0.0]]],
+        'usage' => ['prompt_tokens' => 12],
+    ])]);
+
+    $response = (new OpenAiProvider)->embed(['a', 'b'], 'text-embedding-3-small', 2);
+
+    Http::assertSent(fn (Request $r) => $r->data() === ['model' => 'text-embedding-3-small', 'input' => ['a', 'b'], 'dimensions' => 2, 'encoding_format' => 'float']);
+    expect($response->vectors)->toBe([[1.0, 0.0], [0.0, 1.0]])->and($response->inputTokens)->toBe(12);
+
+    expect(fn () => (new OpenAiProvider)->embed(['a', 'b'], 'text-embedding-3-small', 3))->toThrow(LlmException::class, 'dimensão');
+});
