@@ -11,6 +11,7 @@ use App\Domain\Conversation\Models\Message;
 use App\Domain\Conversation\Models\Turn;
 use App\Domain\Delivery\Models\Delivery;
 use App\Domain\Delivery\OutboxWriter;
+use App\Domain\Memory\StateRepository;
 use App\Domain\Support\ConversationLock;
 use App\Domain\Tenancy\TenantContext;
 use Illuminate\Support\Carbon;
@@ -36,6 +37,7 @@ final class TurnOrchestrator
         private readonly OutboxWriter $outbox,
         private readonly HandoffService $handoffs,
         private readonly TenantContext $tenants,
+        private readonly StateRepository $states,
     ) {}
 
     /**
@@ -174,7 +176,11 @@ final class TurnOrchestrator
                 return;
             }
 
-            $this->apply($conversation, $turn, $result);
+            // (c) o estado mudou desde a leitura (ex.: edição no painel) → reprocessar com o estado novo.
+            if (! $this->apply($conversation, $turn, $result)) {
+                $scheduleTurn = $this->merger->reopen($conversation, $turn, null, countAsSupersede: false);
+                Log::info('turno.conflito_de_estado', ['turn_id' => $turn->id]);
+            }
         });
 
         if ($scheduleTurn !== null) {
@@ -182,9 +188,18 @@ final class TurnOrchestrator
         }
     }
 
-    private function apply(Conversation $conversation, Turn $turn, TurnResult $result): void
+    /** @return bool false se houve conflito de versão do estado (nada foi gravado) */
+    private function apply(Conversation $conversation, Turn $turn, TurnResult $result): bool
     {
         $now = now();
+
+        if ($result->stateChange !== null) {
+            if (! $this->states->apply($conversation, $result->stateChange, $turn->id)) {
+                return false;
+            }
+            $conversation->flow_version_id ??= $result->stateChange->flowVersionId;
+            $turn->flow_version_id = $result->stateChange->flowVersionId;
+        }
 
         foreach ($result->messages as $i => $message) {
             Message::create([
@@ -222,8 +237,12 @@ final class TurnOrchestrator
         $turn->status = TurnStatus::Committed;
         $turn->finished_at = $now;
         $turn->latency_ms = (int) $turn->last_message_at->diffInMilliseconds($now);
-        $turn->decision = $result->toArray();
+        $turn->decision = [...$result->toArray(), ...($result->audit['decision'] ?? [])];
+        $turn->interpretation = $result->audit['interpretation'] ?? null;
+        $turn->parameters_snapshot = $result->audit['parameters'] ?? null;
         $turn->save();
+
+        return true;
     }
 
     /** @return array<string, mixed> */

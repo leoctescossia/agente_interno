@@ -29,6 +29,9 @@ use Illuminate\Support\Carbon;
  * @property Carbon|null $started_at
  * @property Carbon|null $finished_at
  * @property array<string, mixed>|null $decision
+ * @property array<string, mixed>|null $interpretation
+ * @property array<string, mixed>|null $parameters_snapshot
+ * @property string|null $flow_version_id
  * @property string|null $error
  * @property int|null $latency_ms
  * @property bool $shadow
@@ -42,7 +45,7 @@ class Turn extends DomainModel
     protected $fillable = [
         'tenant_id', 'conversation_id', 'status', 'input_from_seq', 'input_to_seq', 'first_message_at', 'last_message_at',
         'debounce_deadline', 'not_before', 'supersede_count', 'superseded_by', 'attempts', 'failures', 'started_at',
-        'finished_at', 'decision', 'error', 'latency_ms', 'shadow', 'dry_run',
+        'finished_at', 'decision', 'interpretation', 'parameters_snapshot', 'flow_version_id', 'error', 'latency_ms', 'shadow', 'dry_run',
     ];
 
     protected $attributes = ['supersede_count' => 0, 'attempts' => 0, 'failures' => 0, 'shadow' => false, 'dry_run' => false];

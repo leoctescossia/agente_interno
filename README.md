@@ -6,11 +6,13 @@ Backend multi-tenant que recebe mensagens e anexos por API, controla o fluxo da 
 - Arquitetura: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) · Respostas e mídia: [`docs/RESPOSTAS_E_ANALISES.md`](docs/RESPOSTAS_E_ANALISES.md)
 - Decisões: [`docs/DECISIONS.md`](docs/DECISIONS.md) · Contrato da API: [`docs/openapi.yaml`](docs/openapi.yaml) · Testes: [`docs/TESTING.md`](docs/TESTING.md)
 
-## Estado atual: Fase 1 (fundação)
+## Estado atual: Fases 1 e 3 (com o núcleo da Fase 2)
 
-Pronto: tenants e chaves de API, ingestão idempotente, sequência por conversa, debounce, turnos com lock e regra `superseded`, commit atômico com outbox, callbacks HMAC com retentativas, dead-letter e ordem por conversa, handoff/resume, sweepers, healthcheck.
+- **Fase 1:** tenants e chaves de API, ingestão idempotente, debounce, turnos com lock e `superseded`, commit atômico com outbox, callbacks HMAC, handoff/resume, sweepers.
+- **Memória:** estado estruturado com envelope por campo, matriz de sobrescrita e auditoria (`state_events`).
+- **Fase 3:** motor de fluxo configurável (YAML versionado, compilado e validado), templates, parâmetros, publicação/rollback e migração de conversas. Formato em [`docs/FLUXO.md`](docs/FLUXO.md).
 
-Ainda **não** responde: o turno usa o `NoReplyTurnHandler` (mensagens ficam `no_reply`) até o motor de fluxo (Fase 3) e a camada LLM (Fase 4).
+Ainda **não** responde em produção: falta o interpretador (LLM, Fase 4). Até lá o turno usa o `NoReplyTurnHandler`; o `FlowTurnHandler` completo já roda nos testes com um interpretador roteirizado.
 
 ## Rodando localmente
 

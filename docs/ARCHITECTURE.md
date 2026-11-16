@@ -338,6 +338,8 @@ Ajustes de design em relação à §5 do prompt (detalhados em `DECISIONS.md`):
 
 ## 8. Formato do fluxo
 
+> Referência completa e atualizada: [`FLUXO.md`](FLUXO.md). O exemplo abaixo é o da Fase 0.
+
 YAML (ou JSON equivalente), validado por um JSON Schema versionado (`schema_version`). Na publicação, o YAML é compilado: as expressões são analisadas, as referências entre etapas, templates, calculadoras e parâmetros são resolvidas, e o resultado vai para `flow_versions.compiled`. Um fluxo que não compila **não pode ser publicado**.
 
 ### 8.1 Estrutura

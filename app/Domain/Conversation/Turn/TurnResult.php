@@ -3,6 +3,7 @@
 namespace App\Domain\Conversation\Turn;
 
 use App\Domain\Conversation\Enums\ConversationStatus;
+use App\Domain\Memory\StateChange;
 
 /**
  * O que um turno decidiu. Só é aplicado no commit atômico.
@@ -12,6 +13,7 @@ final readonly class TurnResult
     /**
      * @param  list<OutboundMessage>  $messages
      * @param  list<array{type: string, reason?: string}>  $actions
+     * @param  array<string, mixed>  $audit  interpretação, rastro da decisão, parâmetros e templates usados (vai para o turno)
      */
     public function __construct(
         public array $messages = [],
@@ -19,6 +21,8 @@ final readonly class TurnResult
         public ?string $etapa = null,
         public ?ConversationStatus $status = null,
         public ?string $flowVersion = null,
+        public ?StateChange $stateChange = null,
+        public array $audit = [],
     ) {}
 
     public static function noReply(): self

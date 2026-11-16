@@ -13,25 +13,29 @@ podman compose up -d postgres redis
 - Callbacks: o destino HTTP é simulado com `Http::fake` (é o sistema do chamador, externo ao núcleo).
 - Na imagem PHP 8.4: `podman compose run --rm --no-deps -T -e DB_HOST=postgres -e DB_PORT=5432 -e REDIS_HOST=redis -e REDIS_PORT=6379 app ./vendor/bin/pest`
 
-## Cobertura dos cenários do prompt (§16) — situação após a Fase 1
+## Cobertura dos cenários do prompt (§16) — situação após a Fase 3
+
+Fluxo e memória usam o fluxo fixture neutro (`tests/Fixtures/flows/fixture_neutro.yaml`) e o `ScriptedInterpreter` (no lugar do LLM até a Fase 4).
 
 | # | Cenário | Situação | Onde |
 |---|---|---|---|
-| 1 | Cliente que responde normalmente | Parcial: turno confirma resposta, histórico e outbox. Fluxo na Fase 3 | `Feature/Turn/TurnLifecycleTest` |
-| 2 | Perguntas entre etapas | Fase 3 | — |
-| 3 | Mudança de assunto | Fase 3/4 | — |
-| 4 | Várias mensagens seguidas (debounce, resposta única) | **Coberto** | `TurnLifecycleTest`: agrupa mensagens…, não executa antes do prazo… |
-| 5 | Mensagem nova durante o processamento (`superseded`) | **Coberto** | `TurnLifecycleTest`: marca o turno como superseded…, max_supersede |
-| 6 | Dado informado antes de ser pedido | Fase 2/3 | — |
-| 7 | Correção de dado confirmado | Fase 2 | — |
-| 8 | Baixa confiança | Fase 3/4 | — |
-| 9 | Cliente volta após horas/dias | Parcial: `tempo_inativo_s` exposto. Fluxo na Fase 3 | `ConversationApiTest` |
-| 10 | Mais de 30 interações | Fase 2 | — |
-| 11 | Reinício do worker durante um turno | **Coberto** (idempotência + sweeper de turno preso) | `TurnLifecycleTest` (idempotente), `SweepersTest` |
-| 12 | Falha do modelo, falha do Redis, duplicada, concorrência | **Coberto** para a fundação: falha com backoff e handoff, Redis fora (lock no Postgres, ingestão 202), duplicada (idempotência e 409), lock por conversa | `TurnLifecycleTest`, `MessageIngestionTest` |
-| 13 | Isolamento entre tenants e conversas | **Coberto** (API, escopo global, FK composta, tenant_id imutável) | `Feature/TenantIsolationTest` |
-| 14 | Validador de saída; callback com retentativas | Callback **coberto** (HMAC, backoff, dead-letter, ordem, sem redirect). Validador na Fase 4 | `Feature/Delivery/CallbackDeliveryTest` |
-| 15 | Handoff e retomada | **Coberto** | `ConversationApiTest`, `TurnLifecycleTest` |
+| 1 | Cliente que responde normalmente | **Coberto** | `Flow/FlowEngineTest` (1), `Flow/FlowTurnEndToEndTest` |
+| 2 | Perguntas entre etapas | **Coberto** | `FlowEngineTest` (2), `FlowTurnEndToEndTest` |
+| 3 | Mudança de assunto | **Coberto** (motor). Qualidade da classificação: evals da Fase 4 | `FlowEngineTest` (3) |
+| 4 | Várias mensagens seguidas | **Coberto** | `Turn/TurnLifecycleTest` |
+| 5 | Mensagem nova durante o processamento | **Coberto** | `TurnLifecycleTest` |
+| 6 | Dado informado antes de ser pedido | **Coberto** | `FlowEngineTest` (6) |
+| 7 | Correção de dado confirmado | **Coberto** (com e sem correção explícita) | `FlowEngineTest` (7), `Unit/Memory/StateMutatorTest` |
+| 8 | Baixa confiança | **Coberto** | `FlowEngineTest` (8) |
+| 9 | Cliente que volta após horas/dias | **Coberto** (`estado.tempo_inativo`) | `FlowEngineTest` (9) |
+| 10 | Mais de 30 interações | Fase 4 (carregador de histórico, usado só pelo LLM) | — |
+| 11 | Reinício do worker durante um turno | **Coberto** | `TurnLifecycleTest`, `SweepersTest` |
+| 12 | Falha do modelo, Redis, duplicada, concorrência | **Coberto** para fundação e motor (falha do interpretador não grava estado) | `TurnLifecycleTest`, `FlowTurnEndToEndTest` |
+| 13 | Isolamento entre tenants e conversas | **Coberto** | `TenantIsolationTest` |
+| 14 | Validador de saída; callback com retentativas | Callback **coberto**. Validador na Fase 4 | `CallbackDeliveryTest` |
+| 15 | Handoff e retomada | **Coberto** (API e decidido pelo fluxo) | `ConversationApiTest`, `FlowTurnEndToEndTest` |
+
+Também cobertos: matriz completa de sobrescrita, conflito de versão do estado (turno refeito), compilação (schema, referências, expressões proibidas, ciclos), versionamento (importar, publicar, rollback, migração com mapeamento) e precedência de parâmetros.
 
 Mídia: Fase 5.
 

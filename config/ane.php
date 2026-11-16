@@ -75,4 +75,30 @@ return [
     'locks' => [
         'store' => 'redis',
     ],
+
+    'flow' => [
+        // Parâmetros do NÚCLEO com valor inicial. O fluxo pode declarar outros e o painel
+        // (flow_parameters) sobrescreve qualquer um, por tenant ou por fluxo.
+        'core_parameters' => [
+            'interpretacao.confianca_minima' => 0.7,
+            'fluxo.max_encadeamento' => 5,
+            'fluxo.avancar_com_duvida' => false,
+            'saida.max_mensagens' => 2,
+            'saida.delay_base_ms' => 800,
+            'saida.ms_por_caractere' => 25,
+            'saida.delay_min_ms' => 600,
+            'saida.delay_max_ms' => 4000,
+        ],
+        // Templates que o núcleo usa por conta própria e as variáveis que ele fornece a cada um.
+        'core_templates' => [
+            'esclarecimento' => ['pergunta'],
+            'sem_base' => [],
+            'contingencia' => [],
+            'retomar_etapa' => ['pergunta'],
+            'transferindo' => [],
+        ],
+        'required_templates' => ['esclarecimento', 'sem_base', 'contingencia'],
+        // Status que o fluxo pode definir diretamente (humano só via handoff).
+        'settable_statuses' => ['em_andamento', 'aguardando_cliente', 'encerrada'],
+    ],
 ];

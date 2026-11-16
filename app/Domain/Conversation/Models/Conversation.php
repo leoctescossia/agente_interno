@@ -31,7 +31,7 @@ class Conversation extends DomainModel
 {
     use BelongsToTenant;
 
-    protected $fillable = ['tenant_id', 'api_client_id', 'conversation_key', 'status', 'shadow'];
+    protected $fillable = ['tenant_id', 'api_client_id', 'conversation_key', 'status', 'shadow', 'flow_version_id'];
 
     protected $attributes = ['status' => 'em_andamento', 'last_seq' => 0, 'last_delivery_seq' => 0, 'cost_total_micros' => 0, 'shadow' => false];
 

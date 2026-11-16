@@ -46,6 +46,19 @@ Legenda de status: **Proposto** (aguardando confirmação; se não houver respos
 | D-32 | O evento `conversation.status_changed` não é emitido quando a mudança vem do próprio chamador (`/handoff`, `/resume`); fica para mudanças vindas do painel (Fase 7). Handoff decidido pelo motor sai como ação no `response.ready`. | Evita eco para quem já sabe da mudança. | Fase 1 |
 | D-33 | Datas com milissegundos no banco (`timestamptz(3)` e formato `Y-m-d H:i:s.vP` nos models). | O formato padrão do Laravel para Postgres descarta milissegundos, e o debounce e a ordem dependem deles. | Fase 1 |
 | D-34 | Rate limit falha aberto se o Redis cair (registrado em log). | A ingestão deve continuar só com o PostgreSQL (P2). | Fase 1 |
+| D-35 | O núcleo da Fase 2 (estado, matriz de sobrescrita, auditoria) foi feito junto com a Fase 3. Ficam pendentes da Fase 2: o carregador de histórico com N interações (vai para a Fase 4, onde é usado) e a suíte de concorrência com processos paralelos. | O motor depende do estado; o histórico só é usado pelo LLM. | Fase 3 |
+| D-36 | Valor diferente para campo `confirmado` sem classe `correcao` é recusado e gera `divergencia` (o fluxo decide se pede confirmação). | §7 regra 3: sobrescrever confirmado exige correção explícita. | Fase 3 |
+| D-37 | Com confiança abaixo do limiar, nenhum campo extraído é gravado. | Evita confirmar dado a partir de uma fala ambígua. | Fase 3 |
+| D-38 | Etapa cujas transições já são verdadeiras pelo estado é pulada ao entrar (`pular_se_satisfeita`, padrão `true`), avaliando as condições SEM a interpretação do turno. | §7 regra 5 ("nunca perguntar de novo") sem reaproveitar uma resposta dada a outra pergunta. | Fase 3 |
+| D-39 | `mensagem` na transição substitui a mensagem da etapa de destino e impede o pulo automático. | Permite voltar a uma etapa com uma mensagem específica (ex.: divergência). | Fase 3 |
+| D-40 | Erro ao avaliar uma expressão = falso + registro no rastro do turno. | Erro nunca autoriza avanço. | Fase 3 |
+| D-41 | Ações `set` e `calcular` gravam com fonte `externo` sem passar pela matriz. | O fluxo é dono desses campos. | Fase 3 |
+| D-42 | Gatilho padrão do núcleo: `pedido_humano` → handoff `pedido_do_cliente` (template opcional `transferindo`); desligável com `usar_gatilhos_padrao: false`. | §12: pedido do cliente é gatilho de transferência. | Fase 3 |
+| D-43 | Templates declarados no arquivo do fluxo viram versões em `message_templates`; a publicação recompila com os templates atuais. | Templates editáveis no painel sem perder o versionamento. | Fase 3 |
+| D-44 | Até a Fase 4, itens `adaptavel` saem com o texto do template e dúvidas recebem o template `sem_base`. | O núcleo nunca inventa resposta; LLM e base de conhecimento entram nas Fases 4 e 6. | Fase 3 |
+| D-45 | O fluxo do tenant é escolhido por `settings.fluxo` (ou o único fluxo cadastrado). | Tenant com mais de um fluxo precisa ser explícito. | Fase 3 |
+| D-46 | `GET /conversations/{key}` mascara campos `x-pii` e, por padrão, também os que não declaram a marca. | Mascarar é o padrão seguro (§8.7). | Fase 3 |
+| D-47 | Se a primeira fala da conversa é uma dúvida, ela é respondida antes da saudação. | Não ignorar a pergunta do cliente. | Fase 3 |
 
 ## Perguntas em aberto
 
