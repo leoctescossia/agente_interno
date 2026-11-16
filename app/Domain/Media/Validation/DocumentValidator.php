@@ -1,0 +1,121 @@
+<?php
+
+namespace App\Domain\Media\Validation;
+
+use App\Domain\Support\Validators\BrDates;
+use App\Domain\Support\Validators\Cnpj;
+use App\Domain\Support\Validators\Cpf;
+use Illuminate\Support\Carbon;
+
+/**
+ * Validação determinística dos campos extraídos (B.11). Uma validação reprovada NÃO apaga o campo:
+ * é informada ao fluxo (pode ser erro de leitura, e a resposta certa é pedir outra foto).
+ */
+final class DocumentValidator
+{
+    /**
+     * @param  array<string, array<string, mixed>>  $fields  {valor, confianca, legivel, ...}
+     * @return array<string, array{ok: bool, regra: string, detalhe?: string}>
+     */
+    public function validate(string $type, array $fields, Carbon $today, ?int $maxInvoiceAgeMonths): array
+    {
+        $v = [];
+        $value = fn (string $f) => $fields[$f]['valor'] ?? null;
+
+        if ($type === 'documento_identidade') {
+            if (($cpf = $value('cpf')) !== null) {
+                $v['cpf'] = ['ok' => Cpf::isValid($cpf), 'regra' => 'cpf_digitos'];
+            }
+            if (($validade = $value('validade')) !== null) {
+                $date = BrDates::date($validade);
+                $v['validade'] = $date === null
+                    ? ['ok' => false, 'regra' => 'data_invalida']
+                    : ['ok' => $date->greaterThanOrEqualTo($today->copy()->startOfDay()), 'regra' => 'nao_vencido', 'detalhe' => $date->toDateString()];
+            }
+        }
+
+        if ($type === 'fatura_energia') {
+            if (($doc = $value('titular_documento')) !== null) {
+                $digits = (string) preg_replace('/\D/', '', $doc);
+                $v['titular_documento'] = strlen($digits) === 11
+                    ? ['ok' => Cpf::isValid($doc), 'regra' => 'cpf_digitos']
+                    : ['ok' => Cnpj::isValid($doc), 'regra' => 'cnpj_digitos'];
+            }
+            $reference = BrDates::month($value('mes_referencia'));
+            if ($value('mes_referencia') !== null) {
+                $v['mes_referencia'] = $reference === null ? ['ok' => false, 'regra' => 'mes_invalido'] : ['ok' => true, 'regra' => 'mes_valido', 'detalhe' => $reference->format('Y-m')];
+                if ($reference !== null && $maxInvoiceAgeMonths !== null) {
+                    $age = (int) $reference->diffInMonths($today->copy()->startOfMonth());
+                    $v['idade_fatura'] = ['ok' => $age <= $maxInvoiceAgeMonths, 'regra' => 'idade_maxima', 'detalhe' => "$age meses"];
+                }
+            }
+            if (($due = $value('vencimento')) !== null) {
+                $dueDate = BrDates::date($due);
+                $v['vencimento'] = ['ok' => $dueDate !== null, 'regra' => 'data_valida'];
+                if ($dueDate !== null && $reference !== null) {
+                    $v['coerencia_vencimento'] = ['ok' => $dueDate->greaterThanOrEqualTo($reference), 'regra' => 'vencimento_apos_referencia'];
+                }
+            }
+            foreach (['valor_total', 'consumo_kwh', 'energia_injetada_kwh'] as $numeric) {
+                if (($raw = $value($numeric)) !== null) {
+                    $number = self::number($raw);
+                    $v[$numeric] = ['ok' => $number !== null && $number >= 0, 'regra' => 'numero_nao_negativo'];
+                }
+            }
+        }
+
+        return $v;
+    }
+
+    /**
+     * Cruza os campos com a camada de texto do PDF (B.10). Encontrado → confirmado_por_texto;
+     * não encontrado → confiança rebaixada e marca divergente_do_texto.
+     *
+     * @param  array<string, array<string, mixed>>  $fields
+     * @param  array<string, array{descricao: string, tipo?: string}>  $definitions
+     * @return array<string, array<string, mixed>>
+     */
+    public function crossCheck(array $fields, array $definitions, string $text, float $penalty): array
+    {
+        $plain = self::fold($text);
+        $digits = (string) preg_replace('/\D/', '', $text);
+
+        foreach ($fields as $name => $field) {
+            if (($field['valor'] ?? null) === null) {
+                continue;
+            }
+            $value = (string) $field['valor'];
+            $found = match ($definitions[$name]['tipo'] ?? 'texto') {
+                'documento', 'codigo' => ($d = (string) preg_replace('/\D/', '', $value)) !== '' && str_contains($digits, $d),
+                'valor', 'numero' => self::number($value) !== null && str_contains($plain, self::fold($value)),
+                default => str_contains($plain, self::fold($value)),
+            };
+
+            $fields[$name]['confirmado_por_texto'] = $found;
+            if (! $found) {
+                $fields[$name]['confianca'] = round((float) $field['confianca'] * $penalty, 3);
+                $fields[$name]['divergente_do_texto'] = true;
+            }
+        }
+
+        return $fields;
+    }
+
+    public static function number(string $value): ?float
+    {
+        $clean = (string) preg_replace('/[^\d,.-]/', '', $value);
+        if ($clean === '') {
+            return null;
+        }
+        $normalized = str_contains($clean, ',') ? str_replace(['.', ','], ['', '.'], $clean) : $clean;
+
+        return is_numeric($normalized) ? (float) $normalized : null;
+    }
+
+    private static function fold(string $text): string
+    {
+        $ascii = (string) iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', mb_strtolower($text));
+
+        return (string) preg_replace('/\s+/', ' ', $ascii);
+    }
+}

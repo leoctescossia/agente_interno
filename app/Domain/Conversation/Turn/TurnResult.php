@@ -23,6 +23,8 @@ final readonly class TurnResult
         public ?string $flowVersion = null,
         public ?StateChange $stateChange = null,
         public array $audit = [],
+        /** @var list<string> análises de mídia consumidas por este turno (marcadas como aplicadas no commit) */
+        public array $mediaAnalysisIds = [],
     ) {}
 
     public static function noReply(): self

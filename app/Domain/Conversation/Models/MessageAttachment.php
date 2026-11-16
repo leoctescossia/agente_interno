@@ -29,6 +29,10 @@ use Illuminate\Support\Carbon;
  * @property Carbon|null $source_expires_at
  * @property string $status
  * @property string|null $problem
+ * @property string|null $duplicate_of
+ * @property int $attempts
+ * @property Carbon|null $stored_at
+ * @property Carbon|null $purge_after
  */
 class MessageAttachment extends DomainModel
 {
@@ -38,10 +42,13 @@ class MessageAttachment extends DomainModel
 
     public const STATUS_STORED = 'stored';
 
+    /** Estados em que a análise ainda não terminou. */
+    public const IN_PROGRESS = ['pending', 'stored', 'processing'];
+
     protected $fillable = [
         'tenant_id', 'conversation_id', 'message_id', 'external_id', 'kind', 'declared_mime', 'detected_mime', 'filename',
         'declared_size', 'size', 'sha256', 'storage_disk', 'storage_path', 'source_url', 'source_host', 'source_expires_at',
-        'status', 'problem', 'purge_after',
+        'status', 'problem', 'purge_after', 'duplicate_of', 'attempts', 'error', 'stored_at',
     ];
 
     protected function casts(): array
@@ -50,6 +57,8 @@ class MessageAttachment extends DomainModel
             'source_url' => 'encrypted',
             'source_expires_at' => 'datetime',
             'purge_after' => 'datetime',
+            'stored_at' => 'datetime',
+            'attempts' => 'integer',
             'declared_size' => 'integer',
             'size' => 'integer',
         ];

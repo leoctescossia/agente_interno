@@ -12,6 +12,17 @@ dados_schema:
     cpf: { type: string, x-pii: true, x-validador: cpf }
     documento_recebido: { type: boolean }
 
+documentos:
+  identidade:
+    lados_obrigatorios: [frente, verso]
+    campos_dados: { cpf: cpf }
+  conferencia_nome: { campo_cliente: nome_cliente }
+
+problemas_midia:
+  padrao: { template: midia_problema, handoff_apos: 3 }
+  cortado: { template: midia_cortada }
+  tipo_inesperado: { template: midia_tipo_inesperado }
+
 parametros:
   retomada.inatividade_s: { tipo: integer, padrao: 86400, descricao: Inatividade a partir da qual a Ane retoma o contexto }
 
@@ -38,6 +49,9 @@ templates:
   transferindo: Vou te transferir para um atendente.
   retomada: Que bom te ver de volta!
   muitas_tentativas: Vou chamar um atendente para te ajudar.
+  midia_problema: "Não consegui usar esse arquivo: {{ problema }}. Pode enviar de novo?"
+  midia_cortada: A foto ficou cortada. Pode enviar de novo mostrando o documento inteiro?
+  midia_tipo_inesperado: Esse arquivo não parece ser um documento de identificação. Pode enviar a foto do seu documento?
 
 etapas:
   - id: saudacao
@@ -66,11 +80,11 @@ etapas:
     ao_concluir:
       - { tipo: set, campo: documento_recebido, valor: true }
     bloqueios:
-      - quando: "midia.identidade.frente_recebida and not midia.identidade.verso_recebido"
+      - quando: "midia.identidade.frente_recebida and not midia.identidade.verso_recebido and not ('nome_diferente' in eventos)"
         template: documento_pendente
     transicoes:
       - para: coleta_nome
-        quando: "'divergencia' in eventos"
+        quando: "'divergencia' in eventos or 'nome_diferente' in eventos"
         mensagem: { template: nome_divergente }
       - para: encerramento
         quando: "midia.identidade.frente_recebida and midia.identidade.verso_recebido"

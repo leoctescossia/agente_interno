@@ -59,7 +59,30 @@ return [
 
     'media' => [
         'disk' => 'media',
+        'queue' => 'media',
+        // Mudar quando o pipeline mudar: análises de outra versão não são reaproveitadas.
+        'pipeline_version' => '1',
         'max_upload_bytes' => 15 * 1024 * 1024,
+        'max_download_bytes' => 15 * 1024 * 1024,
+        'download_timeout_s' => 20,
+        'connect_timeout_s' => 5,
+        'max_redirects' => 3,
+        'require_https' => env('ANE_MEDIA_REQUIRE_HTTPS', true),
+        'max_pages' => 10,
+        'max_dimension_px' => 8000,
+        // GD descomprime a imagem inteira (~5 bytes/pixel): 40 MP ≈ 200 MB. Fotos de celular têm 12–50 MP.
+        'max_pixels' => 40_000_000,
+        'low_px' => 1024,   // variante para classificação (barata)
+        'high_px' => 2048,  // variante para extração
+        'pdf_dpi_low' => 110,
+        'pdf_dpi_high' => 200,
+        'pdf_min_text_chars' => 40,
+        'process_timeout_s' => 60,
+        'max_attempts' => 3,
+        // Quanto o turno espera a análise da mídia das suas mensagens antes de seguir sem ela.
+        'max_wait_s' => 90,
+        // D-06: retenção do arquivo original (validar com jurídico/LGPD).
+        'retention_days' => 30,
     ],
 
     // Long-poll de GET /messages/{id}?wait=
@@ -122,6 +145,21 @@ return [
             'saida.max_caracteres' => 1000,
             'validador.similaridade_prompt_ngram' => 8,
             'historico.interacoes' => 30,
+            // Mídia (técnicos, calibrados com as imagens sintéticas; ajuste com dados reais)
+            'midia.classificacao_confianca_min' => 0.6,
+            'midia.campo_confianca_min' => 0.7,
+            'midia.max_passadas' => 1,
+            'midia.fator_divergencia_texto' => 0.5,
+            'qualidade.foco_min' => 40,
+            'qualidade.foco_critico' => 12,
+            'qualidade.brilho_min' => 60,
+            'qualidade.brilho_critico' => 35,
+            'qualidade.reflexo_max' => 0.12,
+            'qualidade.reflexo_critico' => 0.3,
+            'nomes.limiar_igual' => 0.97,
+            'nomes.limiar_provavelmente_igual' => 0.85,
+            // Regras de negócio SEM valor padrão (nulo = desligado): o fluxo comercial define.
+            'fatura.idade_max_meses' => null,
         ],
         // Templates que o núcleo usa por conta própria e as variáveis que ele fornece a cada um.
         'core_templates' => [
@@ -130,6 +168,7 @@ return [
             'contingencia' => [],
             'retomar_etapa' => ['pergunta'],
             'transferindo' => [],
+            'midia_problema' => ['problema'],
         ],
         'required_templates' => ['esclarecimento', 'sem_base', 'contingencia'],
         // Status que o fluxo pode definir diretamente (humano só via handoff).

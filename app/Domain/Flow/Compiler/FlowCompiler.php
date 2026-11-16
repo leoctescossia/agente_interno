@@ -5,6 +5,7 @@ namespace App\Domain\Flow\Compiler;
 use App\Domain\Flow\Calculators\CalculatorRegistry;
 use App\Domain\Flow\Expressions\ExpressionEvaluator;
 use App\Domain\Flow\Templates\TemplateRenderer;
+use App\Domain\Media\MediaProblem;
 use Opis\JsonSchema\Errors\ErrorFormatter;
 use Opis\JsonSchema\Validator;
 use Symfony\Component\Yaml\Exception\ParseException;
@@ -76,6 +77,7 @@ final class FlowCompiler
         $this->checkTriggers($compiled);
         $this->checkRequiredTemplates();
         $this->checkChains($compiled);
+        $this->checkMedia($compiled);
 
         return new CompilationResult($this->errors === [] ? $compiled : null, $templates, $this->errors, $this->warnings, $checksum);
     }
@@ -344,6 +346,49 @@ final class FlowCompiler
 
         foreach (array_diff($this->templateVariables[$key], $provided) as $missing) {
             $this->errors[] = "$at.variaveis: o template `$key` usa `{{ $missing }}`, que não foi fornecida";
+        }
+    }
+
+    /** @param array<string, mixed> $compiled */
+    private function checkMedia(array $compiled): void
+    {
+        $documents = (array) $compiled['documentos'];
+        foreach (array_keys($documents) as $key) {
+            if (! in_array($key, ['identidade', 'fatura_energia', 'conferencia_nome'], true)) {
+                $this->errors[] = "documentos.$key: desconhecido (use identidade, fatura_energia ou conferencia_nome)";
+            }
+        }
+        foreach (['identidade', 'fatura_energia'] as $type) {
+            foreach ((array) ($documents[$type]['campos_dados'] ?? []) as $source => $target) {
+                if (! isset($compiled['campos'][$target])) {
+                    $this->errors[] = "documentos.$type.campos_dados.$source: campo `$target` não declarado em dados_schema";
+                }
+            }
+        }
+        foreach ((array) ($documents['identidade']['lados_obrigatorios'] ?? []) as $side) {
+            if (! in_array($side, ['frente', 'verso'], true)) {
+                $this->errors[] = "documentos.identidade.lados_obrigatorios: `$side` inválido";
+            }
+        }
+        $client = $documents['conferencia_nome']['campo_cliente'] ?? null;
+        if ($client !== null && ! isset($compiled['campos'][$client])) {
+            $this->errors[] = "documentos.conferencia_nome.campo_cliente: campo `$client` não declarado em dados_schema";
+        }
+
+        $known = array_merge(array_values((new \ReflectionClass(MediaProblem::class))->getConstants()), ['padrao']);
+        foreach ((array) $compiled['problemas_midia'] as $problem => $rule) {
+            $at = "problemas_midia.$problem";
+            if (! in_array($problem, $known, true) || ! is_array($rule)) {
+                $this->errors[] = "$at: problema desconhecido";
+
+                continue;
+            }
+            if (! isset($rule['template'])) {
+                $this->errors[] = "$at: exige `template`";
+
+                continue;
+            }
+            $this->checkMessage(['template' => $rule['template'], 'variaveis' => ['problema' => "''"]], $at);
         }
     }
 

@@ -21,10 +21,11 @@ final class FlowEngine
         private readonly StateMutator $mutator,
         private readonly FieldValidator $validator,
         private readonly CalculatorRegistry $calculators,
+        private readonly MediaApplier $media,
     ) {}
 
     public function decide(CompiledFlow $flow, ConversationState $state, TurnInput $input, ParameterSnapshot $params): TurnDecision
     {
-        return (new EngineRun($flow, $state, $input, $params, $this->expressions, $this->mutator, $this->validator, $this->calculators))->run();
+        return (new EngineRun($flow, $state, $input, $params, $this->expressions, $this->mutator, $this->validator, $this->calculators, $this->media))->run();
     }
 }

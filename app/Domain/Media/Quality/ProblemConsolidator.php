@@ -1,0 +1,69 @@
+<?php
+
+namespace App\Domain\Media\Quality;
+
+use App\Domain\Flow\ParameterSnapshot;
+use App\Domain\Media\MediaProblem;
+
+/**
+ * Consolida métricas determinísticas + sinais do modelo + extração na lista padronizada de problemas (B.12).
+ * Qualidade só vira problema quando métrica E modelo concordam, ou quando a métrica está muito fora (crítico).
+ */
+final class ProblemConsolidator
+{
+    /**
+     * @param  array{foco: float, brilho: float, reflexo: float}|null  $metrics
+     * @param  array<string, mixed>  $classification
+     * @param  array<string, array<string, mixed>>  $fields  {valor, confianca, legivel, ...}
+     * @param  list<string>  $required  campos obrigatórios (declarados pelo fluxo)
+     * @return list<string>
+     */
+    public function consolidate(?array $metrics, array $classification, array $fields, array $required, ParameterSnapshot $p): array
+    {
+        $problems = [];
+        $model = (array) ($classification['qualidade'] ?? []);
+
+        if ($classification['tipo'] === 'ilegivel') {
+            $problems[] = MediaProblem::ILEGIVEL;
+        }
+
+        if ($metrics !== null) {
+            $checks = [
+                MediaProblem::DESFOCADO => [$metrics['foco'] < (float) $p->get('qualidade.foco_min'), $metrics['foco'] < (float) $p->get('qualidade.foco_critico'), $model['desfocado'] ?? false],
+                MediaProblem::ESCURO => [$metrics['brilho'] < (float) $p->get('qualidade.brilho_min'), $metrics['brilho'] < (float) $p->get('qualidade.brilho_critico'), $model['escuro'] ?? false],
+                MediaProblem::REFLEXO => [$metrics['reflexo'] > (float) $p->get('qualidade.reflexo_max'), $metrics['reflexo'] > (float) $p->get('qualidade.reflexo_critico'), $model['reflexo'] ?? false],
+            ];
+            foreach ($checks as $problem => [$outOfRange, $critical, $modelSays]) {
+                if (($outOfRange && $modelSays) || $critical) {
+                    $problems[] = $problem;
+                }
+            }
+        }
+
+        if (($model['cortado'] ?? false) && ! ($model['cantos_visiveis'] ?? true)) {
+            $problems[] = MediaProblem::CORTADO;
+        }
+
+        if (in_array($classification['tipo'], ['fatura_energia', 'documento_identidade'], true)) {
+            $relevant = $required !== [] ? array_intersect_key($fields, array_flip($required)) : $fields;
+
+            $missing = array_filter($required, fn ($f) => ($fields[$f]['valor'] ?? null) === null);
+            if ($missing !== []) {
+                $problems[] = MediaProblem::INCOMPLETO;
+            }
+
+            // Sem campos obrigatórios declarados não dá para separar "ilegível" de "não existe no documento".
+            $unreadable = array_filter($relevant, fn ($f) => ! $f['legivel']);
+            if ($required !== [] && count($unreadable) > count($relevant) / 2) {
+                $problems[] = MediaProblem::ILEGIVEL;
+            }
+
+            $low = array_filter($relevant, fn ($f) => $f['valor'] !== null && $f['confianca'] < (float) $p->get('midia.campo_confianca_min'));
+            if ($low !== []) {
+                $problems[] = MediaProblem::BAIXA_CONFIANCA;
+            }
+        }
+
+        return array_values(array_unique($problems));
+    }
+}

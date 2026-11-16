@@ -1,0 +1,18 @@
+{
+  "campos": {
+    "titular_nome": { "descricao": "Nome do titular da conta", "tipo": "nome" },
+    "titular_documento": { "descricao": "CPF ou CNPJ do titular", "tipo": "documento" },
+    "distribuidora": { "descricao": "Nome da distribuidora de energia" },
+    "unidade_consumidora": { "descricao": "Número da unidade consumidora / instalação / código do cliente", "tipo": "codigo" },
+    "endereco": { "descricao": "Endereço da unidade consumidora" },
+    "classe": { "descricao": "Classe de consumo (residencial, comercial, rural…)" },
+    "grupo_subgrupo": { "descricao": "Grupo e subgrupo tarifário (ex.: B1, A4)" },
+    "mes_referencia": { "descricao": "Mês de referência no formato MM/AAAA", "tipo": "mes" },
+    "vencimento": { "descricao": "Data de vencimento DD/MM/AAAA", "tipo": "data" },
+    "valor_total": { "descricao": "Valor total a pagar, só números com vírgula decimal", "tipo": "valor" },
+    "consumo_kwh": { "descricao": "Consumo do mês em kWh, só números", "tipo": "numero" },
+    "energia_injetada_kwh": { "descricao": "Energia injetada em kWh, se constar", "tipo": "numero" },
+    "creditos": { "descricao": "Saldo de créditos de energia, se constar" },
+    "indicacao_debito": { "descricao": "Indicação de débito anterior ou fatura em atraso, se constar" }
+  }
+}

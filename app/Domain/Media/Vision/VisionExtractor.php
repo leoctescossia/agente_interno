@@ -1,0 +1,77 @@
+<?php
+
+namespace App\Domain\Media\Vision;
+
+use App\Domain\Llm\LlmCallContext;
+use App\Domain\Llm\LlmGateway;
+use App\Domain\Llm\LlmRequest;
+use App\Domain\Llm\Prompts\PromptRepository;
+
+/**
+ * Extração estruturada em resolução alta, com schema ESTRITO por tipo e SÓ os campos pedidos
+ * (minimização de dados). Sem ferramentas; a saída é revalidada depois.
+ */
+final class VisionExtractor
+{
+    public function __construct(
+        private readonly LlmGateway $llm,
+        private readonly PromptRepository $prompts,
+        private readonly ExtractionSchemaRepository $schemas,
+    ) {}
+
+    /**
+     * @param  list<string>  $jpegs  páginas/imagens do mesmo documento
+     * @param  list<string>|null  $only  campos pedidos (null = todos do schema)
+     * @return array{campos: array<string, array{valor: string|null, confianca: float, legivel: bool}>, schema_version: int}
+     */
+    public function extract(string $type, array $jpegs, ?array $only, LlmCallContext $context, ?string $focus = null): array
+    {
+        $schema = $this->schemas->get($type);
+        $available = $schema->definition['campos'];
+        $fields = $only === null ? array_keys($available) : array_values(array_intersect(array_keys($available), $only));
+
+        $descriptions = implode("\n", array_map(fn ($f) => "- $f: {$available[$f]['descricao']}", $fields));
+        $prompt = $this->prompts->get('media.extracao');
+
+        $response = $this->llm->call(new LlmRequest(
+            slot: 'media',
+            purpose: 'midia.extracao',
+            messages: [
+                ['role' => 'system', 'text' => $prompt->content],
+                ['role' => 'system', 'text' => "Documento: $type\nCampos a transcrever:\n$descriptions"],
+                ['role' => 'user', 'text' => $focus ?? 'Transcreva os campos das imagens anexadas.'],
+            ],
+            schema: self::schema($fields),
+            schemaName: 'extracao',
+            images: array_map(fn (string $jpeg) => ['data_uri' => 'data:image/jpeg;base64,'.base64_encode($jpeg), 'detail' => 'high'], $jpegs),
+            cacheKey: 'midia.extracao:'.$prompt->id.':'.$type,
+            promptVersionIds: [$prompt->id],
+        ), $context);
+
+        $out = [];
+        foreach ($fields as $field) {
+            $value = $response->json[$field] ?? null;
+            $raw = is_array($value) ? ($value['valor'] ?? null) : null;
+            $out[$field] = [
+                'valor' => is_scalar($raw) && trim((string) $raw) !== '' ? trim((string) $raw) : null,
+                'confianca' => is_array($value) ? max(0.0, min(1.0, (float) ($value['confianca'] ?? 0))) : 0.0,
+                'legivel' => is_array($value) && (bool) ($value['legivel'] ?? false),
+            ];
+        }
+
+        return ['campos' => $out, 'schema_version' => $schema->version];
+    }
+
+    /**
+     * @param  list<string>  $fields
+     * @return array<string, mixed>
+     */
+    public static function schema(array $fields): array
+    {
+        $field = ['type' => 'object', 'additionalProperties' => false, 'required' => ['valor', 'confianca', 'legivel'], 'properties' => [
+            'valor' => ['type' => ['string', 'null']], 'confianca' => ['type' => 'number'], 'legivel' => ['type' => 'boolean'],
+        ]];
+
+        return ['type' => 'object', 'additionalProperties' => false, 'required' => $fields, 'properties' => array_fill_keys($fields, $field)];
+    }
+}

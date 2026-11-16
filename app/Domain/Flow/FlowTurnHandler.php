@@ -20,6 +20,7 @@ use App\Domain\Flow\Templates\TemplateRepository;
 use App\Domain\Llm\LlmCallContext;
 use App\Domain\Llm\Models\OutputRule;
 use App\Domain\Llm\Prompts\PromptRepository;
+use App\Domain\Media\Models\MediaAnalysis;
 use App\Domain\Memory\ConversationState;
 use App\Domain\Memory\HistoryLoader;
 use App\Domain\Memory\StateChange;
@@ -60,13 +61,21 @@ final class FlowTurnHandler implements TurnHandler
         $state = $this->states->load($context->conversation);
         $params = $this->parameters->snapshot($version);
 
-        $interpretation = $this->interpreter->interpret(new InterpretRequest($context, $flow, $state, $params));
+        $analyses = MediaAnalysis::query()
+            ->where('conversation_id', $context->conversation->id)
+            ->whereNull('applied_at')
+            ->whereIn('status', [MediaAnalysis::ANALYZED, MediaAnalysis::REJECTED])
+            ->orderBy('created_at')->orderBy('page')
+            ->get();
+        $mediaEvents = array_values($analyses->map(fn (MediaAnalysis $a) => self::mediaEvent($a))->all());
+
+        $interpretation = $this->interpreter->interpret(new InterpretRequest($context, $flow, $state, $params, self::mediaSummary($mediaEvents)));
 
         $decision = $this->engine->decide($flow, $state, new TurnInput(
             $interpretation,
             now(),
             $context->messages->mapWithKeys(fn (Message $m) => [(int) $m->seq => $m->id])->all(),
-            [],
+            $mediaEvents,
             $this->idleSeconds($context),
         ), $params);
 
@@ -100,6 +109,7 @@ final class FlowTurnHandler implements TurnHandler
             status: $decision->status !== null && $decision->status !== 'humano' ? ConversationStatus::from($decision->status) : null,
             flowVersion: $version->label(),
             stateChange: new StateChange($ws->state(), [...$decision->mutations, ...$ws->mutations()], $state->version, $version->id),
+            mediaAnalysisIds: array_values(array_map(fn (MediaAnalysis $a) => $a->id, $analyses->all())),
             audit: [
                 'interpretation' => $interpretation->toArray(),
                 'decision' => [
@@ -110,6 +120,42 @@ final class FlowTurnHandler implements TurnHandler
                 'parameters' => $params->values,
             ],
         );
+    }
+
+    /** @return array<string, mixed> evento completo para o motor (com valores; fica só no backend) */
+    private static function mediaEvent(MediaAnalysis $analysis): array
+    {
+        return [
+            'analysis_id' => $analysis->id,
+            'attachment_id' => $analysis->attachment_id,
+            'pagina' => $analysis->page,
+            'status' => $analysis->status,
+            'tipo' => $analysis->classification,
+            'subtipo' => $analysis->document_subtype,
+            'lado' => $analysis->side,
+            'confianca' => $analysis->classification_confidence,
+            'campos' => $analysis->fields ?? [],
+            'validacoes' => $analysis->validations,
+            'problemas' => $analysis->problems,
+            'sinais' => $analysis->signals,
+            'fatura' => $analysis->validations['fatura'] ?? null,
+        ];
+    }
+
+    /**
+     * Resumo para o interpretador: tipo, lado, problemas e QUAIS campos foram lidos — nunca os valores.
+     *
+     * @param  list<array<string, mixed>>  $events
+     * @return list<array<string, mixed>>
+     */
+    private static function mediaSummary(array $events): array
+    {
+        return array_map(fn (array $e) => [
+            'tipo' => $e['tipo'],
+            'lado' => $e['lado'],
+            'problemas' => $e['problemas'],
+            'campos_lidos' => array_keys(array_filter((array) $e['campos'], fn ($f) => ($f['valor'] ?? null) !== null)),
+        ], $events);
     }
 
     /** @param array<string, mixed>|null $step */

@@ -20,11 +20,11 @@ schema_version: 1
 fluxo: nome_do_fluxo           # a-z, 0-9, _
 etapa_inicial: <id>
 dados_schema: { type: object, properties: { <campo>: { type, x-pii?, x-validador?, enum?, maxLength?, minimum?, maximum? } } }
-documentos: {}                 # exigências de mídia (Fase 5)
+documentos: { identidade, fatura_energia, conferencia_nome }   # ver "Mídia"
 parametros: { <chave>: { tipo, padrao, descricao? } }
 usar_gatilhos_padrao: true     # gatilho do núcleo: pedido_humano → handoff (desligue com false)
 gatilhos_globais: [ { quando, acao } ]
-problemas_midia: {}            # mapeamento problema → comportamento (Fase 5)
+problemas_midia: { <problema>|padrao: { template, handoff_apos? } }   # ver "Mídia"
 templates: { <chave>: "texto" | { texto, modo?, obrigatorios? } }
 etapas: [ ... ]
 ```
@@ -89,8 +89,8 @@ Symfony ExpressionLanguage restrita: `==`, `!=`, `<`, `>=`, `and`, `or`, `not`, 
 | `interpretacao` | `classe`, `confianca`, `intencoes` (lista de classes adicionais), `responde_pergunta_pendente`, `campos` (campo → valor), `sinais.frustracao`, `sinais.tentativa_extrair_instrucoes` |
 | `dados.<campo>` | `valor`, `fonte` (`confirmado`, `inferido`, `documento`, `externo` ou nulo), `confianca` |
 | `estado` | `etapa`, `tentativas` (da etapa atual), `tempo_inativo` (segundos desde a mensagem anterior do cliente, ou nulo), `status`, `primeiro_turno`, `aguardando_resposta` |
-| `midia` | Registro de documentos da conversa (Fase 5), ex.: `midia.identidade.frente_recebida` |
-| `eventos` | Lista de eventos do turno: `divergencia`, `dado_invalido` e os emitidos por ações |
+| `midia` | Registro de documentos da conversa (ver "Mídia") e `midia.ultimo` (tipo, lado e problemas do último arquivo deste turno) |
+| `eventos` | Lista de eventos do turno: `divergencia`, `dado_invalido`, os de mídia (ver "Mídia") e os emitidos por ações |
 
 Funções: `param('chave')`, `calc('nome', ...)`, `len(x)`, `contains(texto_ou_lista, x)`, `days_between(a, b)`, `now()`.
 
@@ -120,3 +120,41 @@ Valor final = padrão do núcleo → `padrao` do fluxo → valor do tenant → v
 8. Bloqueios → 9. Transições → 10. Sem transição: conta tentativa e repete a pergunta.
 
 A transição sugerida pelo LLM nunca decide: ela é comparada com a escolhida e, se divergir, fica registrada no rastro do turno.
+
+## Mídia
+
+A análise de cada arquivo roda na fila `media`; o resultado é aplicado no turno seguinte à análise (nunca altera o estado sozinho). Detalhe técnico: [`RESPOSTAS_E_ANALISES.md`](RESPOSTAS_E_ANALISES.md), Parte B.
+
+```yaml
+documentos:
+  identidade:
+    lados_obrigatorios: [frente, verso]     # padrão
+    campos: [nome, cpf]                     # minimização: só estes são pedidos ao modelo (padrão: todos)
+    campos_dados: { cpf: cpf }              # campo extraído → campo de dados (fonte `documento`)
+  fatura_energia:
+    campos_obrigatorios: [titular_nome, unidade_consumidora, mes_referencia]
+    campos_dados: { titular_nome: titular_fatura }
+  conferencia_nome: { campo_cliente: nome_cliente }
+
+problemas_midia:                            # sem mapeamento, o problema só vira evento
+  padrao: { template: midia_problema, handoff_apos: 3 }   # problemas bloqueantes sem regra própria
+  cortado: { template: midia_cortada }
+  tipo_inesperado: { template: midia_tipo_inesperado }
+```
+
+- Templates de `problemas_midia` recebem a variável `problema` (texto amigável, ex.: "a foto ficou desfocada"). Problema mapeado preserva a etapa e conta em `midia_reenvios`; com `handoff_apos`, transfere ao atingir o número.
+- Campos extraídos (identidade): `tipo`, `lado`, `nome`, `cpf`, `numero_documento`, `validade`. Fatura: `titular_nome`, `titular_documento`, `distribuidora`, `unidade_consumidora`, `endereco`, `classe`, `grupo_subgrupo`, `mes_referencia`, `vencimento`, `valor_total`, `consumo_kwh`, `energia_injetada_kwh`, `creditos`, `indicacao_debito`. A lista é extensível (`extraction_schemas`).
+
+| Variável | Conteúdo |
+|---|---|
+| `midia.identidade` | `frente_recebida`, `verso_recebido`, `completo` (conforme `lados_obrigatorios`), `cpf_valido`, `vencido`, `subtipo` (cnh/rg/cin/outro) |
+| `midia.fatura_energia` | `recebida`, `valida`, `motivos` (ex.: `campo_ausente:mes_referencia`, `fatura_antiga`, `problema:desfocado`) |
+| `midia.conferencia_nome` | `resultado` (`igual`, `provavelmente_igual`, `diferente`), `pontuacao` |
+| `midia.ultimo` | `tipo`, `lado`, `problemas` do último arquivo deste turno |
+
+Eventos de mídia: `documento_recebido`, `midia_problema`, `tipo_inesperado`, `midia_fora_de_etapa`, `midia_ignorada`, `lado_faltando`, `lado_desconhecido`, `documentos_diferentes`, `documento_vencido`, `fatura_valida`, `fatura_invalida`, `conferencia_nome`, `nome_igual`, `nome_provavelmente_igual`, `nome_diferente`, `duplicado`, `falha_analise_midia` (o núcleo transfere com motivo `falha_midia`, salvo `usar_gatilhos_padrao: false`).
+
+Problemas: `ilegivel`, `cortado`, `desfocado`, `reflexo`, `escuro`, `incompleto`, `baixa_confianca`, `arquivo_corrompido`, `protegido_por_senha`, `formato_nao_suportado`, `muito_grande` (bloqueantes) e `tipo_inesperado`, `lado_faltando`, `duplicado` (contextuais).
+
+Parâmetros de mídia (editáveis): `midia.classificacao_confianca_min` (0.6), `midia.campo_confianca_min` (0.7), `midia.max_passadas` (1), `midia.fator_divergencia_texto` (0.5), `qualidade.foco_min`/`foco_critico` (40/12), `qualidade.brilho_min`/`brilho_critico` (60/35), `qualidade.reflexo_max`/`reflexo_critico` (0.12/0.3), `nomes.limiar_igual` (0.97), `nomes.limiar_provavelmente_igual` (0.85) e `fatura.idade_max_meses` (**sem padrão**: o fluxo comercial define). Os limiares de qualidade foram calibrados com imagens sintéticas e devem ser revistos com amostras reais anonimizadas.
+

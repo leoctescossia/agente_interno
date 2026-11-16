@@ -14,6 +14,8 @@ Backend multi-tenant que recebe mensagens e anexos por API, controla o fluxo da 
 
 - **Fase 4:** interpretador e Responder com LLM (OpenAI Responses API, JSON Schema estrito), validador de saída, prompts versionados, histórico de N interações, custos por chamada/turno/conversa, disjuntor e modelo de contingência.
 
+- **Fase 5:** análise de mídia (faturas e documentos de identidade): download seguro, tipo real, HEIC/PDF, métricas de qualidade, classificação e extração por visão com schema estrito, cruzamento com o texto do PDF, validação de CPF/CNPJ/datas, problemas padronizados, frente/verso, conferência de nomes, deduplicação e retenção.
+
 Para responder de verdade é preciso `OPENAI_API_KEY` no `.env`, um fluxo publicado (`ane:flow:import <tenant> <arquivo> --publish`) e, para custos, o preço do modelo (`ane:llm:price`).
 
 ## Rodando localmente

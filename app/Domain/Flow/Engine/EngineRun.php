@@ -8,6 +8,7 @@ use App\Domain\Flow\Expressions\ExpressionError;
 use App\Domain\Flow\Expressions\ExpressionEvaluator;
 use App\Domain\Flow\Interpretation\Interpretation;
 use App\Domain\Flow\ParameterSnapshot;
+use App\Domain\Media\MediaProblem;
 use App\Domain\Memory\ConversationState;
 use App\Domain\Memory\FieldValidator;
 use App\Domain\Memory\FieldValue;
@@ -56,6 +57,14 @@ final class EngineRun
 
     private bool $handedOff = false;
 
+    /** @var list<string> problemas de mídia deste turno */
+    private array $mediaProblems = [];
+
+    /** @var array<string, mixed>|null */
+    private ?array $mediaLast = null;
+
+    private bool $mediaDocuments = false;
+
     public function __construct(
         private readonly CompiledFlow $flow,
         ConversationState $state,
@@ -65,6 +74,7 @@ final class EngineRun
         private readonly StateMutator $mutator,
         private readonly FieldValidator $validator,
         private readonly CalculatorRegistry $calculators,
+        private readonly MediaApplier $media,
     ) {
         $this->ws = new StateWorkspace($state);
         $this->interpretation = $input->interpretation;
@@ -76,9 +86,7 @@ final class EngineRun
         $this->note('interpretacao', ['classe' => $interpretation->classe, 'confianca' => $interpretation->confianca]);
 
         $this->applyExtractedFields($interpretation);
-        foreach ($this->input->mediaEvents as $event) {
-            $this->events[] = (string) ($event['tipo'] ?? 'midia');
-        }
+        $this->applyMedia();
 
         if ($this->runGlobalTriggers()) {
             return $this->finish();
@@ -93,6 +101,10 @@ final class EngineRun
             }
             $this->enter($this->flow->initialStep(), null, 0);
 
+            return $this->finish();
+        }
+
+        if ($this->handleMediaProblems()) {
             return $this->finish();
         }
 
@@ -119,7 +131,8 @@ final class EngineRun
         }
 
         $expected = $step['respostas_esperadas'];
-        if ($expected !== [] && ! in_array($interpretation->classe, $expected, true) && $interpretation->classe !== 'correcao') {
+        // Documento recebido neste turno também é resposta (ex.: só a foto, sem texto).
+        if ($expected !== [] && ! $this->mediaDocuments && ! in_array($interpretation->classe, $expected, true) && $interpretation->classe !== 'correcao') {
             $this->note('classe_nao_esperada', ['classe' => $interpretation->classe, 'esperadas' => $expected]);
             if (! $this->countAttempt($step)) {
                 $this->plan[] = new PlanItem(PlanItem::CLARIFICATION, pendingQuestion: true);
@@ -206,6 +219,66 @@ final class EngineRun
         }
     }
 
+    // ---------------------------------------------------------------- mídia
+
+    private function applyMedia(): void
+    {
+        if ($this->input->mediaEvents === []) {
+            return;
+        }
+        $etapa = $this->ws->core('etapa');
+        $step = is_string($etapa) && $this->flow->hasStep($etapa) ? $this->flow->step($etapa) : null;
+
+        $result = $this->media->apply($this->ws, $this->flow, $this->input->mediaEvents, $step, $this->params);
+        $this->events = [...$this->events, ...$result['events']];
+        $this->mediaProblems = $result['problems'];
+        $this->mediaLast = $result['last'];
+        $this->mediaDocuments = $result['documents'];
+        if ($result['documents'] && $result['problems'] === []) {
+            $this->ws->setCore('midia_reenvios', 0, self::ORIGIN_ENGINE, 'documento_aceito');
+        }
+        $this->note('midia', ['eventos' => $result['events'], 'problemas' => $result['problems']]);
+    }
+
+    /**
+     * Problema na mídia com orientação definida pelo fluxo (`problemas_midia`): orienta e preserva a etapa.
+     * Sem mapeamento, o problema só vira evento e o fluxo segue (pode tratá-lo em bloqueios/transições).
+     */
+    private function handleMediaProblems(): bool
+    {
+        $mapping = (array) ($this->flow->data['problemas_midia'] ?? []);
+        if ($this->mediaProblems === [] || $mapping === []) {
+            return false;
+        }
+
+        $rule = null;
+        $problem = '';
+        foreach ($this->mediaProblems as $candidate) {
+            $rule = $mapping[$candidate] ?? (in_array($candidate, MediaProblem::BLOCKING, true) ? ($mapping['padrao'] ?? null) : null);
+            if ($rule !== null) {
+                $problem = $candidate;
+                break;
+            }
+        }
+        if ($rule === null) {
+            return false;
+        }
+
+        $resends = (int) $this->ws->core('midia_reenvios', 0) + 1;
+        $this->ws->setCore('midia_reenvios', $resends, self::ORIGIN_ENGINE, "problema_midia:$problem");
+        $this->note('problema_midia', ['problema' => $problem, 'reenvios' => $resends]);
+
+        if (isset($rule['handoff_apos']) && $resends >= (int) $rule['handoff_apos']) {
+            $this->handoff('falha_midia', 'transferindo', [], true);
+
+            return true;
+        }
+
+        $this->plan[] = new PlanItem(PlanItem::TEMPLATE, (string) $rule['template'], ['problema' => MediaProblem::LABELS[$problem] ?? $problem]);
+
+        return true;
+    }
+
     // ---------------------------------------------------------------- gatilhos
 
     /** @return bool true se o turno terminou aqui */
@@ -214,6 +287,8 @@ final class EngineRun
         $triggers = $this->flow->globalTriggers();
         if ($this->flow->data['usar_gatilhos_padrao'] ?? true) {
             $triggers[] = ['quando' => "interpretacao.classe == 'pedido_humano'", 'acao' => ['tipo' => 'handoff', 'motivo' => 'pedido_do_cliente', 'template' => 'transferindo', 'padrao' => true]];
+            // §12: falhas repetidas da análise de mídia (esgotadas as tentativas do job)
+            $triggers[] = ['quando' => "'falha_analise_midia' in eventos", 'acao' => ['tipo' => 'handoff', 'motivo' => 'falha_midia', 'template' => 'transferindo', 'padrao' => true]];
         }
 
         foreach ($triggers as $i => $trigger) {
@@ -546,7 +621,7 @@ final class EngineRun
                 'primeiro_turno' => $this->ws->original()->etapa() === null,
                 'aguardando_resposta' => (bool) $this->ws->core('aguardando_resposta', false),
             ],
-            'midia' => (array) $this->ws->core('documentos', []),
+            'midia' => [...array_replace_recursive(MediaApplier::DEFAULT_REGISTRY, (array) $this->ws->core('documentos', [])), 'ultimo' => $this->mediaLast],
             'eventos' => array_values(array_unique($this->events)),
         ];
     }

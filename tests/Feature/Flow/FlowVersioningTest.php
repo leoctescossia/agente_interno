@@ -32,7 +32,7 @@ it('importa como rascunho, grava os templates e é idempotente para o mesmo arqu
     expect($v1->status)->toBe('draft')->and($v1->number)->toBe(1)
         ->and($again->id)->toBe($v1->id)
         ->and($v1->label())->toBe('fixture_neutro@1');
-    ($this->as)(fn () => expect(MessageTemplate::query()->where('active', true)->count())->toBe(14));
+    ($this->as)(fn () => expect(MessageTemplate::query()->where('active', true)->count())->toBe(17));
 
     $v2 = ($this->import)($this->v2Yaml);
     expect($v2->number)->toBe(2);
@@ -118,7 +118,7 @@ it('resolve parâmetros: núcleo < padrão do fluxo < tenant < fluxo do tenant',
 it('comandos: valida, importa e publica, publica versão anterior e simula migração', function () {
     $file = base_path('tests/Fixtures/flows/fixture_neutro.yaml');
 
-    $this->artisan('ane:flow:validate', ['file' => $file])->expectsOutputToContain('4 etapas')->assertSuccessful();
+    $this->artisan('ane:flow:validate', ['file' => $file])->expectsOutputToContain('4 etapas, 17 templates')->assertSuccessful();
     $this->artisan('ane:flow:import', ['tenant' => $this->tenant->slug, 'file' => $file, '--publish' => true])
         ->expectsOutputToContain('fixture_neutro@1 (published)')->assertSuccessful();
     $this->artisan('ane:flow:publish', ['tenant' => $this->tenant->slug, 'flow' => 'fixture_neutro', 'number' => 9])->assertFailed();

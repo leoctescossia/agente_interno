@@ -9,6 +9,8 @@ use App\Domain\Flow\Interpretation\Interpreter;
 use App\Domain\Flow\Interpretation\LlmInterpreter;
 use App\Domain\Llm\Contracts\LlmProvider;
 use App\Domain\Llm\Providers\OpenAiProvider;
+use App\Domain\Media\Fetch\DnsHostResolver;
+use App\Domain\Media\Fetch\HostResolver;
 use App\Domain\Tenancy\TenantContext;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\ServiceProvider;
@@ -29,6 +31,8 @@ class AppServiceProvider extends ServiceProvider
             'openai' => new OpenAiProvider,
             default => throw new InvalidArgumentException('Provedor de LLM desconhecido: '.config('ane.llm.provider')),
         });
+
+        $this->app->bind(HostResolver::class, DnsHostResolver::class);
 
         // Calculadoras chegam com o fluxo comercial (§18): registre-as aqui.
         $this->app->singleton(CalculatorRegistry::class, fn () => new CalculatorRegistry([]));

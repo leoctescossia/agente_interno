@@ -174,11 +174,25 @@ it('a transição pedida pelo LLM é ignorada quando a condição do fluxo não 
         ->and(F::traced($d))->toContain('transicao_do_llm_ignorada');
 });
 
-it('erro ao avaliar uma condição nunca autoriza avanço (sem dados de mídia ainda)', function () {
+it('erro ao avaliar uma condição nunca autoriza avanço', function () {
+    // `interpretacao.campos` sem campos é uma lista vazia: acessar uma propriedade dela falha na execução.
+    $yaml = str_replace(
+        'quando: "dados.nome_cliente.fonte == \'confirmado\'"',
+        'quando: "interpretacao.campos.nome_cliente != null or dados.nome_cliente.fonte == \'confirmado\'"',
+        F::yaml(),
+    );
+
+    $d = F::decide(F::state('coleta_nome'), F::interp('afirmativa'), flow: F::flow($yaml));
+
+    expect($d->etapa())->toBe('coleta_nome')
+        ->and(F::traced($d))->toContain('erro_expressao');
+});
+
+it('sem mídia ainda, as variáveis midia.* existem com valores padrão', function () {
     $d = F::decide(F::state('envio_documento', ['nome_cliente' => 'Ana']), F::interp('afirmativa'));
 
     expect($d->etapa())->toBe('envio_documento')
-        ->and(F::traced($d))->toContain('erro_expressao');
+        ->and(F::traced($d))->not->toContain('erro_expressao');
 });
 
 it('dado inválido (CPF) não é gravado e gera evento', function () {

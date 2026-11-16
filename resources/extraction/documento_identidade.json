@@ -1,0 +1,10 @@
+{
+  "campos": {
+    "tipo": { "descricao": "Tipo do documento: CNH, RG, CIN ou outro" },
+    "lado": { "descricao": "frente, verso ou ambos" },
+    "nome": { "descricao": "Nome completo do titular", "tipo": "nome" },
+    "cpf": { "descricao": "CPF do titular", "tipo": "documento" },
+    "numero_documento": { "descricao": "Número do documento (RG, registro da CNH ou CIN)", "tipo": "codigo" },
+    "validade": { "descricao": "Data de validade DD/MM/AAAA, se houver", "tipo": "data" }
+  }
+}

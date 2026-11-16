@@ -55,6 +55,32 @@ final class FakeLlmProvider implements LlmProvider
         return new LlmResponse((string) json_encode($json, JSON_UNESCAPED_UNICODE), $json, $model, $in, $cached, $out);
     }
 
+    /**
+     * Resposta de classificação de imagem.
+     *
+     * @param  array<string, bool>  $quality
+     * @return array<string, mixed>
+     */
+    public static function classification(string $tipo, float $confianca = 0.95, ?string $subtipo = null, ?string $lado = null, array $quality = [], bool $injection = false): array
+    {
+        return [
+            'tipo' => $tipo, 'confianca' => $confianca, 'subtipo' => $subtipo, 'lado' => $lado,
+            'qualidade' => [...['cortado' => false, 'cantos_visiveis' => true, 'reflexo' => false, 'desfocado' => false, 'escuro' => false, 'foto_de_tela' => false], ...$quality],
+            'texto_instrucional_detectado' => $injection,
+        ];
+    }
+
+    /**
+     * Resposta de extração: campo => [valor, confiança].
+     *
+     * @param  array<string, array{0: string|null, 1: float}>  $fields
+     * @return array<string, mixed>
+     */
+    public static function extraction(array $fields): array
+    {
+        return array_map(fn ($f) => ['valor' => $f[0], 'confianca' => $f[1], 'legivel' => $f[0] !== null], $fields);
+    }
+
     /** @return array<string, mixed> */
     private function default(LlmRequest $request): array
     {
@@ -64,6 +90,13 @@ final class FakeLlmProvider implements LlmProvider
 
             return ['itens' => array_values(array_map(fn ($i) => ['item_id' => $i['item_id'], 'texto' => $i['texto_base']],
                 array_filter($plan, fn ($i) => $i['acao'] === 'reescrever')))];
+        }
+
+        if ($request->purpose === 'midia.classificacao') {
+            return self::classification('sem_relacao', 0.9);
+        }
+        if ($request->purpose === 'midia.extracao') {
+            return array_fill_keys(array_keys($request->schema['properties'] ?? []), ['valor' => null, 'confianca' => 0.0, 'legivel' => false]);
         }
 
         return ['classe_resposta' => 'neutra', 'confianca' => 0.9, 'intencoes_adicionais' => [], 'responde_pergunta_pendente' => false,

@@ -8,10 +8,12 @@ use App\Domain\Conversation\Enums\TurnStatus;
 use App\Domain\Conversation\HandoffService;
 use App\Domain\Conversation\Models\Conversation;
 use App\Domain\Conversation\Models\Message;
+use App\Domain\Conversation\Models\MessageAttachment;
 use App\Domain\Conversation\Models\Turn;
 use App\Domain\Delivery\Models\Delivery;
 use App\Domain\Delivery\OutboxWriter;
 use App\Domain\Llm\Models\LlmCall;
+use App\Domain\Media\Models\MediaAnalysis;
 use App\Domain\Memory\StateRepository;
 use App\Domain\Support\ConversationLock;
 use App\Domain\Tenancy\TenantContext;
@@ -58,6 +60,10 @@ final class TurnOrchestrator
             $wait = $this->secondsUntilReady($turn, $scheduledFor);
             if ($wait !== 0) {
                 return $wait;
+            }
+            $mediaWait = $this->secondsWaitingForMedia($turn);
+            if ($mediaWait > 0) {
+                return $mediaWait;
             }
         }
 
@@ -107,6 +113,30 @@ final class TurnOrchestrator
         }
 
         return max(1, (int) ceil(now()->diffInMilliseconds($readyAt) / 1000));
+    }
+
+    /**
+     * O turno espera a análise dos anexos das suas mensagens (até ane.media.max_wait_s após ficar pronto).
+     * Esgotado o prazo, segue sem ela; o resultado entra no próximo turno (análises ainda não aplicadas).
+     */
+    private function secondsWaitingForMedia(Turn $turn): int
+    {
+        $pending = MessageAttachment::query()
+            ->whereIn('message_id', Message::query()->select('id')->where('turn_id', $turn->id))
+            ->whereIn('status', MessageAttachment::IN_PROGRESS)
+            ->exists();
+        if (! $pending) {
+            return 0;
+        }
+
+        $deadline = $turn->readyAt()->copy()->addSeconds((int) config('ane.media.max_wait_s'));
+        if (! $deadline->isFuture()) {
+            Log::warning('turno.seguiu_sem_midia', ['turn_id' => $turn->id]);
+
+            return 0;
+        }
+
+        return 2;
     }
 
     /** Congela o intervalo de mensagens e marca o turno como em execução. */
@@ -238,6 +268,11 @@ final class TurnOrchestrator
         $turn->status = TurnStatus::Committed;
         $turn->finished_at = $now;
         $turn->latency_ms = (int) $turn->last_message_at->diffInMilliseconds($now);
+        if ($result->mediaAnalysisIds !== []) {
+            MediaAnalysis::query()->whereIn('id', $result->mediaAnalysisIds)->whereNull('applied_at')
+                ->update(['applied_at' => $now, 'applied_turn_id' => $turn->id]);
+        }
+
         $turn->cost_micros = (int) LlmCall::query()->where('turn_id', $turn->id)->sum('cost_micros');
         $conversation->cost_total_micros = (int) LlmCall::query()->where('conversation_id', $conversation->id)->sum('cost_micros');
         $conversation->save();

@@ -13,6 +13,7 @@ use App\Domain\Conversation\Models\Turn;
 use App\Domain\Conversation\Turn\TurnScheduler;
 use App\Domain\Tenancy\Models\ApiClient;
 use App\Domain\Tenancy\TenantContext;
+use App\Jobs\AnalyzeAttachmentJob;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -134,7 +135,12 @@ final class MessageIngestor
             'shadow' => $shadow,
         ]);
 
-        $this->createAttachments($conversation, $message, $payload['attachments'] ?? [], $storedFiles);
+        $attachments = $this->createAttachments($conversation, $message, $payload['attachments'] ?? [], $storedFiles);
+        DB::afterCommit(function () use ($attachments): void {
+            foreach ($attachments as $attachment) {
+                AnalyzeAttachmentJob::dispatchSafely($attachment);
+            }
+        });
 
         // Mensagem de atendente, ou cliente falando com humano: só histórico, o bot não responde.
         if ($author !== 'cliente' || $conversation->status === ConversationStatus::Humano) {
@@ -175,13 +181,19 @@ final class MessageIngestor
      * @param  list<array<string, mixed>>  $attachments
      * @param  array<string, array{path: string, sha256: string, size: int, mime: string|null}>  $storedFiles
      */
-    private function createAttachments(Conversation $conversation, Message $message, array $attachments, array $storedFiles): void
+    /**
+     * @param  list<array<string, mixed>>  $attachments
+     * @param  array<string, array{path: string, sha256: string, size: int, mime: string|null}>  $storedFiles
+     * @return list<MessageAttachment>
+     */
+    private function createAttachments(Conversation $conversation, Message $message, array $attachments, array $storedFiles): array
     {
+        $created = [];
         foreach ($attachments as $attachment) {
             $file = $storedFiles[$attachment['id']] ?? null;
             $url = $attachment['url'] ?? null;
 
-            MessageAttachment::create([
+            $created[] = MessageAttachment::create([
                 'conversation_id' => $conversation->id,
                 'message_id' => $message->id,
                 'external_id' => $attachment['id'],
@@ -199,6 +211,8 @@ final class MessageIngestor
                 'status' => $file !== null ? MessageAttachment::STATUS_STORED : MessageAttachment::STATUS_PENDING,
             ]);
         }
+
+        return $created;
     }
 
     /** Coloca a mensagem no turno aberto (estende o debounce) ou abre um turno novo. */

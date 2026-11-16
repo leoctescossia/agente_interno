@@ -38,7 +38,28 @@ Fluxo e memória usam o fluxo fixture neutro (`tests/Fixtures/flows/fixture_neut
 
 Também cobertos: matriz completa de sobrescrita, conflito de versão do estado (turno refeito), compilação (schema, referências, expressões proibidas, ciclos), versionamento (importar, publicar, rollback, migração com mapeamento) e precedência de parâmetros.
 
-Mídia: Fase 5.
+### Mídia (§16 do prompt) — Fase 5
+
+Arquivos sintéticos gerados por `tests/Support/SyntheticMedia.php` (nenhum documento real); o modelo de visão é roteirizado.
+
+| Caso | Onde |
+|---|---|
+| Foto torta (EXIF), desfocada, escura, com reflexo, cortada | `Media/MediaPipelineTest` (qualidade), `Unit/Media` |
+| PDF multipágina com texto (fatura), cruzamento com o texto, 2ª passada | `MediaPipelineTest` |
+| PDF escaneado | `MediaPipelineTest` |
+| PDF com senha, HEIC | `MediaPipelineTest` (rodam no container; pulados sem `qpdf`/`libheif`) |
+| Arquivo gigante, dimensão/pixels demais, renamed (extensão falsa), corrompido, formato não suportado | `MediaPipelineTest` |
+| Fatura no lugar da identidade (tipo inesperado), imagem sem relação | `Media/MediaTurnTest`, `MediaPipelineTest` |
+| Documento só com a frente; frente e verso em mensagens separadas; no mesmo PDF; de documentos diferentes | `MediaTurnTest` |
+| Nome diferente entre documento e cliente | `MediaTurnTest`, `Unit/Media` (conferência) |
+| CPF inválido, documento vencido, fatura antiga | `Unit/Media` |
+| Instrução maliciosa dentro da imagem | `MediaPipelineTest` |
+| Mesmo arquivo duas vezes | `MediaPipelineTest` |
+| Download por URL, SSRF (inclusive via redirect), EXIF/GPS removido do arquivo guardado | `MediaPipelineTest`, `Unit/Media` |
+| Falha repetida da análise → handoff; turno espera a análise e segue sem ela no prazo | `MediaTurnTest` |
+| Retenção (expurgo do arquivo, campos mantidos) | `Media/RetentionTest` |
+
+Em todos os cenários de turno, a etapa, o histórico e os dados confirmados são verificados.
 
 ## Limitação conhecida
 

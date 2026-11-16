@@ -67,6 +67,16 @@ Legenda de status: **Proposto** (aguardando confirmação; se não houver respos
 | D-53 | Custo por chamada em `llm_calls` (preço vigente em `model_prices`, cadastrado com `ane:llm:price`); custo do turno e da conversa agregados no commit. Sem preço cadastrado, o custo fica nulo (não estimado). | Não inventar preço. | Fase 4 |
 | D-54 | Prompts do núcleo em `resources/prompts/*.md`, versionados em `prompt_versions` (nova versão quando o arquivo muda; versão do tenant tem precedência). | §9. | Fase 4 |
 | D-55 | Até a Fase 6, dúvidas recebem o template `sem_base` (não há base de conhecimento ainda); a regra de ancoragem do validador entra junto com o RAG. | Nunca inventar resposta. | Fase 4 |
+| D-56 | Imagens com **GD + exif** (não Imagick); HEIC via `heif-convert` (libheif); PDF com poppler (`pdfinfo` detecta senha, sem depender de qpdf). | Menos dependências nativas; tudo disponível na imagem Debian. | Fase 5 |
+| D-57 | O arquivo guardado é a versão **sem metadados** (JPEG/PNG: EXIF/GPS removidos sem perda; HEIC: convertido para JPEG sem metadados). O hash de deduplicação é o do arquivo recebido. | §8.1 (remover EXIF) + minimização. | Fase 5 |
+| D-58 | Qualidade: problema só quando a métrica determinística E o modelo concordam, ou quando a métrica está em nível crítico. Reflexo = blocos saturados e uniformes, medido só quando a imagem não é majoritariamente branca. | Evita falso positivo do modelo e de documentos com fundo branco. Limiares calibrados com imagens sintéticas: revisar com amostras reais. | Fase 5 |
+| D-59 | Segunda passada: campos obrigatórios ausentes ou duvidosos; sem obrigatórios declarados, só campos lidos com confiança baixa. | Não pagar para reler campo que não existe no documento. | Fase 5 |
+| D-60 | Resultados da mídia entram no turno por "análises ainda não aplicadas" (`media_analyses.applied_at`), marcadas no commit. O turno espera a análise até `ane.media.max_wait_s` (90 s); depois segue e o resultado entra no turno seguinte. | Atomicidade e nenhum resultado perdido. | Fase 5 |
+| D-61 | Mensagem "estou analisando" **não implementada** (o prompt diz "pode"). | Fica para quando houver medição real do tempo de análise. | Pendente |
+| D-62 | `tipo_inesperado` tem prioridade sobre problemas de qualidade; tipo pedido em outra etapa é "fora de etapa" (guardado conforme `aceita_midia_fora_de_etapa`). | Não pedir "foto melhor" do documento errado. | Fase 5 |
+| D-63 | Validade da fatura e idade máxima são do fluxo (`campos_obrigatorios`, `fatura.idade_max_meses` sem padrão). | §0: não inventar regra de negócio. | Fase 5 |
+| D-64 | Limites de imagem: 8000 px por lado e 40 MP; `memory_limit` 512M nos containers. | GD descomprime a imagem inteira na memória. | Fase 5 |
+| D-65 | Falha repetida da análise (esgotadas 3 tentativas) gera o evento `falha_analise_midia` e o gatilho padrão de handoff `falha_midia`. | §12. | Fase 5 |
 
 ## Perguntas em aberto
 
