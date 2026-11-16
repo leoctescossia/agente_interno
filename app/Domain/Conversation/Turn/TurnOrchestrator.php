@@ -11,6 +11,7 @@ use App\Domain\Conversation\Models\Message;
 use App\Domain\Conversation\Models\Turn;
 use App\Domain\Delivery\Models\Delivery;
 use App\Domain\Delivery\OutboxWriter;
+use App\Domain\Llm\Models\LlmCall;
 use App\Domain\Memory\StateRepository;
 use App\Domain\Support\ConversationLock;
 use App\Domain\Tenancy\TenantContext;
@@ -237,6 +238,9 @@ final class TurnOrchestrator
         $turn->status = TurnStatus::Committed;
         $turn->finished_at = $now;
         $turn->latency_ms = (int) $turn->last_message_at->diffInMilliseconds($now);
+        $turn->cost_micros = (int) LlmCall::query()->where('turn_id', $turn->id)->sum('cost_micros');
+        $conversation->cost_total_micros = (int) LlmCall::query()->where('conversation_id', $conversation->id)->sum('cost_micros');
+        $conversation->save();
         $turn->decision = [...$result->toArray(), ...($result->audit['decision'] ?? [])];
         $turn->interpretation = $result->audit['interpretation'] ?? null;
         $turn->parameters_snapshot = $result->audit['parameters'] ?? null;

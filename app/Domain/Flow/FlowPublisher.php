@@ -6,7 +6,12 @@ use App\Domain\Flow\Compiler\FlowCompiler;
 use App\Domain\Flow\Exceptions\FlowCompilationFailed;
 use App\Domain\Flow\Models\FlowDefinition;
 use App\Domain\Flow\Models\FlowVersion;
+use App\Domain\Flow\Templates\ResolvedItem;
 use App\Domain\Flow\Templates\TemplateRepository;
+use App\Domain\Flow\Templates\TemplateSet;
+use App\Domain\Llm\Models\OutputRule;
+use App\Domain\Response\OutputValidator;
+use App\Domain\Response\ValidationContext;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -18,14 +23,50 @@ final class FlowPublisher
     public function __construct(
         private readonly FlowCompiler $compiler,
         private readonly TemplateRepository $templates,
+        private readonly OutputValidator $validator,
     ) {}
+
+    /**
+     * Templates são enviados sem passar por LLM: precisam respeitar as regras de saída do tenant
+     * (termos proibidos, sistemas internos, identidade) já na publicação.
+     *
+     * @throws FlowCompilationFailed
+     */
+    private function assertTemplatesPassOutputRules(TemplateSet $templates): void
+    {
+        $context = new ValidationContext(
+            new ParameterSnapshot([...config('ane.flow.core_parameters'), 'saida.max_caracteres' => PHP_INT_MAX]),
+            ['*'],
+            [],
+            [],
+            OutputRule::activeRules(),
+        );
+
+        $errors = [];
+        foreach ($templates->all() as $key => $template) {
+            // Variáveis viram marcadores neutros: só o texto fixo do template é avaliado.
+            $text = (string) preg_replace('/\{\{[^}]*\}\}/', 'X', $template->body);
+            $item = new ResolvedItem($key, 'template', $key, $template->version, $text, $template->mode, [], null, $text);
+            foreach ($this->validator->check($item, $context) as $violation) {
+                if (in_array($violation->rule, ['termo_proibido', 'sistemas_internos', 'identidade'], true)) {
+                    $errors[] = "templates.$key: {$violation->rule} ({$violation->detail})";
+                }
+            }
+        }
+
+        if ($errors !== []) {
+            throw new FlowCompilationFailed($errors);
+        }
+    }
 
     /** @throws FlowCompilationFailed */
     public function publish(FlowVersion $version, ?string $actor = null): FlowVersion
     {
         // Recompila com os templates ATUAIS: um template apagado ou alterado depois da importação é detectado aqui.
-        $result = $this->compiler->compile($version->source_yaml, $this->templates->forFlow($version->flow_definition_id)->variablesByKey());
+        $templates = $this->templates->forFlow($version->flow_definition_id);
+        $result = $this->compiler->compile($version->source_yaml, $templates->variablesByKey());
         $result->compiledOrFail();
+        $this->assertTemplatesPassOutputRules($templates);
 
         return DB::transaction(function () use ($version, $actor): FlowVersion {
             $definition = FlowDefinition::query()->whereKey($version->flow_definition_id)->lockForUpdate()->firstOrFail();

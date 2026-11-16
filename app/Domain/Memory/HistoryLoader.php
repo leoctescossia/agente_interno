@@ -1,0 +1,50 @@
+<?php
+
+namespace App\Domain\Memory;
+
+use App\Domain\Conversation\Models\Message;
+use App\Domain\Conversation\Models\Turn;
+
+/**
+ * Histórico conversacional para o modelo: as últimas N INTERAÇÕES (bloco de mensagens do cliente
+ * + resposta da Ane), lidas do PostgreSQL, em ordem cronológica. Exclui as mensagens do turno atual.
+ */
+final class HistoryLoader
+{
+    /**
+     * @return list<array{papel: string, texto: string, seq: int|null, em: string}>
+     */
+    public function forTurn(Turn $turn, int $interactions): array
+    {
+        $rows = Message::query()
+            ->where('conversation_id', $turn->conversation_id)
+            ->where(fn ($q) => $q->where('direction', Message::DIRECTION_OUT)->orWhere('seq', '<', $turn->input_from_seq))
+            ->where(fn ($q) => $q->whereNull('turn_id')->orWhere('turn_id', '!=', $turn->id))
+            ->orderByDesc('created_at')->orderByDesc('seq')->orderByDesc('part')
+            ->limit(max(1, $interactions) * 12)
+            ->get();
+
+        // Agrupa do mais recente para o mais antigo: uma interação começa num bloco de mensagens do cliente.
+        $selected = [];
+        $count = 0;
+        $previousWasInbound = false;
+        foreach ($rows as $message) {
+            $inbound = $message->direction === Message::DIRECTION_IN;
+            if (! $inbound && $previousWasInbound) {
+                $count++; // passou de um bloco do cliente para uma resposta anterior: interação fechada
+                if ($count >= $interactions) {
+                    break;
+                }
+            }
+            $selected[] = $message;
+            $previousWasInbound = $inbound;
+        }
+
+        return array_map(fn (Message $m) => [
+            'papel' => $m->direction === Message::DIRECTION_OUT ? 'ane' : $m->role,
+            'texto' => (string) $m->content,
+            'seq' => $m->seq,
+            'em' => $m->created_at->toIso8601String(),
+        ], array_reverse($selected));
+    }
+}

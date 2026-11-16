@@ -15,10 +15,18 @@ use App\Domain\Flow\Interpretation\Interpreter;
 use App\Domain\Flow\Interpretation\InterpretRequest;
 use App\Domain\Flow\Templates\MessagePacker;
 use App\Domain\Flow\Templates\PlanRenderer;
+use App\Domain\Flow\Templates\ResolvedItem;
 use App\Domain\Flow\Templates\TemplateRepository;
+use App\Domain\Llm\LlmCallContext;
+use App\Domain\Llm\Models\OutputRule;
+use App\Domain\Llm\Prompts\PromptRepository;
+use App\Domain\Memory\ConversationState;
+use App\Domain\Memory\HistoryLoader;
 use App\Domain\Memory\StateChange;
 use App\Domain\Memory\StateRepository;
 use App\Domain\Memory\StateWorkspace;
+use App\Domain\Response\Responder;
+use App\Domain\Response\ValidationContext;
 
 /**
  * Turno com motor de fluxo: estado → interpretação → decisão → texto. Não grava nada:
@@ -35,6 +43,9 @@ final class FlowTurnHandler implements TurnHandler
         private readonly TemplateRepository $templates,
         private readonly PlanRenderer $renderer,
         private readonly MessagePacker $packer,
+        private readonly Responder $responder,
+        private readonly PromptRepository $prompts,
+        private readonly HistoryLoader $history,
     ) {}
 
     public function handle(TurnContext $context): TurnResult
@@ -60,26 +71,80 @@ final class FlowTurnHandler implements TurnHandler
         ), $params);
 
         $templates = $this->templates->forFlow($version->flow_definition_id);
-        $rendered = $this->renderer->render($decision->plan, $templates, $state->core['ultima_pergunta'] ?? null);
+        $items = $this->renderer->resolve($decision->plan, $templates, $state->core['ultima_pergunta'] ?? null);
+
+        $etapaFinal = $decision->etapa();
+        $composed = $this->responder->compose(
+            $items,
+            $this->validationContext($context, $decision->state, $etapaFinal !== null && $flow->hasStep($etapaFinal) ? $flow->step($etapaFinal) : null, $params),
+            $templates,
+            $this->responderContext($context, $decision->state, $flow, $etapaFinal),
+            new LlmCallContext($context->conversation->id, $context->turn->id),
+        );
+
+        $actions = $decision->actions;
+        if ($composed->handoffReason !== null && ! in_array('handoff', array_column($actions, 'type'), true)) {
+            $actions[] = ['type' => 'handoff', 'reason' => $composed->handoffReason];
+        }
 
         $ws = new StateWorkspace($decision->state);
-        if ($rendered['pending_question'] !== null) {
-            $ws->setCore('ultima_pergunta', $rendered['pending_question'], 'motor', 'pergunta_feita');
+        $pending = PlanRenderer::pendingQuestion($composed->items);
+        if ($pending !== null) {
+            $ws->setCore('ultima_pergunta', $pending, 'motor', 'pergunta_feita');
         }
 
         return new TurnResult(
-            messages: $this->packer->pack($rendered['texts'], $params),
-            actions: $decision->actions,
+            messages: $this->packer->pack(array_map(fn (ResolvedItem $i) => $i->text, $composed->items), $params),
+            actions: $actions,
             etapa: $decision->etapa(),
             status: $decision->status !== null && $decision->status !== 'humano' ? ConversationStatus::from($decision->status) : null,
             flowVersion: $version->label(),
             stateChange: new StateChange($ws->state(), [...$decision->mutations, ...$ws->mutations()], $state->version, $version->id),
             audit: [
                 'interpretation' => $interpretation->toArray(),
-                'decision' => [...$decision->toArray(), 'templates' => $rendered['templates_used']],
+                'decision' => [
+                    ...$decision->toArray(),
+                    'templates' => array_map(fn (ResolvedItem $i) => $i->templateKey.'@v'.$i->templateVersion.($i->origin !== 'template' ? ' ('.$i->origin.')' : ''), $composed->items),
+                    'validacao' => $composed->validation,
+                ],
                 'parameters' => $params->values,
             ],
         );
+    }
+
+    /** @param array<string, mixed>|null $step */
+    private function validationContext(TurnContext $context, ConversationState $state, ?array $step, ParameterSnapshot $params): ValidationContext
+    {
+        $known = [$context->conversation->conversation_key];
+        foreach ($state->dados as $envelope) {
+            $known[] = is_scalar($envelope['valor'] ?? null) ? (string) $envelope['valor'] : '';
+        }
+        foreach (Message::query()->where('conversation_id', $context->conversation->id)->where('direction', Message::DIRECTION_IN)->get() as $message) {
+            $known[] = (string) $message->content;
+        }
+
+        return new ValidationContext(
+            $params,
+            $step['permite_solicitar_midia'] ?? [],
+            $known,
+            [$this->prompts->get('interpreter')->content, $this->prompts->get('responder')->content],
+            OutputRule::activeRules(),
+            (bool) $context->tenant->setting('identidade.pode_negar_ia'),
+        );
+    }
+
+    /** @return array<string, mixed> */
+    private function responderContext(TurnContext $context, ConversationState $state, CompiledFlow $flow, ?string $etapa): array
+    {
+        $nome = $state->dados['nome_cliente']['valor'] ?? null;
+
+        return [
+            'estilo' => $context->tenant->setting('estilo'),
+            'etapa' => $etapa !== null && $flow->hasStep($etapa) ? $flow->step($etapa)['titulo'] : null,
+            'primeiro_nome_cliente' => is_string($nome) ? explode(' ', trim($nome))[0] : null,
+            'falas_recentes' => array_slice($this->history->forTurn($context->turn, 3), -6),
+            'mensagens_do_cliente_agora' => $context->messages->map(fn (Message $m) => (string) $m->content)->values()->all(),
+        ];
     }
 
     /** Segundos entre a última mensagem do cliente ANTES deste turno e a primeira deste turno. */

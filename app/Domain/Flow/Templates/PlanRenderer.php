@@ -6,11 +6,11 @@ use App\Domain\Flow\Engine\PlanItem;
 use App\Domain\Flow\Exceptions\FlowRuntimeError;
 
 /**
- * Transforma o plano do motor em textos.
+ * Resolve o plano do motor em itens com texto-base (templates renderizados).
  *
- * Fase 3: só templates. Itens `adaptavel` saem como o texto do template (a reescrita pelo LLM entra
- * na Fase 4) e respostas de conhecimento usam o template `sem_base` (a base de conhecimento entra
- * na Fase 6) — o núcleo nunca inventa uma resposta.
+ * - Respostas de conhecimento usam o template `sem_base` até existir a base de conhecimento
+ *   (Fase 6): o núcleo nunca inventa resposta.
+ * - O modo vem do item do plano (etapa) ou do próprio template.
  */
 final class PlanRenderer
 {
@@ -18,16 +18,15 @@ final class PlanRenderer
 
     /**
      * @param  list<PlanItem>  $plan
-     * @return array{texts: list<string>, pending_question: string|null, templates_used: list<string>}
+     * @return list<ResolvedItem>
      */
-    public function render(array $plan, TemplateSet $templates, ?string $previousQuestion): array
+    public function resolve(array $plan, TemplateSet $templates, ?string $previousQuestion): array
     {
-        $texts = [];
-        $pending = null;
-        $used = [];
+        $items = [];
+        $question = $previousQuestion;
 
         foreach ($plan as $item) {
-            [$key, $variables] = $this->resolve($item, $templates, $pending ?? $previousQuestion);
+            [$key, $variables, $questionText] = $this->target($item, $templates, $question);
             $template = $templates->get($key);
 
             if ($template === null) {
@@ -38,49 +37,92 @@ final class PlanRenderer
             }
 
             $text = $this->renderer->render($template->body, $variables);
-            $texts[] = $text;
-            $used[] = $key.'@v'.$template->version;
-
-            // A "última pergunta" é a pergunta da etapa, nunca o texto de esclarecimento ou de retomada.
             if ($item->pendingQuestion && in_array($item->type, [PlanItem::TEMPLATE, PlanItem::REPEAT_QUESTION], true)) {
-                $pending = $text;
-            } elseif ($item->type === PlanItem::RESUME_STEP) {
-                $pending = $this->questionText($item, $templates) ?? $pending;
+                $questionText = $text;
             }
+            if ($questionText !== null) {
+                $question = $questionText;
+            }
+
+            $mode = $item->mode === 'adaptavel' || $template->mode === 'adaptavel' ? 'adaptavel' : 'exato';
+            $items[] = new ResolvedItem(
+                'p'.(count($items) + 1),
+                $item->type,
+                $key,
+                $template->version,
+                $text,
+                $mode,
+                array_map(fn (string $s) => $this->renderer->render($s, $variables + ['pergunta' => $question ?? '']), $template->required_snippets),
+                $questionText,
+                $text,
+            );
         }
 
-        return ['texts' => $texts, 'pending_question' => $pending, 'templates_used' => $used];
+        return $items;
     }
 
     /**
-     * @return array{0: string, 1: array<string, mixed>}
+     * Compatível com a Fase 3: textos-base, pergunta pendente e templates usados.
+     *
+     * @param  list<PlanItem>  $plan
+     * @return array{texts: list<string>, pending_question: string|null, templates_used: list<string>}
      */
-    private function resolve(PlanItem $item, TemplateSet $templates, ?string $question): array
+    public function render(array $plan, TemplateSet $templates, ?string $previousQuestion): array
+    {
+        $items = $this->resolve($plan, $templates, $previousQuestion);
+
+        return [
+            'texts' => array_map(fn (ResolvedItem $i) => $i->text, $items),
+            'pending_question' => self::pendingQuestion($items),
+            'templates_used' => array_map(fn (ResolvedItem $i) => $i->templateKey.'@v'.$i->templateVersion, $items),
+        ];
+    }
+
+    /** @param list<ResolvedItem> $items */
+    public static function pendingQuestion(array $items): ?string
+    {
+        $pending = null;
+        foreach ($items as $item) {
+            if ($item->questionText !== null) {
+                $pending = $item->questionText;
+            }
+        }
+
+        return $pending;
+    }
+
+    /**
+     * @return array{0: string, 1: array<string, mixed>, 2: string|null} chave, variáveis, texto da pergunta (se o item a carrega)
+     */
+    private function target(PlanItem $item, TemplateSet $templates, ?string $question): array
     {
         return match ($item->type) {
-            PlanItem::TEMPLATE => [(string) $item->template, $item->variables],
-            PlanItem::REPEAT_QUESTION => [$this->shortFirst((string) $item->template, $templates), $item->variables],
-            PlanItem::RESUME_STEP => $templates->has('retomar_etapa')
-                ? ['retomar_etapa', ['pergunta' => $this->questionText($item, $templates) ?? $question ?? '']]
-                : [$this->shortFirst((string) $item->template, $templates), $item->variables],
-            PlanItem::CLARIFICATION => ['esclarecimento', ['pergunta' => $question ?? '']],
-            PlanItem::KNOWLEDGE_ANSWER => ['sem_base', []],
+            PlanItem::TEMPLATE => [(string) $item->template, $item->variables, null],
+            PlanItem::REPEAT_QUESTION => [$this->shortFirst((string) $item->template, $templates), $item->variables, null],
+            PlanItem::RESUME_STEP => $this->resume($item, $templates, $question),
+            PlanItem::CLARIFICATION => ['esclarecimento', ['pergunta' => $question ?? ''], null],
+            PlanItem::KNOWLEDGE_ANSWER => ['sem_base', [], null],
             default => throw new FlowRuntimeError("Item de plano desconhecido: {$item->type}"),
         };
+    }
+
+    /** @return array{0: string, 1: array<string, mixed>, 2: string|null} */
+    private function resume(PlanItem $item, TemplateSet $templates, ?string $question): array
+    {
+        $stepQuestion = null;
+        if ($item->template !== null && ($template = $templates->get($this->shortFirst($item->template, $templates))) !== null) {
+            $stepQuestion = $this->renderer->render($template->body, $item->variables);
+        }
+
+        if ($templates->has('retomar_etapa')) {
+            return ['retomar_etapa', ['pergunta' => $stepQuestion ?? $question ?? ''], $stepQuestion];
+        }
+
+        return [$this->shortFirst((string) $item->template, $templates), $item->variables, $stepQuestion];
     }
 
     private function shortFirst(string $key, TemplateSet $templates): string
     {
         return $templates->has($key.'.curto') ? $key.'.curto' : $key;
-    }
-
-    private function questionText(PlanItem $item, TemplateSet $templates): ?string
-    {
-        if ($item->template === null) {
-            return null;
-        }
-        $template = $templates->get($this->shortFirst($item->template, $templates));
-
-        return $template !== null ? $this->renderer->render($template->body, $item->variables) : null;
     }
 }

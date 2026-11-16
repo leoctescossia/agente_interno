@@ -76,6 +76,37 @@ return [
         'store' => 'redis',
     ],
 
+    'llm' => [
+        'provider' => env('ANE_LLM_PROVIDER', 'openai'),
+        'openai' => [
+            'api_key' => env('OPENAI_API_KEY'),
+            'base_url' => env('OPENAI_BASE_URL', 'https://api.openai.com/v1'),
+            'timeout_s' => (int) env('OPENAI_TIMEOUT_S', 60),
+            'connect_timeout_s' => 5,
+            'max_retries' => 2, // 429/5xx dentro da mesma chamada (respeita Retry-After)
+            // Retenção zero / sem treino: o pedido sempre sai com store=false (Q9).
+        ],
+        // Slots independentes (§9 do prompt). Padrão inicial do prompt: gpt-6.1-terra (Q1: a confirmar).
+        'slots' => [
+            'interpreter' => ['model' => env('MODEL_INTERPRETER', 'gpt-6.1-terra'), 'fallback' => env('MODEL_INTERPRETER_FALLBACK'), 'max_output_tokens' => 1200, 'reasoning_effort' => 'low'],
+            'responder' => ['model' => env('MODEL_RESPONDER', 'gpt-6.1-terra'), 'fallback' => env('MODEL_RESPONDER_FALLBACK'), 'max_output_tokens' => 1500, 'reasoning_effort' => 'low'],
+            'media' => ['model' => env('MODEL_MEDIA', 'gpt-6.1-terra'), 'fallback' => env('MODEL_MEDIA_FALLBACK'), 'max_output_tokens' => 2500, 'reasoning_effort' => 'low'],
+            'knowledge' => ['model' => env('MODEL_KNOWLEDGE', 'gpt-6.1-terra'), 'fallback' => env('MODEL_KNOWLEDGE_FALLBACK'), 'max_output_tokens' => 800, 'reasoning_effort' => 'low'],
+        ],
+        // Capacidades por modelo: parâmetros não suportados são REMOVIDOS (e registrados), nunca enviados às cegas.
+        // Modelo sem entrada aqui usa 'default'. Q1: capacidades do gpt-6.1-terra não confirmadas.
+        'models' => [
+            'default' => ['structured_output' => true, 'vision' => true, 'reasoning_effort' => false, 'temperature' => true, 'prompt_cache_key' => true],
+            'gpt-6.1-terra' => ['structured_output' => true, 'vision' => true, 'reasoning_effort' => true, 'temperature' => false, 'prompt_cache_key' => true],
+        ],
+        'circuit_breaker' => [
+            'failures' => 5,      // falhas na janela abrem o disjuntor
+            'window_s' => 60,
+            'open_s' => 30,
+        ],
+        'history_interactions' => 30, // sobrescrevível por tenant (historico.interacoes)
+    ],
+
     'flow' => [
         // Parâmetros do NÚCLEO com valor inicial. O fluxo pode declarar outros e o painel
         // (flow_parameters) sobrescreve qualquer um, por tenant ou por fluxo.
@@ -88,6 +119,9 @@ return [
             'saida.ms_por_caractere' => 25,
             'saida.delay_min_ms' => 600,
             'saida.delay_max_ms' => 4000,
+            'saida.max_caracteres' => 1000,
+            'validador.similaridade_prompt_ngram' => 8,
+            'historico.interacoes' => 30,
         ],
         // Templates que o núcleo usa por conta própria e as variáveis que ele fornece a cada um.
         'core_templates' => [

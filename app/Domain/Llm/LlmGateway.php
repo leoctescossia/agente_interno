@@ -1,0 +1,83 @@
+<?php
+
+namespace App\Domain\Llm;
+
+use App\Domain\Llm\Contracts\LlmProvider;
+use App\Domain\Llm\Models\LlmCall;
+use Illuminate\Support\Facades\Log;
+
+/**
+ * Ponto único de chamada ao modelo: slot → modelo (com contingência), disjuntor e
+ * registro de TODA chamada em llm_calls (tokens, cache, custo, latência, erro).
+ */
+final class LlmGateway
+{
+    public function __construct(
+        private readonly LlmProvider $provider,
+        private readonly CircuitBreaker $breaker,
+        private readonly CostMeter $costs,
+    ) {}
+
+    /** @throws LlmException */
+    public function call(LlmRequest $request, LlmCallContext $context): LlmResponse
+    {
+        $slot = (array) config('ane.llm.slots.'.$request->slot);
+        $models = array_values(array_filter([$slot['model'] ?? null, $slot['fallback'] ?? null]));
+        if ($models === []) {
+            throw new LlmException("Slot de modelo sem configuração: {$request->slot}", retryable: false);
+        }
+
+        $last = null;
+        foreach ($models as $attempt => $model) {
+            if ($this->breaker->isOpen($model)) {
+                $last = new LlmException("Disjuntor aberto para $model.");
+
+                continue;
+            }
+
+            $started = hrtime(true);
+            try {
+                $response = $this->provider->generate($request, $model);
+            } catch (LlmException $e) {
+                $this->record($request, $context, $model, null, $started, $attempt + 1, $e->getMessage());
+                if ($e->retryable) {
+                    $this->breaker->recordFailure($model);
+                }
+                Log::warning('llm.falha', ['slot' => $request->slot, 'modelo' => $model, 'erro' => $e->getMessage()]);
+                $last = $e;
+
+                continue;
+            }
+
+            $this->breaker->recordSuccess($model);
+            $this->record($request, $context, $model, $response, $started, $attempt + 1, null);
+
+            return $response;
+        }
+
+        throw $last;
+    }
+
+    private function record(LlmRequest $request, LlmCallContext $context, string $model, ?LlmResponse $response, int|float $started, int $attempt, ?string $error): void
+    {
+        LlmCall::create([
+            'conversation_id' => $context->conversationId,
+            'turn_id' => $context->turnId,
+            'media_analysis_id' => $context->mediaAnalysisId,
+            'slot' => $request->slot,
+            'purpose' => $request->purpose,
+            'model' => $response->model ?? $model,
+            'prompt_versions' => $request->promptVersionIds,
+            'input_tokens' => $response->inputTokens ?? 0,
+            'cached_tokens' => $response->cachedTokens ?? 0,
+            'output_tokens' => $response->outputTokens ?? 0,
+            'reasoning_tokens' => $response->reasoningTokens ?? 0,
+            'cost_micros' => $response !== null ? $this->costs->cost($response, $model) : null,
+            'latency_ms' => (int) ((hrtime(true) - $started) / 1_000_000),
+            'attempt' => $attempt,
+            'status' => $error === null ? 'ok' : 'error',
+            'error' => $error !== null ? mb_substr($error, 0, 2000) : null,
+            'provider_request_id' => $response?->providerRequestId,
+        ]);
+    }
+}

@@ -59,6 +59,14 @@ Legenda de status: **Proposto** (aguardando confirmação; se não houver respos
 | D-45 | O fluxo do tenant é escolhido por `settings.fluxo` (ou o único fluxo cadastrado). | Tenant com mais de um fluxo precisa ser explícito. | Fase 3 |
 | D-46 | `GET /conversations/{key}` mascara campos `x-pii` e, por padrão, também os que não declaram a marca. | Mascarar é o padrão seguro (§8.7). | Fase 3 |
 | D-47 | Se a primeira fala da conversa é uma dúvida, ela é respondida antes da saudação. | Não ignorar a pergunta do cliente. | Fase 3 |
+| D-48 | Provedor OpenAI via **Responses API**, sempre com `store=false`, saída `json_schema` estrita, `prompt_cache_key` e parâmetros filtrados pelo mapa de capacidades (`config/ane.php` → `llm.models`). | §9. O formato da API e as capacidades do `gpt-6.1-terra` **não foram verificados contra a API real** (sem chave no ambiente; Q1). | Fase 4 |
+| D-49 | Uma chamada de reparo para JSON inválido do interpretador; depois disso o turno falha (`falha_modelo`) e segue o backoff/handoff da Fase 1. | §4: falha do modelo não avança o fluxo. | Fase 4 |
+| D-50 | Só itens `adaptavel` passam pelo LLM (uma chamada por turno). Reprovado pelo validador: regenera uma vez; reprovado de novo ou LLM fora: usa o texto aprovado do template. Só se até o texto aprovado for barrado: template `contingencia` + handoff `falha_validacao`. | O texto do template é a contingência natural e já foi validado na publicação. | Fase 4 |
+| D-51 | Templates são validados contra as regras de saída do tenant (termos proibidos, sistemas internos, negar ser IA) na **publicação**. | Templates exatos não passam pelo LLM. | Fase 4 |
+| D-52 | Política de identidade: por padrão a Ane nunca nega ser IA (`settings.identidade.pode_negar_ia = false`). | §1 (padrão adotado). | Fase 4 |
+| D-53 | Custo por chamada em `llm_calls` (preço vigente em `model_prices`, cadastrado com `ane:llm:price`); custo do turno e da conversa agregados no commit. Sem preço cadastrado, o custo fica nulo (não estimado). | Não inventar preço. | Fase 4 |
+| D-54 | Prompts do núcleo em `resources/prompts/*.md`, versionados em `prompt_versions` (nova versão quando o arquivo muda; versão do tenant tem precedência). | §9. | Fase 4 |
+| D-55 | Até a Fase 6, dúvidas recebem o template `sem_base` (não há base de conhecimento ainda); a regra de ancoragem do validador entra junto com o RAG. | Nunca inventar resposta. | Fase 4 |
 
 ## Perguntas em aberto
 

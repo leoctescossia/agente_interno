@@ -9,7 +9,8 @@ podman compose up -d postgres redis
 
 - PostgreSQL e Redis **reais** (banco `ane_test`; Redis bancos 14 e 15, limpos a cada teste). Nada de SQLite nem cache em memória.
 - Jobs são capturados (`Queue::fake`) e executados explicitamente pelos testes, para controlar o relógio (debounce) e a ordem.
-- O único dublê é o `Tests\Support\ScriptedTurnHandler` (roteiro de respostas do turno), que existe só em `tests/`. A partir da Fase 4 entra o `FakeLlmProvider`.
+- Dublês existem só em `tests/Support`: `FakeLlmProvider` (provedor de LLM roteirizado, ligado por padrão em todos os testes), `ScriptedInterpreter` e `ScriptedTurnHandler`.
+- **Evals com o modelo real:** `ANE_RUN_EVALS=1 OPENAI_API_KEY=... ./vendor/bin/pest --testsuite=Evals` (fora da suíte padrão; custam dinheiro).
 - Callbacks: o destino HTTP é simulado com `Http::fake` (é o sistema do chamador, externo ao núcleo).
 - Na imagem PHP 8.4: `podman compose run --rm --no-deps -T -e DB_HOST=postgres -e DB_PORT=5432 -e REDIS_HOST=redis -e REDIS_PORT=6379 app ./vendor/bin/pest`
 
@@ -28,11 +29,11 @@ Fluxo e memória usam o fluxo fixture neutro (`tests/Fixtures/flows/fixture_neut
 | 7 | Correção de dado confirmado | **Coberto** (com e sem correção explícita) | `FlowEngineTest` (7), `Unit/Memory/StateMutatorTest` |
 | 8 | Baixa confiança | **Coberto** | `FlowEngineTest` (8) |
 | 9 | Cliente que volta após horas/dias | **Coberto** (`estado.tempo_inativo`) | `FlowEngineTest` (9) |
-| 10 | Mais de 30 interações | Fase 4 (carregador de histórico, usado só pelo LLM) | — |
+| 10 | Mais de 30 interações | **Coberto** (só as últimas N vão ao modelo, em ordem) | `Llm/InterpreterAndHistoryTest` |
 | 11 | Reinício do worker durante um turno | **Coberto** | `TurnLifecycleTest`, `SweepersTest` |
 | 12 | Falha do modelo, Redis, duplicada, concorrência | **Coberto** para fundação e motor (falha do interpretador não grava estado) | `TurnLifecycleTest`, `FlowTurnEndToEndTest` |
 | 13 | Isolamento entre tenants e conversas | **Coberto** | `TenantIsolationTest` |
-| 14 | Validador de saída; callback com retentativas | Callback **coberto**. Validador na Fase 4 | `CallbackDeliveryTest` |
+| 14 | Validador de saída; callback com retentativas | **Coberto** (cada regra, regeneração, contingência) | `Llm/OutputValidatorTest`, `Llm/ResponderAndTurnTest`, `CallbackDeliveryTest` |
 | 15 | Handoff e retomada | **Coberto** (API e decidido pelo fluxo) | `ConversationApiTest`, `FlowTurnEndToEndTest` |
 
 Também cobertos: matriz completa de sobrescrita, conflito de versão do estado (turno refeito), compilação (schema, referências, expressões proibidas, ciclos), versionamento (importar, publicar, rollback, migração com mapeamento) e precedência de parâmetros.

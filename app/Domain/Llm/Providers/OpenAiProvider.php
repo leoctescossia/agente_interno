@@ -1,0 +1,169 @@
+<?php
+
+namespace App\Domain\Llm\Providers;
+
+use App\Domain\Llm\Contracts\LlmProvider;
+use App\Domain\Llm\LlmException;
+use App\Domain\Llm\LlmRequest;
+use App\Domain\Llm\LlmResponse;
+use App\Domain\Llm\ModelCapabilities;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Response;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+
+/**
+ * OpenAI Responses API. Sempre com store=false (sem retenção do lado do provedor para reuso),
+ * saída estruturada estrita quando há schema e parâmetros filtrados pelas capacidades do modelo.
+ */
+final class OpenAiProvider implements LlmProvider
+{
+    public function generate(LlmRequest $request, string $model): LlmResponse
+    {
+        $apiKey = config('ane.llm.openai.api_key');
+        if (! is_string($apiKey) || $apiKey === '') {
+            throw new LlmException('OPENAI_API_KEY não configurada.', retryable: false);
+        }
+
+        $payload = $this->payload($request, $model, ModelCapabilities::for($model));
+        $attempt = 0;
+
+        while (true) {
+            $attempt++;
+            try {
+                $response = Http::withToken($apiKey)
+                    ->baseUrl((string) config('ane.llm.openai.base_url'))
+                    ->timeout((int) config('ane.llm.openai.timeout_s'))
+                    ->connectTimeout((int) config('ane.llm.openai.connect_timeout_s'))
+                    ->acceptJson()
+                    ->post('/responses', $payload);
+            } catch (ConnectionException $e) {
+                if ($attempt <= (int) config('ane.llm.openai.max_retries')) {
+                    usleep($this->backoffMs($attempt, null) * 1000);
+
+                    continue;
+                }
+                throw new LlmException('Falha de conexão com o provedor: '.$e->getMessage());
+            }
+
+            if ($response->successful()) {
+                return $this->parse($response, $request, $model);
+            }
+
+            $status = $response->status();
+            $retryable = $status === 429 || $status >= 500;
+            if ($retryable && $attempt <= (int) config('ane.llm.openai.max_retries')) {
+                usleep($this->backoffMs($attempt, $response->header('Retry-After')) * 1000);
+
+                continue;
+            }
+
+            $message = (string) ($response->json('error.message') ?? 'erro HTTP '.$status);
+            throw new LlmException("Provedor respondeu $status: $message", $retryable, $status);
+        }
+    }
+
+    /** @return array<string, mixed> */
+    public function payload(LlmRequest $request, string $model, ModelCapabilities $caps): array
+    {
+        $input = [];
+        $lastUser = null;
+        foreach ($request->messages as $i => $message) {
+            $input[] = [
+                'role' => $message['role'] === 'system' ? 'developer' : $message['role'],
+                'content' => [['type' => $message['role'] === 'assistant' ? 'output_text' : 'input_text', 'text' => $message['text']]],
+            ];
+            if ($message['role'] === 'user') {
+                $lastUser = $i;
+            }
+        }
+
+        if ($request->images !== []) {
+            if (! $caps->vision) {
+                throw new LlmException("O modelo $model não aceita imagens (capacidade vision desligada).", retryable: false);
+            }
+            if ($lastUser === null) {
+                $input[] = ['role' => 'user', 'content' => []];
+                $lastUser = array_key_last($input);
+            }
+            foreach ($request->images as $image) {
+                $input[$lastUser]['content'][] = ['type' => 'input_image', 'image_url' => $image['data_uri'], 'detail' => $image['detail']];
+            }
+        }
+
+        $payload = ['model' => $model, 'input' => $input, 'store' => false];
+
+        $slot = (array) config('ane.llm.slots.'.$request->slot, []);
+        $payload['max_output_tokens'] = $request->maxOutputTokens ?? ($slot['max_output_tokens'] ?? 1000);
+
+        if ($request->schema !== null) {
+            if (! $caps->structuredOutput) {
+                throw new LlmException("O modelo $model não suporta saída estruturada.", retryable: false);
+            }
+            $payload['text'] = ['format' => ['type' => 'json_schema', 'name' => $request->schemaName ?? 'saida', 'schema' => $request->schema, 'strict' => true]];
+        }
+
+        $dropped = [];
+        if (isset($slot['reasoning_effort'])) {
+            $caps->reasoningEffort ? $payload['reasoning'] = ['effort' => $slot['reasoning_effort']] : $dropped[] = 'reasoning_effort';
+        }
+        if ($request->cacheKey !== null) {
+            $caps->promptCacheKey ? $payload['prompt_cache_key'] = $request->cacheKey : $dropped[] = 'prompt_cache_key';
+        }
+        if ($dropped !== []) {
+            Log::debug('llm.parametros_removidos', ['modelo' => $model, 'parametros' => $dropped]);
+        }
+
+        return $payload;
+    }
+
+    private function parse(Response $response, LlmRequest $request, string $model): LlmResponse
+    {
+        $data = (array) $response->json();
+
+        if (($data['status'] ?? 'completed') === 'incomplete') {
+            throw new LlmException('Resposta incompleta: '.($data['incomplete_details']['reason'] ?? 'desconhecido'));
+        }
+
+        $text = '';
+        foreach ($data['output'] ?? [] as $item) {
+            foreach ($item['content'] ?? [] as $part) {
+                if (($part['type'] ?? null) === 'output_text') {
+                    $text .= $part['text'];
+                } elseif (($part['type'] ?? null) === 'refusal') {
+                    throw new LlmException('O modelo recusou: '.($part['refusal'] ?? ''), retryable: false);
+                }
+            }
+        }
+
+        $json = null;
+        if ($request->schema !== null) {
+            $json = json_decode($text, true);
+            if (! is_array($json)) {
+                throw new LlmException('Saída estruturada não é JSON válido.', invalidOutput: true);
+            }
+        }
+
+        $usage = $data['usage'] ?? [];
+
+        return new LlmResponse(
+            $text,
+            $json,
+            (string) ($data['model'] ?? $model),
+            (int) ($usage['input_tokens'] ?? 0),
+            (int) ($usage['input_tokens_details']['cached_tokens'] ?? 0),
+            (int) ($usage['output_tokens'] ?? 0),
+            (int) ($usage['output_tokens_details']['reasoning_tokens'] ?? 0),
+            isset($data['id']) ? (string) $data['id'] : null,
+        );
+    }
+
+    private function backoffMs(int $attempt, ?string $retryAfter): int
+    {
+        if ($retryAfter !== null && is_numeric($retryAfter)) {
+            return (int) min(10_000, (float) $retryAfter * 1000);
+        }
+
+        return min(8_000, 500 * (2 ** ($attempt - 1)));
+    }
+}

@@ -2,6 +2,7 @@
 
 namespace Tests;
 
+use App\Domain\Llm\Contracts\LlmProvider;
 use App\Domain\Tenancy\ApiKeys;
 use App\Domain\Tenancy\Models\ApiClient;
 use App\Domain\Tenancy\Models\Tenant;
@@ -13,6 +14,7 @@ use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use Tests\Support\FakeLlmProvider;
 
 abstract class TestCase extends BaseTestCase
 {
@@ -30,7 +32,13 @@ abstract class TestCase extends BaseTestCase
         // Por padrão os jobs são capturados; os testes executam os jobs explicitamente
         // para controlar o tempo (debounce) e a ordem.
         Queue::fake();
+
+        // Nenhum teste fala com o provedor real (os evals com o modelo real ficam em tests/Evals).
+        $this->llm = new FakeLlmProvider;
+        $this->app->instance(LlmProvider::class, $this->llm);
     }
+
+    protected FakeLlmProvider $llm;
 
     /**
      * @return array{tenant: Tenant, client: ApiClient, key: string, secret: string|null}

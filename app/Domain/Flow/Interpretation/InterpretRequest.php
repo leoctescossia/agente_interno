@@ -14,5 +14,7 @@ final readonly class InterpretRequest
         public CompiledFlow $flow,
         public ConversationState $state,
         public ParameterSnapshot $parameters,
+        /** @var list<array<string, mixed>> resumo da mídia do turno (sem dados pessoais) */
+        public array $mediaSummary = [],
     ) {}
 }

@@ -20,6 +20,12 @@ final readonly class TemplateSet
         return $this->templates[$key] ?? null;
     }
 
+    /** @return array<string, MessageTemplate> */
+    public function all(): array
+    {
+        return $this->templates;
+    }
+
     /** @return array<string, list<string>> chave => variáveis (para o compilador) */
     public function variablesByKey(): array
     {

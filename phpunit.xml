@@ -3,6 +3,7 @@
          xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
          bootstrap="vendor/autoload.php"
          colors="true"
+         defaultTestSuite="Unit,Feature"
 >
     <testsuites>
         <testsuite name="Unit">
@@ -10,6 +11,10 @@
         </testsuite>
         <testsuite name="Feature">
             <directory>tests/Feature</directory>
+        </testsuite>
+        <!-- Modelo real: só com ANE_RUN_EVALS=1 (pest com testsuite=Evals) -->
+        <testsuite name="Evals">
+            <directory>tests/Evals</directory>
         </testsuite>
     </testsuites>
     <source>

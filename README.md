@@ -12,7 +12,9 @@ Backend multi-tenant que recebe mensagens e anexos por API, controla o fluxo da 
 - **Memória:** estado estruturado com envelope por campo, matriz de sobrescrita e auditoria (`state_events`).
 - **Fase 3:** motor de fluxo configurável (YAML versionado, compilado e validado), templates, parâmetros, publicação/rollback e migração de conversas. Formato em [`docs/FLUXO.md`](docs/FLUXO.md).
 
-Ainda **não** responde em produção: falta o interpretador (LLM, Fase 4). Até lá o turno usa o `NoReplyTurnHandler`; o `FlowTurnHandler` completo já roda nos testes com um interpretador roteirizado.
+- **Fase 4:** interpretador e Responder com LLM (OpenAI Responses API, JSON Schema estrito), validador de saída, prompts versionados, histórico de N interações, custos por chamada/turno/conversa, disjuntor e modelo de contingência.
+
+Para responder de verdade é preciso `OPENAI_API_KEY` no `.env`, um fluxo publicado (`ane:flow:import <tenant> <arquivo> --publish`) e, para custos, o preço do modelo (`ane:llm:price`).
 
 ## Rodando localmente
 

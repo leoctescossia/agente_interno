@@ -2,11 +2,17 @@
 
 namespace App\Providers;
 
-use App\Domain\Conversation\Turn\NoReplyTurnHandler;
 use App\Domain\Conversation\Turn\TurnHandler;
+use App\Domain\Flow\Calculators\CalculatorRegistry;
+use App\Domain\Flow\FlowTurnHandler;
+use App\Domain\Flow\Interpretation\Interpreter;
+use App\Domain\Flow\Interpretation\LlmInterpreter;
+use App\Domain\Llm\Contracts\LlmProvider;
+use App\Domain\Llm\Providers\OpenAiProvider;
 use App\Domain\Tenancy\TenantContext;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\ServiceProvider;
+use InvalidArgumentException;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -15,8 +21,17 @@ class AppServiceProvider extends ServiceProvider
         // Descartado ao fim de cada request e de cada job: o tenant nunca vaza para a próxima execução.
         $this->app->scoped(TenantContext::class);
 
-        // Fase 1: sem interpretação/resposta. Substituído pelo pipeline real nas Fases 3–4.
-        $this->app->bind(TurnHandler::class, NoReplyTurnHandler::class);
+        // Pipeline do turno: motor de fluxo + interpretador (LLM) + Responder + validador de saída.
+        $this->app->bind(TurnHandler::class, FlowTurnHandler::class);
+        $this->app->bind(Interpreter::class, LlmInterpreter::class);
+
+        $this->app->bind(LlmProvider::class, fn () => match (config('ane.llm.provider')) {
+            'openai' => new OpenAiProvider,
+            default => throw new InvalidArgumentException('Provedor de LLM desconhecido: '.config('ane.llm.provider')),
+        });
+
+        // Calculadoras chegam com o fluxo comercial (§18): registre-as aqui.
+        $this->app->singleton(CalculatorRegistry::class, fn () => new CalculatorRegistry([]));
     }
 
     public function boot(): void
