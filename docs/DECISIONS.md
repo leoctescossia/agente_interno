@@ -98,6 +98,7 @@ Legenda de status: **Proposto** (aguardando confirmação; se não houver respos
 | D-84 | Handoff e resume feitos **no painel** avisam o chamador com `conversation.status_changed` (outbox, mesma transação, ordem por conversa), conforme D-32. | Sem o evento, o sistema chamador não saberia que o bot silenciou. | Fase 7 |
 | D-85 | Custos exibidos em USD e BRL com taxa fixa de exibição (`ANE_USD_BRL`, padrão 5,0). Chamadas sem preço cadastrado não somam (D-53). | Valores ficam em micro-USD (D-15). | Fase 7 |
 | D-86 | Ficam para depois (plano revisado: painel reduzido): editor de prompts e de regras de saída, painel de custos por período com gráficos, cadastro de tenants e clientes de API pelo painel, exclusão de dados sob pedido (LGPD). Hoje são feitos por comando (`ane:llm:price`, `ane:tenant:create`, `ane:client:create`, `ane:prompts:sync`). | Escopo da Fase 7 no plano revisado. | Pendente |
+| D-87 | **Fase 8 (migração do n8n) cancelada:** sem importação de conversas do n8n, relatório do modo sombra nem reprodução de conversas exportadas. O campo `shadow` da API continua existindo (processa sem entregar) para quem quiser usar. | Orientação de 19/11/2026. A Q6 deixa de ser necessária. | **Confirmado** |
 
 ## Perguntas em aberto
 
@@ -108,7 +109,7 @@ Perguntas que alteram regra de negócio ou infraestrutura. Nenhuma bloqueia a Fa
 | Q1 | O modelo `gpt-6.1-terra` está confirmado? Ele aceita visão, saída estruturada estrita, `reasoning_effort`, `prompt_cache_key` e retenção zero? Qual o preço por Mtok (entrada, cache, saída)? | 4 | Usar o nome configurado e descobrir as capacidades por teste de fumaça; o custo fica "desconhecido" até o preço ser cadastrado. |
 | Q2 | Qual modelo de embeddings (e dimensão) usar para a base de conhecimento? | 6 | Adotado provisoriamente: `text-embedding-3-small`, 1536 (D-66). |
 | Q5 | Durante o handoff, o chamador consegue enviar as mensagens do atendente humano para o núcleo (para entrarem no histórico)? | 2 | Aceitar `author: atendente` como opcional. |
-| Q6 | Formato atual dos dados no n8n/Redis (chaves, estrutura do estado e do histórico)? Preciso de amostras anonimizadas. | 8 | — |
+| Q6 | ~~Formato atual dos dados no n8n/Redis?~~ Descartada: não haverá migração do n8n (D-87). | — | — |
 | Q7 | Retenção de 30 dias aprovada pelo jurídico? Por quanto tempo guardar o texto das mensagens e os campos extraídos? | 5 | 30 dias para arquivos; mensagens e campos sem expiração até haver definição. |
 | Q8 | Usuários do painel: login local com e-mail e senha + 2FA, ou SSO (Google Workspace, etc.)? | 7 | Login local + 2FA (Filament). **Adotado na Fase 7 (D-76).** |
 | Q9 | Há contrato de retenção zero com a OpenAI? | 5 | Assumir que não há e enviar ao modelo o mínimo necessário. |
@@ -130,4 +131,4 @@ Com a prioridade de D-22, a fundação fica enxuta e o esforço vai para as Fase
 | 5 | **Análise de mídia:** etapas B.3 a B.14, fatura e identidade, gerador de imagens sintéticas | Prioridade |
 | 6 | Conhecimento (RAG) e ferramentas | Igual |
 | 7 | Painel: inicialmente só o necessário para operar (conversas, estado, fluxo, parâmetros, templates, simulador) | Reduzido; o resto depois |
-| 8 | Migração do n8n, modo sombra, armazenamento S3, endurecimento | S3 entra aqui |
+| 8 | ~~Migração do n8n, modo sombra~~ (cancelada, D-87). Armazenamento S3 e endurecimento ficam como pendências de produção | — |

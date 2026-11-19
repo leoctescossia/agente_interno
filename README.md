@@ -6,7 +6,7 @@ Backend multi-tenant que recebe mensagens e anexos por API, controla o fluxo da 
 - Arquitetura: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) · Respostas e mídia: [`docs/RESPOSTAS_E_ANALISES.md`](docs/RESPOSTAS_E_ANALISES.md)
 - Decisões: [`docs/DECISIONS.md`](docs/DECISIONS.md) · Contrato da API: [`docs/openapi.yaml`](docs/openapi.yaml) · Testes: [`docs/TESTING.md`](docs/TESTING.md)
 
-## Estado atual: Fases 1 a 7
+## Estado atual: Fases 1 a 7 (concluídas; a Fase 8, migração do n8n, foi cancelada)
 
 - **Fase 1:** tenants e chaves de API, ingestão idempotente, debounce, turnos com lock e `superseded`, commit atômico com outbox, callbacks HMAC, handoff/resume, sweepers.
 - **Memória:** estado estruturado com envelope por campo, matriz de sobrescrita e auditoria (`state_events`).

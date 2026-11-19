@@ -668,6 +668,8 @@ Os 15 cenários de fluxo e memória e a lista de mídia da §16 do prompt viram 
 
 ## 19. Migração do n8n
 
+> **Cancelada (D-87, 19/11/2026):** não haverá importação nem modo sombra comparativo com o n8n. A seção fica como registro.
+
 1. `php artisan ane:import-n8n --source=<export> --tenant=...`: importa o histórico e o estado (formato a definir com amostras, Q6) como `state_events` de origem `importacao`, com mapeamento de etapas antigas para o novo fluxo.
 2. **Modo sombra:** `shadow: true` → processamento completo, entrega com `shadow_suppressed`. Relatório (`ane:shadow-report`) comparando a etapa e a resposta do n8n (enviadas pelo chamador em `context`) com as do núcleo.
 3. **Replay:** `ane:replay conversas.jsonl --expect-transitions` roda em dry-run e compara as transições.
