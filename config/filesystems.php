@@ -40,6 +40,28 @@ return [
             'report' => false,
         ],
 
+        // Mídia em S3 (ou compatível: MinIO, R2…), bucket privado com criptografia no servidor (§8.1).
+        // Ative com ANE_MEDIA_DISK=media_s3. Cada anexo guarda o disco em que foi gravado (storage_disk),
+        // então arquivos antigos continuam legíveis no disco local até `ane:media:move-disk`.
+        'media_s3' => [
+            'driver' => 's3',
+            'key' => env('ANE_S3_KEY', env('AWS_ACCESS_KEY_ID')),
+            'secret' => env('ANE_S3_SECRET', env('AWS_SECRET_ACCESS_KEY')),
+            'region' => env('ANE_S3_REGION', env('AWS_DEFAULT_REGION', 'us-east-1')),
+            'bucket' => env('ANE_S3_BUCKET', env('AWS_BUCKET')),
+            'endpoint' => env('ANE_S3_ENDPOINT', env('AWS_ENDPOINT')),
+            'use_path_style_endpoint' => (bool) env('ANE_S3_PATH_STYLE', env('AWS_USE_PATH_STYLE_ENDPOINT', false)),
+            'root' => env('ANE_S3_ROOT', 'media'),
+            'visibility' => 'private',
+            'throw' => true,
+            'report' => false,
+            // SSE: AES256 (chave do provedor) ou aws:kms (com ANE_S3_KMS_KEY_ID). Vazio = desligado (MinIO sem KMS).
+            'options' => array_filter([
+                'ServerSideEncryption' => env('ANE_S3_SSE', 'AES256') ?: null,
+                'SSEKMSKeyId' => env('ANE_S3_KMS_KEY_ID') ?: null,
+            ]),
+        ],
+
         'local' => [
             'driver' => 'local',
             'root' => storage_path('app/private'),

@@ -58,7 +58,8 @@ return [
     ],
 
     'media' => [
-        'disk' => 'media',
+        // Disco dos arquivos novos: media (local, padrão) ou media_s3 (D-88).
+        'disk' => env('ANE_MEDIA_DISK', 'media'),
         'queue' => 'media',
         // Mudar quando o pipeline mudar: análises de outra versão não são reaproveitadas.
         'pipeline_version' => '1',
@@ -209,5 +210,14 @@ return [
         'usd_brl' => (float) env('ANE_USD_BRL', 5.0),
         // Fila dos dry-runs (supervisor "background" do Horizon).
         'dry_run_queue' => 'default',
+    ],
+
+    // Proxies confiáveis (balanceador): `*` ou IPs/CIDRs separados por vírgula. Vazio = nenhum.
+    'trusted_proxies' => env('ANE_TRUSTED_PROXIES'),
+
+    // /api/health (D-89): atraso máximo tolerado (s) do job mais antigo de cada fila e do batimento do scheduler.
+    'health' => [
+        'queue_lag_s' => ['turns' => 60, 'deliveries' => 120, 'media' => 300, 'knowledge' => 900, 'default' => 900],
+        'scheduler_stale_s' => 180,
     ],
 ];

@@ -6,7 +6,7 @@ Backend multi-tenant que recebe mensagens e anexos por API, controla o fluxo da 
 - Arquitetura: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) · Respostas e mídia: [`docs/RESPOSTAS_E_ANALISES.md`](docs/RESPOSTAS_E_ANALISES.md)
 - Decisões: [`docs/DECISIONS.md`](docs/DECISIONS.md) · Contrato da API: [`docs/openapi.yaml`](docs/openapi.yaml) · Testes: [`docs/TESTING.md`](docs/TESTING.md)
 
-## Estado atual: Fases 1 a 7 (concluídas; a Fase 8, migração do n8n, foi cancelada)
+## Estado atual: Fases 1 a 7 concluídas + preparação para produção (a migração do n8n foi cancelada)
 
 - **Fase 1:** tenants e chaves de API, ingestão idempotente, debounce, turnos com lock e `superseded`, commit atômico com outbox, callbacks HMAC, handoff/resume, sweepers.
 - **Memória:** estado estruturado com envelope por campo, matriz de sobrescrita e auditoria (`state_events`).
@@ -19,6 +19,8 @@ Backend multi-tenant que recebe mensagens e anexos por API, controla o fluxo da 
 - **Fase 6:** base de conhecimento (documentos versionados e aprovados, trechos com embeddings no pgvector, busca top-k com limiar por tenant e categoria) e ferramentas (registro, limite por turno, cache, `tool_calls`). Dúvidas são respondidas só com base nos trechos, com fontes conferidas pelo validador. Comandos: `ane:kb:add`, `ane:kb:approve`, `ane:kb:search`.
 
 - **Fase 7:** painel administrativo (Filament 5) em `/admin/{tenant}`: conversas (linha do tempo, estado com edição auditada, turnos, mídia, chamadas ao modelo, ferramentas, entregas, handoffs), dados pessoais mascarados com revelação auditada, handoff/resume, fluxos (editor YAML validado, diff, publicar, rollback, migração de conversas), parâmetros, templates, base de conhecimento, entregas com reentrega, simulador, dry-run, usuários com perfis (admin, operador, leitura) e 2FA, auditoria e custos.
+
+- **Produção:** mídia em S3 com criptografia no servidor (`ANE_MEDIA_DISK=media_s3`, `ane:media:move-disk`), health com filas e scheduler, dados pessoais mascarados em logs e Sentry, imagem php-fpm + nginx (`docker/production`, `compose.prod.yaml`), `ane:check-production`, backups verificados (`scripts/`), suíte de concorrência com processos reais. Guia: [`docs/OPERACAO.md`](docs/OPERACAO.md).
 
 Para responder de verdade é preciso `OPENAI_API_KEY` no `.env`, um fluxo publicado (`ane:flow:import <tenant> <arquivo> --publish`) e, para custos, o preço do modelo (`ane:llm:price`).
 
@@ -59,7 +61,8 @@ curl -H "Authorization: Bearer $ANE_KEY" "http://127.0.0.1:8080/api/v1/messages/
 ## Qualidade
 
 ```sh
-./vendor/bin/pest                                   # testes (Postgres e Redis reais, banco ane_test)
+./vendor/bin/pest                                   # testes (Postgres e Redis reais, banco ane_test; inclui concorrência)
+ANE_TEST_S3_ENDPOINT=http://127.0.0.1:58333 ./vendor/bin/pest tests/Feature/Storage   # S3 real (podman compose up -d s3)
 ./vendor/bin/phpstan analyse --memory-limit=1G     # Larastan nível 8
 ./vendor/bin/pint --test                            # estilo
 ```

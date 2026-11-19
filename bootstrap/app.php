@@ -5,10 +5,14 @@ use App\Http\Api\ProblemRenderer;
 use App\Http\Api\V1\Middleware\AssignRequestId;
 use App\Http\Api\V1\Middleware\AuthenticateApiClient;
 use App\Http\Api\V1\Middleware\RateLimitApiClient;
+use App\Http\Middleware\SecurityHeaders;
+use App\Http\Middleware\TrustConfiguredProxies;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Http\Middleware\TrustProxies;
 use Illuminate\Http\Request;
+use Sentry\Laravel\Integration;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -17,6 +21,8 @@ return Application::configure(basePath: dirname(__DIR__))
         commands: __DIR__.'/../routes/console.php',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        $middleware->replace(TrustProxies::class, TrustConfiguredProxies::class);
+        $middleware->append(SecurityHeaders::class);
         $middleware->alias([
             'ane.request_id' => AssignRequestId::class,
             'ane.auth' => AuthenticateApiClient::class,
@@ -26,4 +32,5 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->render(fn (Throwable $e, Request $request) => ProblemRenderer::render($e, $request));
         $exceptions->dontReport([Problem::class]);
+        Integration::handles($exceptions); // Sentry: só envia com SENTRY_LARAVEL_DSN definido
     })->create();

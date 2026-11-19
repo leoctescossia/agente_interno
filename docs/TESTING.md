@@ -61,9 +61,15 @@ Arquivos sintéticos gerados por `tests/Support/SyntheticMedia.php` (nenhum docu
 
 Em todos os cenários de turno, a etapa, o histórico e os dados confirmados são verificados.
 
-## Limitação conhecida
+## Concorrência real (suíte `Concurrency`)
 
-A concorrência real entre processos (duas requisições simultâneas com o mesmo `message_id`) é garantida por restrições do banco (único `(tenant_id, external_message_id)`, `INSERT … ON CONFLICT` da conversa, `FOR UPDATE`), e o caminho de recuperação existe no código, mas ainda não há um teste com processos paralelos. Entra na suíte `Concurrency` (Fase 2), com `DatabaseMigrations` e processos separados.
+Processos PHP separados (`tests/Concurrency/worker.php`) largam no mesmo instante contra o mesmo PostgreSQL e Redis; sem transação por teste (`DatabaseTruncation`), para os filhos enxergarem os dados.
+
+| Caso | Resultado esperado |
+|---|---|
+| 8 processos com o mesmo `message_id` | uma mensagem; todos recebem o mesmo id; só um `created` |
+| 8 mensagens diferentes criando a mesma conversa | uma conversa, `seq` 1 a 8 sem repetição, um turno aberto com todas |
+| 4 workers executando o mesmo turno | um commit, uma resposta, uma entrega |
 
 ### Conhecimento e ferramentas — Fase 6
 
@@ -96,3 +102,15 @@ Testes Livewire (`pestphp/pest-plugin-livewire`) e HTTP, com o tenant do painel 
 | Base de conhecimento: cadastrar, indexar, aprovar, aposentar | `ConfigPanelTest` |
 | Reentrega de entrega morta; criação de usuário (painel e `ane:user:create`); 2FA segue a configuração | `PanelAccessTest` |
 | Simulador pelo pipeline da API (texto e anexo); pré-visualização de anexo com URL assinada, expiração, outro tenant | `PanelAccessTest` |
+
+### Produção (S3 e endurecimento)
+
+| Caso | Onde |
+|---|---|
+| Mídia no S3 real (SeaweedFS do compose): ingestão, análise, arquivo sem EXIF, pré-visualização; `ane:media:move-disk` local → S3 (idempotente) e expurgo no S3 | `Storage/S3MediaTest` — só com `ANE_TEST_S3_ENDPOINT=http://127.0.0.1:58333` e `podman compose up -d s3` |
+| Health com fila atrasada e scheduler parado | `Api/AuthAndHealthTest` |
+| Máscara de dados pessoais nos logs e no Sentry | `Unit/Logging/MaskPiiProcessorTest` |
+| `ane:check-production` (falhas, configuração completa, disco que devolve conteúdo diferente) | `CheckProductionTest` |
+| Cabeçalhos de segurança, acesso ao Horizon, proxies confiáveis | `HardeningTest` |
+
+A imagem de produção foi verificada subindo `compose.prod.yaml` (migrations, health, painel com cookies seguros, estáticos pelo nginx, turno processado pelo Horizon, logs sem telefone) e o backup com `scripts/pg-backup.sh` + `scripts/pg-restore-check.sh`.

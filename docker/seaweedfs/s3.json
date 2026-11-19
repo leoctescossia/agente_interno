@@ -1,0 +1,9 @@
+{
+  "identities": [
+    {
+      "name": "ane",
+      "credentials": [{ "accessKey": "ane", "secretKey": "ane-s3-dev-secret" }],
+      "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    }
+  ]
+}

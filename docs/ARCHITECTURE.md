@@ -627,7 +627,7 @@ Mensagens em `modo: exato` passam pelo validador apenas para registro (o templat
 - **Handoff:** gatilhos no fluxo (`gatilhos_globais`, `ao_estourar_tentativas`) e no núcleo (falhas repetidas do modelo ou da mídia). Gera `actions[{type: handoff, reason}]`, `human_handoffs` e `status = humano`. Em `humano`, as mensagens são registradas e nenhum turno é aberto. `resume` recoloca a conversa em `em_andamento` (ou `aguardando_cliente`) e preserva a etapa.
 - **Custos:** `llm_calls` e `media_analyses` → agregados em `turns.cost_micros` e `conversations.cost_total_micros`. Painel de custos por tenant, conversa e período, com taxa de cache.
 - **Logs:** JSON (Monolog) com `correlation_id` = id da mensagem, `turn_id` e `tenant`. `PiiMasker` em todos os processadores de log.
-- **Health:** `/api/health` (PG, Redis, atraso das filas). Horizon para as filas; Sentry opcional por variável de ambiente.
+- **Health:** `/api/health` (PG, Redis, atraso das filas, batimento do scheduler; D-89). Horizon para as filas; Sentry opcional por variável de ambiente, sem dados pessoais (D-90). Operação: [`OPERACAO.md`](OPERACAO.md).
 
 ---
 
@@ -717,7 +717,7 @@ compose.yaml        app, worker (horizon), scheduler, postgres (pgvector), redis
 |---|---|---|
 | Nome e capacidades do modelo padrão (`gpt-6.1-terra`) não confirmados | Parâmetros recusados, custo errado | Mapa de capacidades + teste de fumaça na Fase 4; preço em `model_prices` (Q1). |
 | Pooler de conexões (PgBouncer) em modo transação, se for usado em produção | Advisory locks de sessão não funcionam | Usar só `pg_advisory_xact_lock` (de transação) e `FOR UPDATE`. |
-| Arquivos em disco local | Não escala para vários servidores; sem criptografia em repouso | Aceito por enquanto (D-20); todo acesso via `Storage`, e a troca para S3 é só configuração. |
+| Arquivos em disco local | Não escala para vários servidores; sem criptografia em repouso | Resolvido: disco `media_s3` com SSE (D-88); o local fica para desenvolvimento. |
 | Precisão da extração em fotos ruins | Avanço com dado errado | Confiança por campo, cruzamento com o texto do PDF, dados de documento nunca viram `confirmado` sozinhos, e o fluxo decide quando pedir confirmação. |
 | Custo de visão em PDFs multipágina | Custo alto por conversa | Classificação em baixa resolução, limite de páginas, deduplicação por hash e custo por análise visível no painel. |
 | Ordem e atraso de callbacks quando o chamador fica fora | Conversa trava atrás de uma entrega | Ordem por `delivery_seq` com timeout configurável e alerta de dead-letter. |

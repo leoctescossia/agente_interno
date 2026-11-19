@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Models\User;
 use Illuminate\Support\Facades\Gate;
 use Laravel\Horizon\Horizon;
 use Laravel\Horizon\HorizonApplicationServiceProvider;
@@ -20,17 +21,12 @@ class HorizonServiceProvider extends HorizonApplicationServiceProvider
         // Horizon::routeSlackNotificationsTo('slack-webhook-url', '#channel');
     }
 
-    /**
-     * Register the Horizon gate.
-     *
-     * This gate determines who can access Horizon in non-local environments.
-     */
+    /** Acesso ao Horizon fora do ambiente local. */
     protected function gate(): void
     {
-        Gate::define('viewHorizon', function ($user = null) {
-            return in_array(optional($user)->email, [
-                //
-            ]);
-        });
+        // Só admins ativos do painel; com 2FA obrigatório, só quem já configurou o app autenticador
+        // (o Horizon não passa pela tela de configuração do 2FA do painel).
+        Gate::define('viewHorizon', fn ($user = null) => $user instanceof User && $user->active && $user->isAdmin()
+            && (! config('ane.panel.require_mfa') || $user->getAppAuthenticationSecret() !== null));
     }
 }

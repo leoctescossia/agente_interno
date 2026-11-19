@@ -50,6 +50,17 @@ services:
       timeout: 3s
       retries: 20
 
+  # S3 compatível (SeaweedFS) para desenvolvimento e para os testes de armazenamento. Opcional:
+  #   podman compose up -d s3      → API S3 em 127.0.0.1:58333 (chave ane / ane-s3-dev-secret)
+  # (as imagens públicas do MinIO deixaram de ser distribuídas.)
+  s3:
+    image: docker.io/chrislusf/seaweedfs:3.97
+    command: ["server", "-dir=/data", "-filer", "-s3", "-s3.port=8333", "-s3.config=/etc/seaweedfs/s3.json", "-ip.bind=0.0.0.0"]
+    ports: ["127.0.0.1:58333:8333"]
+    volumes:
+      - s3data:/data
+      - ./docker/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro,z
+
   app:
     <<: *app
     command: ["php", "artisan", "serve", "--host=0.0.0.0", "--port=8080"]
@@ -66,3 +77,4 @@ services:
 volumes:
   pgdata:
   redisdata:
+  s3data:

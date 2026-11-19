@@ -99,6 +99,13 @@ Legenda de status: **Proposto** (aguardando confirmação; se não houver respos
 | D-85 | Custos exibidos em USD e BRL com taxa fixa de exibição (`ANE_USD_BRL`, padrão 5,0). Chamadas sem preço cadastrado não somam (D-53). | Valores ficam em micro-USD (D-15). | Fase 7 |
 | D-86 | Ficam para depois (plano revisado: painel reduzido): editor de prompts e de regras de saída, painel de custos por período com gráficos, cadastro de tenants e clientes de API pelo painel, exclusão de dados sob pedido (LGPD). Hoje são feitos por comando (`ane:llm:price`, `ane:tenant:create`, `ane:client:create`, `ane:prompts:sync`). | Escopo da Fase 7 no plano revisado. | Pendente |
 | D-87 | **Fase 8 (migração do n8n) cancelada:** sem importação de conversas do n8n, relatório do modo sombra nem reprodução de conversas exportadas. O campo `shadow` da API continua existindo (processa sem entregar) para quem quiser usar. | Orientação de 19/11/2026. A Q6 deixa de ser necessária. | **Confirmado** |
+| D-88 | Mídia em **S3** pelo disco `media_s3` (bucket privado, SSE `AES256` ou `aws:kms`, endpoint configurável para provedores compatíveis), escolhido com `ANE_MEDIA_DISK`. Cada anexo guarda o próprio disco, então a troca vale para os arquivos novos e os antigos seguem legíveis; `ane:media:move-disk` migra com verificação do conteúdo. O disco local continua o padrão de desenvolvimento. | Encerra D-20. §8.1: bucket privado e criptografado. | Produção |
+| D-89 | `/api/health` passa a checar atraso das filas (job pendente mais antigo × `ane.health.queue_lag_s`) e o batimento do scheduler (a cada minuto). Sem detalhes na resposta. | §13. Scheduler parado = sweepers e expurgo parados, sem erro visível. | Produção |
+| D-90 | Dados pessoais mascarados em **todos** os canais de log (processador Monolog via `tap`) e no Sentry (`send_default_pii` fixo em `false` + `before_send`). Chaves `id`/`*_id` ficam intactas para a correlação. Sentry só liga com DSN. | §13 e §8.7. | Produção |
+| D-91 | Imagem de produção separada (`docker/production`): php-fpm + nginx, sem dependências de dev, opcache sem revalidação, usuário `www-data`, caches gerados ao iniciar; migrations como passo explícito do deploy. `compose.prod.yaml` para um host. | A imagem de desenvolvimento usa `artisan serve` e traz ferramentas de teste. | Produção |
+| D-92 | `ane:check-production`: lista de verificação com falhas e avisos, incluindo **gravar, ler e comparar** um arquivo no disco de mídia. | O SeaweedFS 3.97 devolve o objeto ainda cifrado quando gravado com SSE-S3 (verificado nos testes); um provedor assim corromperia a mídia sem erro aparente. | Produção |
+| D-93 | Endurecimento da borda: cabeçalhos de segurança em todas as respostas (HSTS em HTTPS), proxies confiáveis por configuração (`ANE_TRUSTED_PROXIES`), Horizon só para admin ativo com 2FA configurado, cookies `Secure` e sessão criptografada em produção. Backup lógico do PostgreSQL com verificação e teste de restauração (`scripts/`). | §14. | Produção |
+| D-94 | Suíte `Concurrency` com processos PHP reais (mesmo `message_id` em paralelo, mensagens simultâneas criando a conversa, o mesmo turno em vários workers). Encerra a pendência de D-35. | §14: proteção contra resposta duplicada e mensagens simultâneas. | Produção |
 
 ## Perguntas em aberto
 
@@ -131,4 +138,4 @@ Com a prioridade de D-22, a fundação fica enxuta e o esforço vai para as Fase
 | 5 | **Análise de mídia:** etapas B.3 a B.14, fatura e identidade, gerador de imagens sintéticas | Prioridade |
 | 6 | Conhecimento (RAG) e ferramentas | Igual |
 | 7 | Painel: inicialmente só o necessário para operar (conversas, estado, fluxo, parâmetros, templates, simulador) | Reduzido; o resto depois |
-| 8 | ~~Migração do n8n, modo sombra~~ (cancelada, D-87). Armazenamento S3 e endurecimento ficam como pendências de produção | — |
+| 8 | ~~Migração do n8n, modo sombra~~ (cancelada, D-87). Armazenamento S3 e endurecimento: **feitos** (D-88 a D-94) | — |

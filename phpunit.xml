@@ -12,6 +12,10 @@
         <testsuite name="Feature">
             <directory>tests/Feature</directory>
         </testsuite>
+        <!-- Processos paralelos disputando o mesmo banco e Redis (sem transação por teste) -->
+        <testsuite name="Concurrency">
+            <directory>tests/Concurrency</directory>
+        </testsuite>
         <!-- Modelo real: só com ANE_RUN_EVALS=1 (pest com testsuite=Evals) -->
         <testsuite name="Evals">
             <directory>tests/Evals</directory>

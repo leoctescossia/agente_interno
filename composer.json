@@ -15,8 +15,10 @@
         "laravel/framework": "^13.17",
         "laravel/horizon": "^5.51",
         "laravel/tinker": "^3.0",
+        "league/flysystem-aws-s3-v3": "^3.0",
         "opis/json-schema": "^2.6",
         "predis/predis": "^3.7",
+        "sentry/sentry-laravel": "^4.31",
         "symfony/expression-language": "^8.1",
         "symfony/yaml": "^8.1"
     },

@@ -113,7 +113,9 @@ final class MediaPipeline
 
     private function obtain(MessageAttachment $attachment): string
     {
-        $disk = Storage::disk((string) config('ane.media.disk'));
+        // O disco do próprio anexo (pode ser anterior à troca de ANE_MEDIA_DISK); novos vão para o disco atual.
+        $diskName = (string) ($attachment->storage_disk ?? config('ane.media.disk'));
+        $disk = Storage::disk($diskName);
 
         if ($attachment->storage_path !== null && $disk->exists($attachment->storage_path)) {
             $bytes = (string) $disk->get($attachment->storage_path);
@@ -135,7 +137,7 @@ final class MediaPipeline
             $path = $attachment->storage_path ?? $this->tenants->id().'/'.now()->format('Y/m').'/'.$sha;
             $disk->put($path, $this->sanitizedForStorage($bytes, $mime));
             $attachment->update([
-                'sha256' => $sha, 'size' => strlen($bytes), 'storage_disk' => config('ane.media.disk'), 'storage_path' => $path,
+                'sha256' => $sha, 'size' => strlen($bytes), 'storage_disk' => $diskName, 'storage_path' => $path,
                 'stored_at' => now(), 'purge_after' => now()->addDays((int) config('ane.media.retention_days')), 'status' => 'stored',
             ]);
         }

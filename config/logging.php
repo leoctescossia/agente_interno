@@ -1,5 +1,6 @@
 <?php
 
+use App\Logging\MaskPii;
 use Monolog\Formatter\JsonFormatter;
 use Monolog\Handler\NullHandler;
 use Monolog\Handler\StreamHandler;
@@ -61,6 +62,7 @@ return [
 
         // Logs estruturados em JSON (stderr) com o contexto (request_id, tenant, turn) anexado.
         'json' => [
+            'tap' => [MaskPii::class],
             'driver' => 'monolog',
             'level' => env('LOG_LEVEL', 'debug'),
             'handler' => StreamHandler::class,
@@ -70,6 +72,7 @@ return [
         ],
 
         'single' => [
+            'tap' => [MaskPii::class],
             'driver' => 'single',
             'path' => storage_path('logs/laravel.log'),
             'level' => env('LOG_LEVEL', 'debug'),
@@ -77,6 +80,7 @@ return [
         ],
 
         'daily' => [
+            'tap' => [MaskPii::class],
             'driver' => 'daily',
             'path' => storage_path('logs/laravel.log'),
             'level' => env('LOG_LEVEL', 'debug'),
@@ -114,6 +118,7 @@ return [
         ],
 
         'stderr' => [
+            'tap' => [MaskPii::class],
             'driver' => 'monolog',
             'level' => env('LOG_LEVEL', 'debug'),
             'handler' => StreamHandler::class,

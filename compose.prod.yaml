@@ -1,0 +1,81 @@
+# Produção num único host (D-91). Para banco e Redis gerenciados, remova os serviços postgres/redis
+# e aponte DB_HOST/REDIS_HOST no .env.production.
+#
+#   podman compose -f compose.prod.yaml build
+#   podman compose -f compose.prod.yaml run --rm app php artisan migrate --force
+#   podman compose -f compose.prod.yaml run --rm app php artisan ane:check-production
+#   podman compose -f compose.prod.yaml up -d
+name: ane-prod
+
+x-app: &app
+  image: localhost/ane-app:prod
+  build:
+    context: .
+    dockerfile: docker/production/Dockerfile
+    target: app
+  env_file: .env.production
+  restart: unless-stopped
+  volumes:
+    # Só necessário com ANE_MEDIA_DISK=media (disco local); com media_s3 pode ser removido.
+    - media:/var/www/html/storage/app/private/media
+  depends_on:
+    postgres: { condition: service_healthy }
+    redis: { condition: service_healthy }
+
+services:
+  app:
+    <<: *app
+    healthcheck:
+      test: ["CMD-SHELL", "php -r 'exit(@fsockopen(\"127.0.0.1\", 9000) ? 0 : 1);'"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  web:
+    image: localhost/ane-web:prod
+    build:
+      context: .
+      dockerfile: docker/production/Dockerfile
+      target: web
+    restart: unless-stopped
+    ports: ["8080:8080"]   # atrás do balanceador com TLS
+    depends_on:
+      app: { condition: service_healthy }
+
+  horizon:
+    <<: *app
+    command: ["php", "artisan", "horizon"]
+    stop_grace_period: 160s   # deixa o turno em andamento terminar (timeout do ProcessTurnJob: 150 s)
+
+  scheduler:
+    <<: *app
+    command: ["php", "artisan", "schedule:work"]
+
+  postgres:
+    image: docker.io/pgvector/pgvector:pg17
+    restart: unless-stopped
+    env_file: .env.production.db   # POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB
+    volumes:
+      - pgdata:/var/lib/postgresql/data   # a extensão vector é criada pela migration
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: docker.io/library/redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  media:
+  pgdata:
+  redisdata:

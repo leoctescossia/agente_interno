@@ -676,4 +676,12 @@ components:
         status: { type: string, enum: [ok, degraded, down] }
         checks:
           type: object
-          additionalProperties: { type: string, enum: [ok, fail] }
+          description: |
+            `postgres` fora → `down`. `redis` fora, `filas` atrasada (job pendente mais antigo acima do limite da fila)
+            ou `scheduler` parado (sem batimento há mais de 180 s) → `degraded`. `filas` e `scheduler` só aparecem
+            com o Redis no ar; `desconhecido` (scheduler sem batimento ainda) não degrada.
+          properties:
+            postgres: { type: string, enum: [ok, fail] }
+            redis: { type: string, enum: [ok, fail] }
+            filas: { type: string, enum: [ok, atrasada, fail] }
+            scheduler: { type: string, enum: [ok, parado, desconhecido, fail] }

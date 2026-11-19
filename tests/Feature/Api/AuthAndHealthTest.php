@@ -1,6 +1,8 @@
 <?php
 
+use App\Console\SchedulerHeartbeat;
 use App\Domain\Tenancy\Models\Tenant;
+use Illuminate\Support\Facades\Redis;
 
 it('rejeita requisição sem chave com problem+json 401', function () {
     $response = $this->postJson('/api/v1/messages', $this->messagePayload());
@@ -65,5 +67,20 @@ it('aplica o rate limit por chave com 429 e Retry-After', function () {
 it('informa a saúde do Postgres e do Redis sem autenticação', function () {
     $this->getJson('/api/health')
         ->assertOk()
-        ->assertExactJson(['status' => 'ok', 'checks' => ['postgres' => 'ok', 'redis' => 'ok']]);
+        ->assertExactJson(['status' => 'ok', 'checks' => ['postgres' => 'ok', 'redis' => 'ok', 'filas' => 'ok', 'scheduler' => 'desconhecido']]);
+});
+
+it('health degrada com fila atrasada e com scheduler parado', function () {
+    SchedulerHeartbeat::beat();
+    $this->getJson('/api/health')->assertOk()->assertJsonPath('checks.scheduler', 'ok');
+
+    // Job pendente há 2 minutos na fila de turnos (limite: 60 s).
+    $redis = Redis::connection();
+    $redis->command('rpush', ['queues:turns', json_encode(['createdAt' => now()->subMinutes(2)->getTimestamp()])]);
+    $this->getJson('/api/health')->assertStatus(503)
+        ->assertJsonPath('status', 'degraded')->assertJsonPath('checks.filas', 'atrasada');
+    $redis->command('del', ['queues:turns']);
+
+    $this->travel(5)->minutes();
+    $this->getJson('/api/health')->assertStatus(503)->assertJsonPath('checks.scheduler', 'parado');
 });
