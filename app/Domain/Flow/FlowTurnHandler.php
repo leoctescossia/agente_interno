@@ -68,7 +68,10 @@ final class FlowTurnHandler implements TurnHandler
 
         $analyses = MediaAnalysis::query()
             ->where('conversation_id', $context->conversation->id)
-            ->whereNull('applied_at')
+            // Dry-run: as análises que o turno original consumiu; turno normal: as ainda não aplicadas.
+            ->when($context->turn->dry_run,
+                fn ($q) => $q->where('applied_turn_id', $context->turn->dry_run_of),
+                fn ($q) => $q->whereNull('applied_at'))
             ->whereIn('status', [MediaAnalysis::ANALYZED, MediaAnalysis::REJECTED])
             ->orderBy('created_at')->orderBy('page')
             ->get();

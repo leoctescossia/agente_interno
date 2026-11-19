@@ -45,8 +45,10 @@ final class FlowCompiler
 
     /**
      * @param  array<string, list<string>>  $existingTemplates  templates já cadastrados no banco: chave => variáveis
+     * @param  bool  $databaseTemplatesWin  true = conferir as variáveis dos templates do banco (o que o turno usa de fato)
+     *                                      mesmo quando o YAML declara a mesma chave; usado na publicação e na edição pelo painel
      */
-    public function compile(string $yaml, array $existingTemplates = []): CompilationResult
+    public function compile(string $yaml, array $existingTemplates = [], bool $databaseTemplatesWin = false): CompilationResult
     {
         $this->errors = [];
         $this->warnings = [];
@@ -72,6 +74,9 @@ final class FlowCompiler
         $this->flow = $flow;
 
         $templates = $this->collectTemplates($existingTemplates);
+        if ($databaseTemplatesWin) {
+            $this->templateVariables = [...$this->templateVariables, ...$existingTemplates];
+        }
         $compiled = $this->normalize();
         $this->checkSteps($compiled);
         $this->checkTriggers($compiled);

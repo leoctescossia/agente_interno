@@ -181,6 +181,11 @@ return [
             'conhecimento.sem_base_acao' => 'responder', // responder (template sem_base) | handoff
             'ferramentas.max_por_turno' => 3,
         ],
+        // Tipo dos parâmetros do núcleo cujo padrão é nulo (os demais têm o tipo do padrão). Usado pelo painel.
+        'core_parameter_types' => [
+            'fatura.idade_max_meses' => 'integer',
+            'conhecimento.categorias' => 'array',
+        ],
         // Templates que o núcleo usa por conta própria e as variáveis que ele fornece a cada um.
         'core_templates' => [
             'esclarecimento' => ['pergunta'],
@@ -193,5 +198,16 @@ return [
         'required_templates' => ['esclarecimento', 'sem_base', 'contingencia'],
         // Status que o fluxo pode definir diretamente (humano só via handoff).
         'settable_statuses' => ['em_andamento', 'aguardando_cliente', 'encerrada'],
+    ],
+
+    'panel' => [
+        // 2FA (app autenticador) obrigatório para entrar no painel. Desligar só em desenvolvimento.
+        'require_mfa' => (bool) env('ANE_PANEL_REQUIRE_MFA', true),
+        // Cliente de API interno do simulador (sem callback: as respostas são lidas pelo painel).
+        'simulator_client' => 'simulador',
+        // Taxa para exibir custos em BRL (os valores ficam em micro-USD no banco).
+        'usd_brl' => (float) env('ANE_USD_BRL', 5.0),
+        // Fila dos dry-runs (supervisor "background" do Horizon).
+        'dry_run_queue' => 'default',
     ],
 ];

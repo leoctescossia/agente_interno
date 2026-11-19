@@ -47,6 +47,7 @@
         <env name="LOG_STACK" value="single"/>
         <env name="ANE_API_KEY_PEPPER" value="test-pepper"/>
         <env name="ANE_MEDIA_ROOT" value="storage/framework/testing/media"/>
+        <env name="ANE_PANEL_REQUIRE_MFA" value="false"/>
         <env name="PULSE_ENABLED" value="false"/>
         <env name="TELESCOPE_ENABLED" value="false"/>
         <env name="NIGHTWATCH_ENABLED" value="false"/>

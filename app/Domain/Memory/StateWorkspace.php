@@ -59,6 +59,16 @@ final class StateWorkspace
         $this->mutations[] = new StateMutation('dados.'.$campo, $before, $after, true, $origin, $reason);
     }
 
+    public function removeField(string $campo, string $origin, string $reason): void
+    {
+        if (! array_key_exists($campo, $this->dados)) {
+            return;
+        }
+        $before = $this->dados[$campo];
+        unset($this->dados[$campo]);
+        $this->mutations[] = new StateMutation('dados.'.$campo, $before, null, true, $origin, $reason);
+    }
+
     public function reject(string $campo, FieldValue $attempted, string $origin, string $reason): void
     {
         $this->mutations[] = new StateMutation('dados.'.$campo, $this->dados[$campo] ?? null, $attempted->toArray(), false, $origin, $reason);

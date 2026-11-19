@@ -7,7 +7,8 @@ use App\Domain\Conversation\Models\Turn;
 
 /**
  * Histórico conversacional para o modelo: as últimas N INTERAÇÕES (bloco de mensagens do cliente
- * + resposta da Ane), lidas do PostgreSQL, em ordem cronológica. Exclui as mensagens do turno atual.
+ * + resposta da Ane), lidas do PostgreSQL, em ordem cronológica. Exclui as mensagens do turno atual
+ * (e, no dry-run, tudo o que veio depois do turno original).
  */
 final class HistoryLoader
 {
@@ -20,6 +21,8 @@ final class HistoryLoader
             ->where('conversation_id', $turn->conversation_id)
             ->where(fn ($q) => $q->where('direction', Message::DIRECTION_OUT)->orWhere('seq', '<', $turn->input_from_seq))
             ->where(fn ($q) => $q->whereNull('turn_id')->orWhere('turn_id', '!=', $turn->id))
+            // Dry-run de um turno antigo: só o que existia quando o turno original começou.
+            ->when($turn->dry_run, fn ($q) => $q->where('created_at', '<', $turn->first_message_at))
             ->orderByDesc('created_at')->orderByDesc('seq')->orderByDesc('part')
             ->limit(max(1, $interactions) * 12)
             ->get();

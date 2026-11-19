@@ -2,6 +2,7 @@
 
 namespace App\Domain\Flow;
 
+use App\Domain\Flow\Compiler\CompilationResult;
 use App\Domain\Flow\Compiler\FlowCompiler;
 use App\Domain\Flow\Exceptions\FlowCompilationFailed;
 use App\Domain\Flow\Models\FlowDefinition;
@@ -20,14 +21,19 @@ final class FlowImporter
         private readonly TemplateRepository $templates,
     ) {}
 
-    /** @throws FlowCompilationFailed */
-    public function import(string $yaml, ?string $actor = null): FlowVersion
+    /** Compila o arquivo como a importação faria (com os templates já cadastrados), sem gravar nada. */
+    public function validate(string $yaml): CompilationResult
     {
         $name = $this->peekName($yaml);
         $definition = $name !== null ? FlowDefinition::query()->where('name', $name)->first() : null;
-        $existing = $this->templates->forFlow($definition?->id)->variablesByKey();
 
-        $result = $this->compiler->compile($yaml, $existing);
+        return $this->compiler->compile($yaml, $this->templates->forFlow($definition?->id)->variablesByKey());
+    }
+
+    /** @throws FlowCompilationFailed */
+    public function import(string $yaml, ?string $actor = null): FlowVersion
+    {
+        $result = $this->validate($yaml);
         $compiled = $result->compiledOrFail();
 
         return DB::transaction(function () use ($compiled, $result, $yaml, $actor): FlowVersion {

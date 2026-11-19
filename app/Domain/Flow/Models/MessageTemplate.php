@@ -4,6 +4,7 @@ namespace App\Domain\Flow\Models;
 
 use App\Domain\Support\DomainModel;
 use App\Domain\Tenancy\BelongsToTenant;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
  * Texto de mensagem versionado. `exato` é enviado sem reformulação; `adaptavel` pode ser reescrito pelo LLM (Fase 4).
@@ -17,6 +18,8 @@ use App\Domain\Tenancy\BelongsToTenant;
  * @property list<string> $required_snippets
  * @property int $version
  * @property bool $active
+ * @property string|null $updated_by
+ * @property-read FlowDefinition|null $flowDefinition
  */
 class MessageTemplate extends DomainModel
 {
@@ -31,5 +34,11 @@ class MessageTemplate extends DomainModel
     protected function casts(): array
     {
         return ['variables' => 'array', 'required_snippets' => 'array', 'version' => 'integer', 'active' => 'boolean'];
+    }
+
+    /** @return BelongsTo<FlowDefinition, $this> */
+    public function flowDefinition(): BelongsTo
+    {
+        return $this->belongsTo(FlowDefinition::class);
     }
 }

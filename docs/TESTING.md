@@ -78,3 +78,21 @@ Embeddings determinísticos do `FakeLlmProvider` (saco de palavras com hash): te
 | Dúvida com base (fontes citadas, etapa preservada), ancoragem barrando resposta sem fonte/inventada, base vazia, `sem_base_acao = handoff` | `Knowledge/KnowledgeTurnTest` |
 | Formato da chamada de embeddings (lote, ordem, dimensão) | `Llm/OpenAiProviderTest` |
 
+
+### Painel — Fase 7
+
+Testes Livewire (`pestphp/pest-plugin-livewire`) e HTTP, com o tenant do painel definido como numa requisição em `/admin/{slug}` (`tests/Support/Panel.php`).
+
+| Caso | Onde |
+|---|---|
+| Todas as páginas abrem; isolamento por tenant (URL e tabelas); usuário inativo; perfis sem acesso a usuários/auditoria | `Panel/PanelAccessTest` |
+| Dados pessoais mascarados; revelar com permissão, motivo e auditoria | `Panel/ConversationPanelTest` |
+| Edição de estado (validação pelo schema, etapa, `state_events` de origem painel, auditoria); leitura não edita | `ConversationPanelTest` |
+| Handoff e resume pelo painel, com `conversation.status_changed` para o chamador | `ConversationPanelTest` |
+| Dry-run: mesmo resultado sem tocar no estado nem nas entregas; histórico sem o que veio depois do turno original | `ConversationPanelTest` |
+| Fluxo: editor recusa YAML inválido, importa rascunho, diff, publicar, rollback, migração com mapeamento | `Panel/ConfigPanelTest` |
+| Template: nova versão ativa; recusa variável que a versão publicada não fornece | `ConfigPanelTest` |
+| Parâmetros: tipo declarado, chave desconhecida recusada, efeito no snapshot, volta ao padrão | `ConfigPanelTest` |
+| Base de conhecimento: cadastrar, indexar, aprovar, aposentar | `ConfigPanelTest` |
+| Reentrega de entrega morta; criação de usuário (painel e `ane:user:create`); 2FA segue a configuração | `PanelAccessTest` |
+| Simulador pelo pipeline da API (texto e anexo); pré-visualização de anexo com URL assinada, expiração, outro tenant | `PanelAccessTest` |

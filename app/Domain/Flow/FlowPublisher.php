@@ -59,14 +59,23 @@ final class FlowPublisher
         }
     }
 
+    /**
+     * Recompila a versão com os templates ATUAIS e confere os templates contra as regras de saída.
+     * Um template apagado ou alterado depois da importação é detectado aqui.
+     *
+     * @throws FlowCompilationFailed
+     */
+    public function check(FlowVersion $version): void
+    {
+        $templates = $this->templates->forFlow($version->flow_definition_id);
+        $this->compiler->compile($version->source_yaml, $templates->variablesByKey(), databaseTemplatesWin: true)->compiledOrFail();
+        $this->assertTemplatesPassOutputRules($templates);
+    }
+
     /** @throws FlowCompilationFailed */
     public function publish(FlowVersion $version, ?string $actor = null): FlowVersion
     {
-        // Recompila com os templates ATUAIS: um template apagado ou alterado depois da importação é detectado aqui.
-        $templates = $this->templates->forFlow($version->flow_definition_id);
-        $result = $this->compiler->compile($version->source_yaml, $templates->variablesByKey());
-        $result->compiledOrFail();
-        $this->assertTemplatesPassOutputRules($templates);
+        $this->check($version);
 
         return DB::transaction(function () use ($version, $actor): FlowVersion {
             $definition = FlowDefinition::query()->whereKey($version->flow_definition_id)->lockForUpdate()->firstOrFail();

@@ -3,11 +3,18 @@
 namespace App\Domain\Conversation\Models;
 
 use App\Domain\Conversation\Enums\ConversationStatus;
+use App\Domain\Delivery\Models\Delivery;
+use App\Domain\Knowledge\Tools\ToolCall;
+use App\Domain\Llm\Models\LlmCall;
+use App\Domain\Media\Models\MediaAnalysis;
+use App\Domain\Memory\Models\ConversationStateRecord;
+use App\Domain\Memory\Models\StateEvent;
 use App\Domain\Support\DomainModel;
 use App\Domain\Tenancy\BelongsToTenant;
 use App\Domain\Tenancy\Models\ApiClient;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Carbon;
 
 /**
@@ -26,6 +33,7 @@ use Illuminate\Support\Carbon;
  * @property Carbon $created_at
  * @property Carbon $updated_at
  * @property-read ApiClient|null $apiClient
+ * @property-read ConversationStateRecord|null $stateRecord
  */
 class Conversation extends DomainModel
 {
@@ -64,6 +72,54 @@ class Conversation extends DomainModel
     public function turns(): HasMany
     {
         return $this->hasMany(Turn::class);
+    }
+
+    /** @return HasOne<ConversationStateRecord, $this> */
+    public function stateRecord(): HasOne
+    {
+        return $this->hasOne(ConversationStateRecord::class);
+    }
+
+    /** @return HasMany<StateEvent, $this> */
+    public function stateEvents(): HasMany
+    {
+        return $this->hasMany(StateEvent::class);
+    }
+
+    /** @return HasMany<MediaAnalysis, $this> */
+    public function mediaAnalyses(): HasMany
+    {
+        return $this->hasMany(MediaAnalysis::class);
+    }
+
+    /** @return HasMany<MessageAttachment, $this> */
+    public function attachments(): HasMany
+    {
+        return $this->hasMany(MessageAttachment::class);
+    }
+
+    /** @return HasMany<LlmCall, $this> */
+    public function llmCalls(): HasMany
+    {
+        return $this->hasMany(LlmCall::class);
+    }
+
+    /** @return HasMany<ToolCall, $this> */
+    public function toolCalls(): HasMany
+    {
+        return $this->hasMany(ToolCall::class);
+    }
+
+    /** @return HasMany<Delivery, $this> */
+    public function deliveries(): HasMany
+    {
+        return $this->hasMany(Delivery::class);
+    }
+
+    /** @return HasMany<HumanHandoff, $this> */
+    public function handoffs(): HasMany
+    {
+        return $this->hasMany(HumanHandoff::class);
     }
 
     /** Recarrega a linha com SELECT … FOR UPDATE (deve estar dentro de uma transação). */

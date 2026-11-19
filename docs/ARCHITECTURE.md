@@ -645,7 +645,11 @@ Mensagens em `modo: exato` passam pelo validador apenas para registro (o templat
 
 Recursos: Conversas (lista com filtros; detalhe com linha do tempo de mensagens e anexos, estado com diff, transições, análises, chamadas LLM e ferramentas, erros), Edição de estado com motivo obrigatório, Fluxos (editor YAML com validação ao vivo, diff entre versões, publicar e *rollback*, migração de conversas), Parâmetros, Templates, Prompts, Regras de saída, Conhecimento, Entregas (dead-letter e reentrega), Handoffs, Custos, Usuários e perfis, Auditoria.
 
-**Simulador:** tenant `sandbox` com `api_client` próprio. O chat do painel chama o mesmo `MessageIngestor` e lê as entregas da conversa simulada (o callback do sandbox é interno). **Dry-run:** reexecuta um turno histórico com `dry_run = true` contra a versão de fluxo, prompts e parâmetros escolhidos. O resultado vai para um turno com `dry_run`, nunca para o estado nem para as entregas, e é exibido em diff com o turno original.
+**Simulador:** no próprio tenant, pelo `api_client` interno `simulador` (sem callback), com conversas `simulador:<id>` (D-80). O chat do painel chama o mesmo `MessageIngestor` e lê as respostas do banco. Um tenant `sandbox` separado continua possível. **Dry-run:** reexecuta um turno histórico com `dry_run = true` contra a versão de fluxo escolhida, com prompts e parâmetros atuais e o estado atual da conversa (D-79). O resultado vai para um turno com `dry_run`, nunca para o estado nem para as entregas, e é exibido em diff com o turno original.
+
+**Implementado na Fase 7** (painel reduzido, ver plano revisado em DECISIONS): conversas e detalhe, edição de estado, revelação auditada de dados pessoais, handoff/resume (com `conversation.status_changed`), fluxos, parâmetros, templates, conhecimento, entregas, simulador, dry-run, usuários e perfis, auditoria e custos no painel inicial. Pendentes: editor de prompts e regras de saída, custos por período, tenants e clientes de API pelo painel, exclusão LGPD (D-86).
+
+Código: `app/Filament` (telas), `app/Domain/Panel` (regras: `StateEditor`, `TemplateEditor`, `ParameterEditor`, `DryRunner`, `Simulator`, `AuditLogger`, `PiiMasker`), `app/Http/Middleware/SetPanelTenant.php`.
 
 ---
 

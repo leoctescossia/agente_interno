@@ -37,6 +37,9 @@ use Illuminate\Support\Carbon;
  * @property int $cost_micros
  * @property bool $shadow
  * @property bool $dry_run
+ * @property string|null $dry_run_of turno original reexecutado por este dry-run
+ * @property string|null $dry_run_by
+ * @property Carbon $created_at
  * @property-read Conversation $conversation
  */
 class Turn extends DomainModel
@@ -46,7 +49,7 @@ class Turn extends DomainModel
     protected $fillable = [
         'tenant_id', 'conversation_id', 'status', 'input_from_seq', 'input_to_seq', 'first_message_at', 'last_message_at',
         'debounce_deadline', 'not_before', 'supersede_count', 'superseded_by', 'attempts', 'failures', 'started_at',
-        'finished_at', 'decision', 'interpretation', 'parameters_snapshot', 'flow_version_id', 'cost_micros', 'error', 'latency_ms', 'shadow', 'dry_run',
+        'finished_at', 'decision', 'interpretation', 'parameters_snapshot', 'flow_version_id', 'cost_micros', 'error', 'latency_ms', 'shadow', 'dry_run', 'dry_run_of', 'dry_run_by',
     ];
 
     protected $attributes = ['supersede_count' => 0, 'attempts' => 0, 'failures' => 0, 'shadow' => false, 'dry_run' => false];

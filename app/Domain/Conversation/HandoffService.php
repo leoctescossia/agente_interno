@@ -11,14 +11,24 @@ use App\Domain\Conversation\Models\HumanHandoff;
 use App\Domain\Conversation\Models\Message;
 use App\Domain\Conversation\Models\Turn;
 use App\Domain\Conversation\Turn\TurnScheduler;
+use App\Domain\Delivery\Models\Delivery;
+use App\Domain\Delivery\OutboxWriter;
 use Illuminate\Support\Facades\DB;
 
 /**
  * Transferência para humano e retomada. Com status "humano" o bot não responde até o resume.
+ *
+ * Mudança feita pelo painel avisa o chamador com o evento `conversation.status_changed` (outbox, na
+ * mesma transação). Pela API não há evento: quem chamou já sabe (D-32).
  */
 final class HandoffService
 {
-    public function __construct(private readonly TurnScheduler $scheduler) {}
+    public function __construct(
+        private readonly TurnScheduler $scheduler,
+        private readonly OutboxWriter $outbox,
+    ) {}
+
+    public const SOURCE_PANEL = 'painel';
 
     public function handoff(Conversation $conversation, ?string $reason, ?string $agent, string $source): Conversation
     {
@@ -30,7 +40,9 @@ final class HandoffService
             }
 
             if ($conversation->status !== ConversationStatus::Humano) {
+                $previous = $conversation->status;
                 $this->startLocked($conversation, $reason, $source, null, $agent);
+                $this->notifyCaller($conversation, $previous, $source, $reason);
             }
 
             return $conversation;
@@ -85,6 +97,7 @@ final class HandoffService
 
             $conversation->status = ConversationStatus::EmAndamento;
             $conversation->save();
+            $this->notifyCaller($conversation, ConversationStatus::Humano, $source, $reason);
 
             if ($replyNow) {
                 $turnToSchedule = $this->turnForPendingMessages($conversation, $handoff->start_seq ?? 0);
@@ -98,6 +111,20 @@ final class HandoffService
         }
 
         return $conversation;
+    }
+
+    private function notifyCaller(Conversation $conversation, ConversationStatus $previous, string $source, ?string $reason): void
+    {
+        if ($source !== self::SOURCE_PANEL) {
+            return;
+        }
+
+        $this->outbox->write($conversation, Delivery::EVENT_STATUS_CHANGED, [
+            'status' => $conversation->status->value,
+            'previous_status' => $previous->value,
+            'source' => $source,
+            'reason' => $reason,
+        ], null, $conversation->shadow);
     }
 
     /** Abre um turno imediato com as mensagens do cliente recebidas durante o handoff. */

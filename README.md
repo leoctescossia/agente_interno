@@ -6,7 +6,7 @@ Backend multi-tenant que recebe mensagens e anexos por API, controla o fluxo da 
 - Arquitetura: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) · Respostas e mídia: [`docs/RESPOSTAS_E_ANALISES.md`](docs/RESPOSTAS_E_ANALISES.md)
 - Decisões: [`docs/DECISIONS.md`](docs/DECISIONS.md) · Contrato da API: [`docs/openapi.yaml`](docs/openapi.yaml) · Testes: [`docs/TESTING.md`](docs/TESTING.md)
 
-## Estado atual: Fases 1 e 3 (com o núcleo da Fase 2)
+## Estado atual: Fases 1 a 7
 
 - **Fase 1:** tenants e chaves de API, ingestão idempotente, debounce, turnos com lock e `superseded`, commit atômico com outbox, callbacks HMAC, handoff/resume, sweepers.
 - **Memória:** estado estruturado com envelope por campo, matriz de sobrescrita e auditoria (`state_events`).
@@ -17,6 +17,8 @@ Backend multi-tenant que recebe mensagens e anexos por API, controla o fluxo da 
 - **Fase 5:** análise de mídia (faturas e documentos de identidade): download seguro, tipo real, HEIC/PDF, métricas de qualidade, classificação e extração por visão com schema estrito, cruzamento com o texto do PDF, validação de CPF/CNPJ/datas, problemas padronizados, frente/verso, conferência de nomes, deduplicação e retenção.
 
 - **Fase 6:** base de conhecimento (documentos versionados e aprovados, trechos com embeddings no pgvector, busca top-k com limiar por tenant e categoria) e ferramentas (registro, limite por turno, cache, `tool_calls`). Dúvidas são respondidas só com base nos trechos, com fontes conferidas pelo validador. Comandos: `ane:kb:add`, `ane:kb:approve`, `ane:kb:search`.
+
+- **Fase 7:** painel administrativo (Filament 5) em `/admin/{tenant}`: conversas (linha do tempo, estado com edição auditada, turnos, mídia, chamadas ao modelo, ferramentas, entregas, handoffs), dados pessoais mascarados com revelação auditada, handoff/resume, fluxos (editor YAML validado, diff, publicar, rollback, migração de conversas), parâmetros, templates, base de conhecimento, entregas com reentrega, simulador, dry-run, usuários com perfis (admin, operador, leitura) e 2FA, auditoria e custos.
 
 Para responder de verdade é preciso `OPENAI_API_KEY` no `.env`, um fluxo publicado (`ane:flow:import <tenant> <arquivo> --publish`) e, para custos, o preço do modelo (`ane:llm:price`).
 
@@ -34,10 +36,14 @@ php artisan migrate
 php artisan ane:tenant:create demo "Empresa Demo"
 php artisan ane:client:create demo "n8n" --callback=https://seu-sistema/callback-ane   # mostra a chave UMA vez
 
-php artisan serve --port=8080     # API
-php artisan horizon               # filas: turns, media, deliveries, background
+php artisan ane:user:create voce@empresa.com "Seu Nome" --role=admin --pii   # mostra a senha UMA vez
+
+php artisan serve --port=8080     # API e painel (http://127.0.0.1:8080/admin)
+php artisan horizon               # filas: turns, media, deliveries, knowledge, default (dry-run)
 php artisan schedule:work         # sweepers (rede de segurança da fila)
 ```
+
+No primeiro acesso ao painel, configure o app autenticador (2FA obrigatório; em desenvolvimento dá para desligar com `ANE_PANEL_REQUIRE_MFA=false`). O simulador e o dry-run precisam do Horizon rodando.
 
 Ou tudo em containers: `podman compose up -d` (app em `127.0.0.1:8080`, Horizon e scheduler).
 

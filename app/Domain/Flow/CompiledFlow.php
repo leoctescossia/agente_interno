@@ -33,6 +33,12 @@ final readonly class CompiledFlow
         return $this->data['etapas'][$id] ?? throw new FlowRuntimeError("Etapa inexistente no fluxo: $id");
     }
 
+    /** @return array<string, string> id da etapa => título */
+    public function stepTitles(): array
+    {
+        return array_map(fn (array $s) => (string) ($s['titulo'] ?? ''), $this->data['etapas'] ?? []);
+    }
+
     /** @return array<string, array<string, mixed>> campo => definição (type, x-validador, x-pii…) */
     public function fields(): array
     {
@@ -50,7 +56,7 @@ final readonly class CompiledFlow
         return $this->data['gatilhos_globais'] ?? [];
     }
 
-    /** @return array<string, array{tipo: string, padrao: mixed}> */
+    /** @return array<string, array{tipo: string, padrao: mixed, descricao?: string}> */
     public function parameters(): array
     {
         return $this->data['parametros'] ?? [];
