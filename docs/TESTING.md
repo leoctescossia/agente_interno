@@ -73,19 +73,19 @@ Embeddings determinísticos do `FakeLlmProvider` (saco de palavras com hash): te
 | Formato da chamada de embeddings (lote, ordem, dimensão) | `Llm/OpenAiProviderTest` |
 
 
-### Painel Filament — Fase 7 (sai na fase F)
+### Painel React — conversas, entregas, base, simulador, usuários, auditoria, custos (fase F)
 
-Testes Livewire (`pestphp/pest-plugin-livewire`) e HTTP, com o tenant do painel definido como numa requisição em `/admin/{slug}` (`tests/Support/Panel.php`).
+Testes HTTP com asserções do Inertia (`assertInertia`) em `/painel/{slug}`; `tests/Support/Panel.php` cria usuários por perfil. Consultas diretas ao banco depois de uma requisição usam `asTenant` (a requisição limpa o tenant atual).
 
 | Caso | Onde |
 |---|---|
-| Todas as páginas abrem; isolamento por tenant (URL e tabelas); usuário inativo; perfis sem acesso a usuários/auditoria | `Panel/PanelAccessTest` |
-| Dados pessoais mascarados; revelar com permissão, motivo e auditoria | `Panel/ConversationPanelTest` |
+| Todas as páginas abrem; `/admin` redireciona; isolamento por tenant (URL e listas); usuário inativo sai; perfis sem acesso a usuários/auditoria/simulador | `Panel/PanelAccessTest` |
+| Dados pessoais mascarados nas props; revelar com permissão, motivo e auditoria; expira em 15 min | `Panel/ConversationPanelTest` |
 | Edição de estado (validação pelo schema, etapa, `state_events` de origem painel, auditoria); leitura não edita | `ConversationPanelTest` |
 | Dry-run com uma versão do fluxo: mesmo resultado sem tocar no estado nem nas entregas; execução marcada como dry-run; histórico sem o que veio depois | `ConversationPanelTest` |
-| Base de conhecimento: cadastrar, indexar, aprovar, aposentar | `Panel/KnowledgePanelTest` |
-| Reentrega de entrega morta; criação de usuário (painel e `ane:user:create`); 2FA segue a configuração | `PanelAccessTest` |
-| Simulador pelo pipeline da API (texto e anexo); pré-visualização de anexo com URL assinada, expiração, outro tenant | `PanelAccessTest` |
+| Base de conhecimento: cadastrar, indexar, aprovar, nova versão, aposentar; só admin edita | `Panel/KnowledgePanelTest` |
+| Reentrega de entrega morta (motivo, auditoria, só uma vez); criação e edição de usuário (painel e `ane:user:create`), admin não se rebaixa; auditoria; custos e início | `PanelAccessTest` |
+| Simulador pelo pipeline da API (texto, anexo, nova conversa); pré-visualização de anexo com URL assinada, expiração, outro tenant | `PanelAccessTest` |
 
 ### Produção (S3 e endurecimento)
 

@@ -641,7 +641,9 @@ Mensagens em `modo: exato` passam pelo validador apenas para registro (o templat
 
 ---
 
-## 17. Painel administrativo (Filament 5)
+## 17. Painel administrativo
+
+> **Substituído (16/12/2026):** o painel agora é o painel React em `/painel/{tenant}` (Inertia + React), descrito em [`AGENTES.md`](AGENTES.md) §10 e decisões D-106, D-114 e D-115. O texto abaixo é o histórico da Fase 7 (Filament).
 
 Recursos: Conversas (lista com filtros; detalhe com linha do tempo de mensagens e anexos, estado com diff, transições, análises, chamadas LLM e ferramentas, erros), Edição de estado com motivo obrigatório, Fluxos (editor YAML com validação ao vivo, diff entre versões, publicar e *rollback*, migração de conversas), Parâmetros, Templates, Prompts, Regras de saída, Conhecimento, Entregas (dead-letter e reentrega), Handoffs, Custos, Usuários e perfis, Auditoria.
 

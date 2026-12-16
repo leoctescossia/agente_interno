@@ -19,7 +19,7 @@ Backend multi-tenant que recebe mensagens e anexos por API, passa cada turno por
 
 - **Fase 6:** base de conhecimento (documentos versionados e aprovados, trechos com embeddings no pgvector, busca top-k com limiar por tenant e categoria) e ferramentas (registro, limite por turno, cache, `tool_calls`). Dúvidas são respondidas só com base nos trechos, com fontes conferidas pelo validador. Comandos: `ane:kb:add`, `ane:kb:approve`, `ane:kb:search`.
 
-- **Fase 7:** painel administrativo (Filament 5) em `/admin/{tenant}`: conversas (linha do tempo, estado com edição auditada, turnos, mídia, chamadas ao modelo, ferramentas, entregas, handoffs), dados pessoais mascarados com revelação auditada, handoff/resume, fluxos (editor YAML validado, diff, publicar, rollback, migração de conversas), parâmetros, templates, base de conhecimento, entregas com reentrega, simulador, dry-run, usuários com perfis (admin, operador, leitura) e 2FA, auditoria e custos.
+- **Fase 7:** painel administrativo (Filament 5, substituído pelo painel React na fase F de `docs/AGENTES.md`): conversas (linha do tempo, estado com edição auditada, turnos, mídia, chamadas ao modelo, ferramentas, entregas, handoffs), dados pessoais mascarados com revelação auditada, handoff/resume, fluxos (editor YAML validado, diff, publicar, rollback, migração de conversas), parâmetros, templates, base de conhecimento, entregas com reentrega, simulador, dry-run, usuários com perfis (admin, operador, leitura) e 2FA, auditoria e custos.
 
 - **Produção:** mídia em S3 com criptografia no servidor (`ANE_MEDIA_DISK=media_s3`, `ane:media:move-disk`), health com filas e scheduler, dados pessoais mascarados em logs e Sentry, imagem php-fpm + nginx (`docker/production`, `compose.prod.yaml`), `ane:check-production`, backups verificados (`scripts/`), suíte de concorrência com processos reais. Guia: [`docs/OPERACAO.md`](docs/OPERACAO.md).
 
@@ -42,7 +42,7 @@ php artisan ane:client:create demo "n8n" --callback=https://seu-sistema/callback
 php artisan ane:user:create voce@empresa.com "Seu Nome" --role=admin --pii   # mostra a senha UMA vez
 
 npm install && npm run build      # painel React (ou `npm run dev` durante o desenvolvimento)
-php artisan serve --port=8080     # API e painéis: novo em http://127.0.0.1:8080/painel, Filament em /admin (até a fase F)
+php artisan serve --port=8080     # API e painel em http://127.0.0.1:8080/painel (login em /entrar)
 php artisan reverb:start          # tempo real do painel (porta 8081)
 php artisan horizon               # filas: turns, media, deliveries, knowledge, default (dry-run)
 php artisan schedule:work         # sweepers (rede de segurança da fila)

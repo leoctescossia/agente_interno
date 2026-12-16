@@ -11,9 +11,8 @@ use PragmaRX\Google2FA\Google2FA;
 use SensitiveParameter;
 
 /**
- * 2FA por app autenticador (TOTP) do painel. Usa as MESMAS colunas e formatos do Filament
- * (segredo cifrado, códigos de recuperação com hash), para o mesmo usuário entrar nos dois painéis
- * enquanto o Filament não é removido (docs/AGENTES.md, fase F).
+ * 2FA por app autenticador (TOTP) do painel: segredo cifrado e códigos de recuperação com hash,
+ * nas colunas herdadas do painel antigo (D-106).
  */
 final class TwoFactor
 {

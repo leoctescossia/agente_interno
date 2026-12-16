@@ -2,13 +2,11 @@
 
 namespace App\Domain\Panel;
 
-use Filament\Support\Contracts\HasLabel;
-
-enum Role: string implements HasLabel
+enum Role: string
 {
-    /** Tudo, em todos os tenants: configuração (fluxo, parâmetros, templates, base), usuários. */
+    /** Tudo, em todos os tenants: provedores, agentes, fluxos, base, usuários e auditoria. */
     case Admin = 'admin';
-    /** Opera conversas: handoff, edição de estado, reentrega, simulador, dry-run. */
+    /** Opera conversas: edição de estado, reentrega, simulador, reexecução em teste. */
     case Operador = 'operador';
     /** Somente leitura. */
     case Leitura = 'leitura';

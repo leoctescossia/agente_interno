@@ -1,11 +1,18 @@
 <?php
 
 use App\Http\Controllers\App\AgentController;
+use App\Http\Controllers\App\AuditController;
 use App\Http\Controllers\App\AuthController;
+use App\Http\Controllers\App\ConversationController;
+use App\Http\Controllers\App\CostController;
+use App\Http\Controllers\App\DeliveryController;
 use App\Http\Controllers\App\ExecutionController;
+use App\Http\Controllers\App\KnowledgeController;
 use App\Http\Controllers\App\PanelController;
 use App\Http\Controllers\App\ProviderController;
+use App\Http\Controllers\App\SimulatorController;
 use App\Http\Controllers\App\TwoFactorController;
+use App\Http\Controllers\App\UserController;
 use App\Http\Controllers\App\WorkflowController;
 use App\Http\Controllers\Panel\AttachmentPreviewController;
 use App\Http\Middleware\EnsurePanelAdmin;
@@ -15,8 +22,9 @@ use App\Http\Middleware\SetAppTenant;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', fn () => redirect()->route('panel.home'));
+Route::redirect('/admin', '/painel');
 
-// Painel React (docs/AGENTES.md §10). O Filament segue em /admin até a fase F.
+// Painel React (docs/AGENTES.md §10). O painel antigo (/admin) foi removido na fase F.
 Route::middleware(HandleInertiaRequests::class)->group(function (): void {
     Route::middleware('guest')->group(function (): void {
         Route::get('/entrar', [AuthController::class, 'show'])->name('login');
@@ -62,7 +70,32 @@ Route::middleware(HandleInertiaRequests::class)->group(function (): void {
             Route::get('/execucoes/{execution}', [ExecutionController::class, 'index'])->name('panel.executions.show');
             Route::post('/execucoes/{execution}/reexecutar', [ExecutionController::class, 'rerun'])->middleware('throttle:20,1')->name('panel.executions.rerun');
 
+            Route::get('/conversas', [ConversationController::class, 'index'])->name('panel.conversations');
+            Route::get('/conversas/{conversation}', [ConversationController::class, 'show'])->name('panel.conversations.show');
+            Route::post('/conversas/{conversation}/revelar', [ConversationController::class, 'reveal'])->middleware('throttle:20,1')->name('panel.conversations.reveal');
+            Route::post('/conversas/{conversation}/estado', [ConversationController::class, 'editState'])->name('panel.conversations.state');
+            Route::post('/conversas/{conversation}/turnos/{turn}/dry-run', [ConversationController::class, 'dryRun'])->middleware('throttle:20,1')->name('panel.conversations.dry-run');
+
+            Route::get('/entregas', [DeliveryController::class, 'index'])->name('panel.deliveries');
+            Route::post('/entregas/{delivery}/reenviar', [DeliveryController::class, 'redeliver'])->name('panel.deliveries.redeliver');
+
+            Route::get('/conhecimento', [KnowledgeController::class, 'index'])->name('panel.knowledge');
+            Route::get('/conhecimento/{document}', [KnowledgeController::class, 'index'])->name('panel.knowledge.show');
+            Route::post('/conhecimento', [KnowledgeController::class, 'store'])->name('panel.knowledge.store');
+            Route::post('/conhecimento/versoes/{version}/aprovar', [KnowledgeController::class, 'approve'])->name('panel.knowledge.approve');
+            Route::post('/conhecimento/versoes/{version}/aposentar', [KnowledgeController::class, 'retire'])->name('panel.knowledge.retire');
+
+            Route::get('/simulador', [SimulatorController::class, 'show'])->name('panel.simulator');
+            Route::post('/simulador', [SimulatorController::class, 'send'])->middleware('throttle:60,1')->name('panel.simulator.send');
+            Route::post('/simulador/nova', [SimulatorController::class, 'reset'])->name('panel.simulator.reset');
+
+            Route::get('/custos', [CostController::class, 'index'])->name('panel.costs');
+
             Route::middleware(EnsurePanelAdmin::class)->group(function (): void {
+                Route::get('/usuarios', [UserController::class, 'index'])->name('panel.users');
+                Route::post('/usuarios', [UserController::class, 'store'])->name('panel.users.store');
+                Route::put('/usuarios/{user}', [UserController::class, 'update'])->whereNumber('user')->name('panel.users.update');
+                Route::get('/auditoria', [AuditController::class, 'index'])->name('panel.audit');
                 Route::get('/provedores', [ProviderController::class, 'index'])->name('panel.providers');
                 Route::post('/provedores', [ProviderController::class, 'store'])->name('panel.providers.store');
                 Route::put('/provedores/{connection}', [ProviderController::class, 'update'])->name('panel.providers.update');

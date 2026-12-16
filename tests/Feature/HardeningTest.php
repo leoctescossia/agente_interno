@@ -12,8 +12,8 @@ it('responde com cabeçalhos de segurança na API e no painel; HSTS só em HTTPS
         ->assertHeader('Referrer-Policy', 'strict-origin-when-cross-origin')
         ->assertHeaderMissing('Strict-Transport-Security');
 
-    $this->get('/admin/login')->assertHeader('X-Frame-Options', 'SAMEORIGIN');
-    $this->get('https://localhost/admin/login')->assertHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    $this->get('/entrar')->assertOk()->assertHeader('X-Frame-Options', 'SAMEORIGIN');
+    $this->get('https://localhost/entrar')->assertHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
 });
 
 it('Horizon só para admin ativo com 2FA configurado (quando obrigatório)', function () {

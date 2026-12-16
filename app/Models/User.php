@@ -5,13 +5,6 @@ namespace App\Models;
 use App\Domain\Panel\Role;
 use App\Domain\Tenancy\Models\Tenant;
 use Database\Factories\UserFactory;
-use Filament\Auth\MultiFactor\App\Concerns\InteractsWithAppAuthentication;
-use Filament\Auth\MultiFactor\App\Concerns\InteractsWithAppAuthenticationRecovery;
-use Filament\Auth\MultiFactor\App\Contracts\HasAppAuthentication;
-use Filament\Auth\MultiFactor\App\Contracts\HasAppAuthenticationRecovery;
-use Filament\Models\Contracts\FilamentUser;
-use Filament\Models\Contracts\HasTenants;
-use Filament\Panel;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -31,14 +24,14 @@ use Illuminate\Support\Collection;
  * @property bool $active
  * @property-read Collection<int, Tenant> $tenants
  */
-class User extends Authenticatable implements FilamentUser, HasAppAuthentication, HasAppAuthenticationRecovery, HasTenants
+class User extends Authenticatable
 {
     /** @use HasFactory<UserFactory> */
-    use HasFactory, InteractsWithAppAuthentication, InteractsWithAppAuthenticationRecovery, Notifiable;
+    use HasFactory, Notifiable;
 
     protected $fillable = ['name', 'email', 'password', 'role', 'can_reveal_pii', 'active'];
 
-    protected $hidden = ['password', 'remember_token'];
+    protected $hidden = ['password', 'remember_token', 'app_authentication_secret', 'app_authentication_recovery_codes'];
 
     protected $attributes = ['role' => 'leitura', 'can_reveal_pii' => false, 'active' => true];
 
@@ -50,7 +43,38 @@ class User extends Authenticatable implements FilamentUser, HasAppAuthentication
             'role' => Role::class,
             'can_reveal_pii' => 'boolean',
             'active' => 'boolean',
+            'app_authentication_secret' => 'encrypted',
+            'app_authentication_recovery_codes' => 'encrypted:array',
         ];
+    }
+
+    /** Segredo TOTP do 2FA (cifrado). Colunas e formatos herdados do painel antigo (D-106). */
+    public function getAppAuthenticationSecret(): ?string
+    {
+        $secret = $this->getAttribute('app_authentication_secret');
+
+        return is_string($secret) ? $secret : null;
+    }
+
+    public function saveAppAuthenticationSecret(#[\SensitiveParameter] ?string $secret): void
+    {
+        $this->setAttribute('app_authentication_secret', $secret);
+        $this->save();
+    }
+
+    /** @return list<string>|null hashes dos códigos de recuperação */
+    public function getAppAuthenticationRecoveryCodes(): ?array
+    {
+        $codes = $this->getAttribute('app_authentication_recovery_codes');
+
+        return is_array($codes) ? array_values(array_map('strval', $codes)) : null;
+    }
+
+    /** @param list<string>|null $codes */
+    public function saveAppAuthenticationRecoveryCodes(#[\SensitiveParameter] ?array $codes): void
+    {
+        $this->setAttribute('app_authentication_recovery_codes', $codes);
+        $this->save();
     }
 
     /** @return BelongsToMany<Tenant, $this> */
@@ -64,21 +88,10 @@ class User extends Authenticatable implements FilamentUser, HasAppAuthentication
         return $this->role === Role::Admin;
     }
 
-    /** Pode operar conversas (handoff, edição de estado, reentrega, simulador, dry-run). */
+    /** Pode operar conversas (edição de estado, reentrega, simulador, dry-run). */
     public function canOperate(): bool
     {
         return $this->role === Role::Admin || $this->role === Role::Operador;
-    }
-
-    public function canAccessPanel(Panel $panel): bool
-    {
-        return $this->active;
-    }
-
-    /** @return Collection<int, Tenant> */
-    public function getTenants(Panel $panel): Collection
-    {
-        return $this->accessibleTenants();
     }
 
     /**

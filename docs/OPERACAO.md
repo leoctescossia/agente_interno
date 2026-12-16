@@ -7,7 +7,7 @@ Guia para subir, monitorar e manter o Núcleo Ane. As decisões estão em [`DECI
 | Serviço | Imagem | Função |
 |---|---|---|
 | `web` | `ane-web` (nginx) | Estáticos (`public/`) e proxy para o php-fpm. Porta 8080, atrás do balanceador com TLS. |
-| `app` | `ane-app` (php-fpm) | API (`/api`) e painel (`/admin`). |
+| `app` | `ane-app` (php-fpm) | API (`/api`) e painel (`/painel`, login em `/entrar`). |
 | `horizon` | `ane-app` | Filas `turns`, `media`, `deliveries`, `knowledge`, `default` (dry-run). |
 | `scheduler` | `ane-app` | Sweepers (rede de segurança da fila), expurgo de mídia, batimento do health. |
 | PostgreSQL 17 + pgvector | | Fonte da verdade. Precisa de backup. |
@@ -104,4 +104,4 @@ scripts/pg-restore-check.sh          # restaura o mais recente num banco tempor�
 - TLS no balanceador; defina `ANE_TRUSTED_PROXIES` para o IP real aparecer na auditoria e no rate limit, e para o HSTS valer.
 - Cabeçalhos em todas as respostas: `X-Content-Type-Options`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy`, `Permissions-Policy` e HSTS em HTTPS.
 - Painel: 2FA obrigatório (`ANE_PANEL_REQUIRE_MFA=true`), cookies `Secure`/`HttpOnly`, sessão criptografada.
-- Restrinja `/admin` e `/horizon` por rede (VPN ou lista de IPs) se possível; a API (`/api`) é a única superfície que precisa ficar pública para o sistema chamador.
+- Restrinja `/painel`, `/entrar` e `/horizon` por rede (VPN ou lista de IPs) se possível; a API (`/api`) é a única superfície que precisa ficar pública para o sistema chamador.

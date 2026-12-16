@@ -12,6 +12,7 @@ import {
     Plug,
     ScrollText,
     Search,
+    Send,
     ShieldCheck,
     Users,
     Workflow,
@@ -35,23 +36,24 @@ const NAV: { title: string; items: NavItem[] }[] = [
             { label: 'Agentes', icon: Bot, path: 'agentes' },
             { label: 'Fluxos', icon: Workflow, path: 'fluxos' },
             { label: 'Execuções', icon: Activity, path: 'execucoes' },
-            { label: 'Simulador', icon: FlaskConical },
+            { label: 'Simulador', icon: FlaskConical, path: 'simulador' },
         ],
     },
     {
         title: 'Atendimento',
         items: [
-            { label: 'Conversas', icon: MessagesSquare },
-            { label: 'Base de conhecimento', icon: BookOpen },
+            { label: 'Conversas', icon: MessagesSquare, path: 'conversas' },
+            { label: 'Entregas', icon: Send, path: 'entregas' },
+            { label: 'Base de conhecimento', icon: BookOpen, path: 'conhecimento' },
         ],
     },
     {
         title: 'Configuração',
         items: [
             { label: 'Provedores e modelos', icon: Plug, adminOnly: true, path: 'provedores' },
-            { label: 'Custos', icon: Coins },
-            { label: 'Usuários', icon: Users, adminOnly: true },
-            { label: 'Auditoria', icon: ScrollText, adminOnly: true },
+            { label: 'Custos', icon: Coins, path: 'custos' },
+            { label: 'Usuários', icon: Users, adminOnly: true, path: 'usuarios' },
+            { label: 'Auditoria', icon: ScrollText, adminOnly: true, path: 'auditoria' },
         ],
     },
 ];
