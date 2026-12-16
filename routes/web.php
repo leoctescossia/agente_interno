@@ -2,9 +2,11 @@
 
 use App\Http\Controllers\App\AgentController;
 use App\Http\Controllers\App\AuthController;
+use App\Http\Controllers\App\ExecutionController;
 use App\Http\Controllers\App\PanelController;
 use App\Http\Controllers\App\ProviderController;
 use App\Http\Controllers\App\TwoFactorController;
+use App\Http\Controllers\App\WorkflowController;
 use App\Http\Controllers\Panel\AttachmentPreviewController;
 use App\Http\Middleware\EnsurePanelAdmin;
 use App\Http\Middleware\EnsurePanelUser;
@@ -46,6 +48,19 @@ Route::middleware(HandleInertiaRequests::class)->group(function (): void {
             Route::post('/agentes/{agent}/publicar', [AgentController::class, 'publish'])->name('panel.agents.publish');
             Route::post('/agentes/{agent}/versoes/{version}/restaurar', [AgentController::class, 'restore'])->name('panel.agents.restore');
             Route::post('/agentes/{agent}/testar', [AgentController::class, 'test'])->middleware('throttle:30,1')->name('panel.agents.test');
+
+            Route::get('/fluxos', [WorkflowController::class, 'index'])->name('panel.workflows');
+            Route::post('/fluxos', [WorkflowController::class, 'store'])->name('panel.workflows.store');
+            Route::get('/fluxos/{workflow}', [WorkflowController::class, 'show'])->name('panel.workflows.show');
+            Route::put('/fluxos/{workflow}', [WorkflowController::class, 'update'])->name('panel.workflows.update');
+            Route::delete('/fluxos/{workflow}', [WorkflowController::class, 'destroy'])->name('panel.workflows.destroy');
+            Route::post('/fluxos/{workflow}/publicar', [WorkflowController::class, 'publish'])->name('panel.workflows.publish');
+            Route::post('/fluxos/{workflow}/ativar', [WorkflowController::class, 'activate'])->name('panel.workflows.activate');
+            Route::post('/fluxos/{workflow}/versoes/{version}/restaurar', [WorkflowController::class, 'restore'])->name('panel.workflows.restore');
+
+            Route::get('/execucoes', [ExecutionController::class, 'index'])->name('panel.executions');
+            Route::get('/execucoes/{execution}', [ExecutionController::class, 'index'])->name('panel.executions.show');
+            Route::post('/execucoes/{execution}/reexecutar', [ExecutionController::class, 'rerun'])->middleware('throttle:20,1')->name('panel.executions.rerun');
 
             Route::middleware(EnsurePanelAdmin::class)->group(function (): void {
                 Route::get('/provedores', [ProviderController::class, 'index'])->name('panel.providers');

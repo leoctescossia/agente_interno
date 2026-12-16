@@ -28,6 +28,7 @@ Provedores falsos (`FakeChatDriver`) no lugar dos modelos; o resto é real (Post
 | Modelo de contingência do agente; saída `erro` até um agente de contingência; validador com reescrita e resposta padrão | `AgentEngineTest` |
 | Condição por dados, transformar (mensagem fixa, etapa); nó Mídia aplicando campos do documento sem expor valores no resumo | `AgentEngineTest` |
 | Grafo inválido não publica; prompts marcados como desatualizados quando a vizinhança muda; transmissão ao vivo nos canais privados | `AgentEngineTest` |
+| Telas Fluxos e Execuções: criar, autosave com problemas, publicar/ativar/restaurar/arquivar, perfis; lista e detalhe da execução (passos, eventos, mensagens do cliente), filtros, reexecução em teste, isolamento por tenant | `Ai/WorkflowsPanelTest` |
 | Turnos: debounce, mensagens durante o processamento, `superseded`, falhas com backoff e desistência sem resposta | `Turn/TurnLifecycleTest` |
 
 ### Mídia (§16 do prompt) — Fase 5

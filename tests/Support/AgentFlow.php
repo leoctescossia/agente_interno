@@ -83,8 +83,9 @@ final class AgentFlow
         ];
         $edges = [];
         $first = null;
+        $row = 0;
         foreach ($agents as $key => $agent) {
-            $nodes[] = ['id' => "a_$key", 'type' => 'agente', 'position' => ['x' => 300, 'y' => 0], 'data' => ['agent_id' => $agent->id]];
+            $nodes[] = ['id' => "a_$key", 'type' => 'agente', 'position' => ['x' => 320, 'y' => ($row++) * 220 - 110], 'data' => ['agent_id' => $agent->id]];
             $edges[] = ['id' => "e_{$key}_out", 'source' => "a_$key", 'target' => 'resposta', 'type' => 'fluxo'];
             $first ??= $key;
         }
