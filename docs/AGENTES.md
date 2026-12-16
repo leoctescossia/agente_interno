@@ -1,0 +1,196 @@
+# Plataforma de agentes — Arquitetura
+
+> Status: **aprovada em 16/12/2026**; implementação em andamento no branch `plataforma-agentes`.
+> Substitui o motor de fluxo YAML (FLUXO.md), o Interpretador/Responder fixos e o painel Filament.
+> Decisões tomadas com o usuário em 16/12/2026 estão na seção 12.
+
+## 1. Ideia geral
+
+Hoje cada turno passa por um pipeline fixo: Interpretador → FlowEngine (YAML) → Responder → Validador.
+Na nova versão, **o usuário monta o pipeline**: um grafo visual de nós (agentes de IA, condições, mídia,
+base de conhecimento, validação), no estilo do n8n, onde os agentes conversam entre si,
+compartilham o contexto e passam a vez até chegar à **mensagem final** que vai para o cliente.
+
+```
+ Mensagem do cliente
+        │
+        ▼
+ ┌─────────────┐   etapa=triagem    ┌──────────────┐  passa a vez   ┌───────────────┐
+ │ Recepção    │ ─────────────────► │ Qualificação │ ─────────────► │ Especialista  │
+ │ (modelo     │                    │ (modelo      │  + resumo,     │ de propostas  │
+ │  barato)    │ ◄── consulta ───── │  médio)      │  etapa, dados  │ (modelo forte)│
+ └─────────────┘                    └──────────────┘                └───────┬───────┘
+        │ dúvida                                                            │
+        ▼                                                                   ▼
+ ┌─────────────┐                                                  ┌───────────────────┐
+ │ Base de     │                                                  │ Validador de saída│
+ │ conhecimento│                                                  └─────────┬─────────┘
+ └─────────────┘                                                            ▼
+                                                                   ┌───────────────────┐
+                                                                   │ Resposta final    │ → outbox / callback
+                                                                   └───────────────────┘
+```
+
+Tudo é configurável pelo usuário do sistema: quantos agentes, que modelo e provedor cada um usa,
+o que cada um faz, como se conectam, quais etapas o cliente percorre e quais ferramentas cada agente tem.
+
+## 2. O que fica, o que sai
+
+| Fica (sem mudança de contrato) | Sai |
+|---|---|
+| API v1, ingestão idempotente, debounce, turnos, lock, `superseded`, commit atômico, outbox, callbacks HMAC, sweepers | Motor de fluxo YAML (`app/Domain/Flow`), comandos `ane:flow:*`, `resources/schemas/flow.v1.json` |
+| Pipeline de mídia (download seguro, classificação, extração, validação) | Interpretador e Responder fixos (viram agentes configuráveis) |
+| Base de conhecimento (pgvector) e `ToolRegistry` | Painel Filament (substituído pelo novo painel React) |
+| Custos (`llm_calls`, `model_prices`, `CostMeter`), disjuntor, mascaramento de dados pessoais, auditoria | Conversas em andamento no fluxo YAML ficam só como histórico |
+| Estado estruturado com auditoria (`state_events`) | |
+
+## 3. Conceitos
+
+| Conceito | O que é |
+|---|---|
+| **Conexão de provedor** | Credencial cifrada por tenant: OpenAI, Anthropic, OpenRouter ou **compatível com OpenAI** (URL base + chave: OpenCode, Ollama, LM Studio, vLLM etc.). Lista os modelos disponíveis e guarda preço por modelo. |
+| **Agente** | Nome, avatar (forma e cor), papel, **instruções** (texto livre do usuário), prompt (gerado ou escrito à mão), conexão + modelo, parâmetros (esforço de raciocínio, temperatura quando suportada, máximo de tokens, exibir raciocínio), ferramentas, modelo de contingência. Versionado. |
+| **Fluxo (grafo)** | Nós + conexões + **etapas do cliente** + schema dos dados do cliente + parâmetros. Rascunho com salvamento automático; publicação cria uma versão imutável. |
+| **Etapa do cliente** | Lista definida no fluxo (nome, descrição, critério, cor, ordem). Todo agente devolve obrigatoriamente a etapa atual e o motivo. Mudanças ficam registradas. |
+| **Contexto compartilhado** | "Quadro" da conversa lido e escrito pelos agentes: mensagens, etapa, dados do cliente, notas de cada agente, resumos de passagem, agente responsável atual. Persiste entre turnos. |
+| **Execução** | Uma execução do grafo para um turno (equivale ao turno atual). Guarda cada passo, entrada/saída, raciocínio, ferramentas, custo e duração. Visível ao vivo e depois. |
+
+## 4. Tipos de nó
+
+| Nó | Função |
+|---|---|
+| **Gatilho: mensagem recebida** | Início. Entrega mensagens do turno, anexos e o contexto compartilhado. Opção: retomar no agente responsável do turno anterior. |
+| **Agente** | Chama o modelo com o prompt do agente, o contexto e as ferramentas. Saída estruturada (seção 6). |
+| **Condição / roteador** | Desvia por etapa, por campo dos dados, por intenção ou por expressão. Várias saídas. |
+| **Análise de mídia** | Roda o pipeline de mídia existente sobre os anexos do turno e coloca o resultado no contexto. |
+| **Base de conhecimento** | Busca top-k com limiar e coloca os trechos no contexto (também existe como ferramenta). |
+| **Transformar** | Define campos, monta textos por expressão, sem LLM. |
+| **Validador de saída** | Regras configuráveis (as atuais), com reescrita pelo agente de origem ou desvio. |
+| **Resposta final** | Única saída para o cliente: grava as mensagens no outbox na transação do turno. |
+
+## 5. Comunicação entre agentes
+
+Três formas, todas desenhadas no canvas e restritas às conexões existentes:
+
+1. **Passar a vez (transferência entre agentes):** o agente devolve `transferir_para` com um resumo, a etapa e o que espera do próximo. O próximo agente vira o **responsável** e conduz; no turno seguinte a execução pode começar direto nele.
+2. **Consultar (agente como ferramenta):** o agente chama outro agente conectado com uma pergunta, recebe a resposta e continua. Ex.: o condutor consulta um "analista de crédito".
+3. **Sequência:** a saída de um nó segue para o próximo pela conexão (pipeline).
+
+Todas as trocas viram mensagens no **chat entre agentes** da execução, como uma conversa em grupo.
+
+Proteções: limite de passos e de passagens por turno, limite de custo por turno, detecção de ciclo
+(A→B→A sem progresso), tempo máximo do turno. Ao estourar: saída **Erro** do nó, ligada pelo usuário a um **agente de contingência** (outro agente de IA, por exemplo um modelo mais forte que resolve o impasse) ou a uma resposta padrão. Sem ligação, a execução termina como falha, sem resposta ao cliente, e aparece em destaque na tela de Execuções.
+
+## 6. Contrato de saída de um agente
+
+Saída estruturada (JSON Schema estrito, montado pelo sistema a partir do fluxo):
+
+```json
+{
+  "etapa": "qualificacao",               // enum das etapas do fluxo
+  "motivo_etapa": "cliente informou o consumo médio",
+  "acao": "responder | transferir | consultar | concluir",
+  "transferir_para": "especialista_propostas",   // enum dos agentes conectados
+  "resumo_para_proximo": "...",
+  "mensagens": ["texto para o cliente"],          // rascunho; só sai pelo nó Resposta final
+  "dados": { "consumo_kwh": 420 },                // validados pelo schema do fluxo
+  "notas": "observações para os outros agentes",
+  "confianca": 0.86
+}
+```
+
+O que continua decidido pelo backend (princípio P1 adaptado): a etapa só pode ser uma das cadastradas,
+o destino só pode ser um agente conectado, os dados passam pela validação e pela matriz de sobrescrita,
+e só o nó **Resposta final** grava no outbox.
+
+## 7. Prompt gerado a partir de instruções
+
+1. O usuário escreve instruções curtas ("Recebe o cliente, descobre se é residencial ou empresa, passa para Qualificação").
+2. Um **modelo gerador** (escolhido nas configurações) monta o prompt completo usando: instruções, papel, etapas do fluxo, agentes vizinhos e o que cada um faz, ferramentas, regras de saída e tom da empresa.
+3. O usuário revisa, edita e publica. Cada versão fica com diff, autor e data.
+4. Quando o grafo muda (novo vizinho, nova etapa), o agente é marcado como "prompt desatualizado" e o painel oferece regenerar.
+
+Também é possível escrever o prompt inteiro à mão (modo manual).
+
+## 8. Provedores
+
+Interface única: geração com streaming, ferramentas, saída estruturada, visão, raciocínio resumido, cache de prompt, custo.
+
+| Provedor | Implementação | Observação |
+|---|---|---|
+| OpenAI | Responses API (já existe; passa a ter streaming e ferramentas) | Resumo de raciocínio quando o modelo oferece |
+| Anthropic | SDK oficial em PHP | Raciocínio adaptativo com resumo (`display: summarized`), esforço por agente, cache de prompt, fallback em recusa |
+| OpenRouter | API compatível com OpenAI | Acesso a vários modelos com uma chave |
+| Compatível com OpenAI | URL base + chave + modelo | OpenCode (Zen/gateway), Ollama, LM Studio, vLLM. Se for usado o servidor local do OpenCode (API própria), um adaptador dedicado é verificado na fase B |
+
+As capacidades de cada modelo (ferramentas, visão, raciocínio, saída estruturada) são descobertas na
+lista de modelos do provedor quando disponível, ou cadastradas; parâmetros não suportados nunca são enviados.
+
+## 9. Execuções, histórico e visualização
+
+- **Ao vivo:** Laravel Reverb (WebSocket). Cada passo emite eventos (`node.started`, `thinking.delta`, `message.delta`, `tool.called`, `agent.transfer`, `agent.mention`, `node.finished`) num canal privado por tenant/execução. O canvas acende os nós e anima as conexões; o chat entre agentes aparece em streaming.
+- **Gravado:** `executions`, `execution_steps` (entrada, saída, raciocínio resumido, tokens, custo, duração, erro), `execution_events` (linha do tempo). Reabrir uma execução reproduz tudo.
+- **Histórico de alterações:** cada salvamento do rascunho gera uma revisão (autor, diff do grafo); publicações e rollbacks auditados. Execução aponta para a versão exata do fluxo e dos agentes.
+- **Ações:** reexecutar (dry-run) com a versão atual, copiar dados de uma execução para o editor (testar um nó isolado), avaliação (👍/👎) e etiquetas, como no n8n.
+
+## 10. Novo painel (Inertia + React)
+
+Stack: Inertia 2 + React + TypeScript + Tailwind 4 + React Flow (`@xyflow/react`), componentes acessíveis (Radix).
+Autenticação: Fortify com 2FA (TOTP + códigos de recuperação), mantendo perfis (admin, operador, leitura) e revelação auditada de dados pessoais.
+
+Linguagem visual (referências: Grok Bot, temas claro e escuro): fundo arejado, cantos bem arredondados, sombras suaves,
+avatares de agente em formas coloridas com "rostinho", tipografia limpa, layout em três colunas
+(lista | conteúdo | detalhes), agentes favoritos com avatar grande no topo da lista, e o chat entre agentes
+com bolhas agrupadas, separadores de horário e menções (`@Qualificação passou para @Propostas`). O canvas usa fundo claro pontilhado, nós como cartões com o avatar do agente,
+conexões curvas, verde para sucesso, vermelho para falha.
+
+| Tela | Conteúdo |
+|---|---|
+| **Agentes** | Lista com avatares e última atividade; editor (instruções, prompt e versões, modelo, ferramentas, teste rápido em chat) |
+| **Fluxos** | Canvas editável, etapas, dados do cliente, parâmetros, revisões, publicar/rollback |
+| **Execuções** | Lista com atualização automática e filtros à esquerda; canvas da execução no centro; à direita o **chat entre agentes** com raciocínio recolhível, ferramentas e custos |
+| **Conversas** | Clientes, linha do tempo, etapa atual, agente responsável, dados (mascarados), mídia, entregas |
+| **Simulador** | Conversa de teste com a execução ao vivo ao lado |
+| **Base de conhecimento**, **Provedores e modelos**, **Usuários**, **Auditoria**, **Custos** | Migração das telas atuais |
+
+## 11. Fases
+
+Andamento: **A concluída** (16/12/2026). Próxima: B.
+
+| Fase | Entrega |
+|---|---|
+| **A** | Fundação do painel: Inertia + React + TS, design system (cores, avatares, componentes), autenticação com 2FA e perfis, Reverb. Filament continua no ar até a fase F. |
+| **B** | Provedores: interface com streaming e ferramentas; OpenAI, Anthropic, OpenRouter, compatível com OpenAI; conexões cifradas por tenant; catálogo de modelos e preços; tela Provedores e modelos. |
+| **C** | Agentes: modelo de dados, versões, geração de prompt com IA, teste rápido em chat; tela Agentes. |
+| **D** | Motor de grafo: fluxo e versões, tipos de nó, contexto compartilhado, etapas, contrato de saída, passagem de vez/consulta entre agentes, ferramentas, proteções; liga no `TurnOrchestrator` no lugar do `TurnHandler` atual; remove o motor YAML. |
+| **E** | Editor visual do fluxo, revisões, tela de Execuções ao vivo e gravadas, chat entre agentes, reexecução. |
+| **F** | Migração do restante do painel (conversas, simulador, base, usuários, auditoria, custos) e remoção do Filament. |
+| **G** | Testes ponta a ponta (fluxo com vários agentes e provedores falsos), documentação, ajustes de produção (Reverb no compose, health). |
+
+Cada fase termina com testes (Pest), PHPStan nível 8 e Pint passando, como hoje.
+
+## 12. Decisões (16/12/2026)
+
+| ID | Decisão |
+|---|---|
+| D-95 | O grafo de agentes **substitui** o motor YAML; etapas passam a ser definidas no fluxo e classificadas pelos agentes. |
+| D-96 | Novo painel em **Inertia + React + React Flow** no mesmo repositório; **todo** o painel Filament é migrado e removido. |
+| D-97 | Provedores: OpenAI, Anthropic, OpenRouter e compatível com OpenAI (cobre OpenCode e serviços locais); modelo e provedor escolhidos por agente. |
+| D-98 | Comunicação: grafo desenhado pelo usuário com passagem de vez livre entre agentes conectados, consulta de agente como ferramenta e contexto compartilhado. |
+| D-99 | Prompt gerado por IA a partir das instruções, revisado e versionado; modo manual disponível. |
+| D-100 | Execuções visíveis **ao vivo** (Reverb) e gravadas. |
+| D-101 | Etapas: lista por fluxo + classificação obrigatória na saída de todo agente. |
+| D-102 | RAG, dados do cliente e consulta a outros agentes são **ferramentas**; mídia, validador, condição e transformação são **nós**. |
+| D-103 | Sem conversão do YAML: começa limpo; conversas antigas ficam como histórico. |
+| D-104 | **Sem atendimento humano.** A plataforma é só de agentes de IA: sai o nó e a ferramenta de handoff humano, a ação `handoff_humano`, as telas de handoff/resume e o handoff automático por falhas do modelo. Impasses e erros vão para um agente de contingência (IA) ou terminam como falha visível. Os endpoints de handoff/resume da API v1 são removidos com o restante (o chamador deixa de recebê-los). |
+| D-106 | Novo painel em `/painel/{tenant}` com login próprio (`/entrar`). O 2FA usa as **mesmas colunas e formatos** do Filament (segredo cifrado, códigos de recuperação com hash), então o mesmo usuário entra nos dois painéis até a fase F; código TOTP não pode ser reutilizado. Histórico do navegador cifrado pelo Inertia (dados pessoais não ficam legíveis depois de sair). |
+| D-105 | Visual no estilo do Grok Bot: tema claro **e escuro**, agentes favoritos com avatar grande no topo da lista, chat entre agentes com menções (`@Agente`) e mensagens agrupadas. |
+
+## 13. Riscos
+
+| Risco | Mitigação |
+|---|---|
+| Custo e latência com vários agentes por turno | Proteções por turno, modelos baratos na triagem, cache de prompt, painel de custo por nó |
+| Agentes em ciclo ou decisões ruins | Destinos e etapas restritos ao grafo, limites, detecção de ciclo, agente de contingência na saída de erro |
+| Escopo grande (painel inteiro em React) | Filament fica no ar até a fase F; cada fase é entregável e testada |
+| Diferenças entre provedores (ferramentas, raciocínio, saída estruturada) | Capacidades por modelo; recursos ausentes degradam com aviso no editor |

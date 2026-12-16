@@ -4,6 +4,7 @@ Backend multi-tenant que recebe mensagens e anexos por API, controla o fluxo da 
 
 - Especificação: [`ane-nucleo-ia-prompt-v2.md`](ane-nucleo-ia-prompt-v2.md)
 - Arquitetura: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) · Respostas e mídia: [`docs/RESPOSTAS_E_ANALISES.md`](docs/RESPOSTAS_E_ANALISES.md)
+- **Em andamento:** plataforma de agentes de IA em grafo, com painel React: [`docs/AGENTES.md`](docs/AGENTES.md)
 - Decisões: [`docs/DECISIONS.md`](docs/DECISIONS.md) · Contrato da API: [`docs/openapi.yaml`](docs/openapi.yaml) · Testes: [`docs/TESTING.md`](docs/TESTING.md)
 
 ## Estado atual: Fases 1 a 7 concluídas + preparação para produção (a migração do n8n foi cancelada)
@@ -40,7 +41,9 @@ php artisan ane:client:create demo "n8n" --callback=https://seu-sistema/callback
 
 php artisan ane:user:create voce@empresa.com "Seu Nome" --role=admin --pii   # mostra a senha UMA vez
 
-php artisan serve --port=8080     # API e painel (http://127.0.0.1:8080/admin)
+npm install && npm run build      # painel React (ou `npm run dev` durante o desenvolvimento)
+php artisan serve --port=8080     # API e painéis: novo em http://127.0.0.1:8080/painel, Filament em /admin (até a fase F)
+php artisan reverb:start          # tempo real do painel (porta 8081)
 php artisan horizon               # filas: turns, media, deliveries, knowledge, default (dry-run)
 php artisan schedule:work         # sweepers (rede de segurança da fila)
 ```

@@ -78,6 +78,16 @@ class User extends Authenticatable implements FilamentUser, HasAppAuthentication
     /** @return Collection<int, Tenant> */
     public function getTenants(Panel $panel): Collection
     {
+        return $this->accessibleTenants();
+    }
+
+    /**
+     * Tenants que o usuário pode abrir no painel (admin: todos).
+     *
+     * @return Collection<int, Tenant>
+     */
+    public function accessibleTenants(): Collection
+    {
         /** @var Collection<int, Tenant> */
         return $this->isAdmin() ? Tenant::query()->orderBy('name')->get() : $this->tenants()->orderBy('name')->get();
     }

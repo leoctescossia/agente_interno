@@ -1,9 +1,116 @@
 @import 'tailwindcss';
+@import '@xyflow/react/dist/style.css';
 
-@source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
-@source '../../storage/framework/views/*.php';
+@source '../js/**/*.{ts,tsx}';
 
-@theme {
-    --font-sans: 'Instrument Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
-        'Segoe UI Symbol', 'Noto Color Emoji';
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * Linguagem visual (docs/AGENTES.md §10): superfícies arejadas, cantos bem arredondados, sombras suaves,
+ * bolhas no estilo de mensageiro. As cores são variáveis para os temas claro e escuro.
+ */
+:root {
+    --bg: #eef0f4;
+    --surface: #ffffff;
+    --surface-2: #f3f4f6;
+    --surface-3: #e9ebef;
+    --sidebar: #fafafb;
+    --border: #e5e7eb;
+    --text: #0b0b0c;
+    --muted: #6b7079;
+    --faint: #9ca1aa;
+    --bubble-me: #0b0b0c;
+    --bubble-me-text: #ffffff;
+    --bubble: #f1f2f4;
+    --accent: #2f6df6;
+    --success: #16a34a;
+    --danger: #dc2626;
+    --warning: #d97706;
+    --canvas-dot: #d4d7dd;
+    --ring: rgb(47 109 246 / 0.35);
+    --shadow: 0 1px 2px rgb(16 24 40 / 0.04), 0 8px 24px rgb(16 24 40 / 0.06);
+}
+
+.dark {
+    --bg: #111111;
+    --surface: #1b1b1b;
+    --surface-2: #262626;
+    --surface-3: #303030;
+    --sidebar: #171717;
+    --border: #2a2a2a;
+    --text: #f1f1f1;
+    --muted: #a0a0a0;
+    --faint: #6f6f6f;
+    --bubble-me: #ececec;
+    --bubble-me-text: #0b0b0c;
+    --bubble: #2a2a2a;
+    --accent: #5b8cff;
+    --success: #22c55e;
+    --danger: #f87171;
+    --warning: #fbbf24;
+    --canvas-dot: #2d2d2d;
+    --ring: rgb(91 140 255 / 0.4);
+    --shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 8px 24px rgb(0 0 0 / 0.35);
+}
+
+@theme inline {
+    --font-sans: 'Inter', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji';
+    --color-bg: var(--bg);
+    --color-surface: var(--surface);
+    --color-surface-2: var(--surface-2);
+    --color-surface-3: var(--surface-3);
+    --color-sidebar: var(--sidebar);
+    --color-line: var(--border);
+    --color-fg: var(--text);
+    --color-muted: var(--muted);
+    --color-faint: var(--faint);
+    --color-bubble: var(--bubble);
+    --color-bubble-me: var(--bubble-me);
+    --color-bubble-me-fg: var(--bubble-me-text);
+    --color-accent: var(--accent);
+    --color-success: var(--success);
+    --color-danger: var(--danger);
+    --color-warning: var(--warning);
+    --shadow-soft: var(--shadow);
+}
+
+@layer base {
+    html,
+    body,
+    #app {
+        height: 100%;
+    }
+
+    body {
+        background: var(--bg);
+        color: var(--text);
+        font-feature-settings: 'cv11', 'ss01';
+    }
+
+    *:focus-visible {
+        outline: none;
+        box-shadow: 0 0 0 3px var(--ring);
+    }
+
+    ::selection {
+        background: var(--ring);
+    }
+}
+
+@layer components {
+    .scroll-thin {
+        scrollbar-width: thin;
+        scrollbar-color: var(--surface-3) transparent;
+    }
+}
+
+/* React Flow com as cores do tema. */
+.react-flow {
+    --xy-background-color: transparent;
+    --xy-edge-stroke: var(--faint);
+    --xy-node-border-radius: 16px;
+    --xy-controls-button-background-color: var(--surface);
+    --xy-controls-button-color: var(--text);
+    --xy-controls-button-border-color: var(--border);
+    --xy-minimap-background-color: var(--surface);
 }

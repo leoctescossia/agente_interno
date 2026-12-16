@@ -19,7 +19,7 @@ final class Panel
             $user->tenants()->attach($tenant->id);
         }
 
-        return $user;
+        return $user->fresh() ?? $user; // com todas as colunas (modo estrito do Eloquent)
     }
 
     /** Equivale ao que o painel faz numa requisição em /admin/{slug}: tenant do Filament + TenantContext. */
