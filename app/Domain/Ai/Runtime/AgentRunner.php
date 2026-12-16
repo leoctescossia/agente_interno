@@ -278,11 +278,12 @@ final class AgentRunner
                 'run' => fn () => ['arquivos' => $run->media],
             ];
         }
-        if ($consults !== [] && $run->consult !== null) {
+        $consult = $run->consult;
+        if ($consults !== [] && $consult !== null) {
             $tools['consultar_agente'] = [
                 'tool' => new ChatTool('consultar_agente', 'Pergunta algo a outro agente da equipe e recebe a resposta dele.', OutputContract::consultTool($consults)),
-                'run' => function (array $input) use ($run, $agent): array {
-                    $answer = ($run->consult)($agent, (string) ($input['agente'] ?? ''), (string) ($input['pergunta'] ?? ''));
+                'run' => function (array $input) use ($consult, $agent): array {
+                    $answer = $consult($agent, (string) ($input['agente'] ?? ''), (string) ($input['pergunta'] ?? ''));
 
                     return ['resposta' => $answer];
                 },

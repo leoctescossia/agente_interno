@@ -176,7 +176,7 @@ final class AnthropicDriver implements ChatDriver
             if ($message->role === 'tool') {
                 $block = ['type' => 'tool_result', 'toolUseID' => (string) $message->toolCallId, 'content' => $message->text, 'isError' => $message->isError];
                 $last = array_key_last($out);
-                if ($last !== null && $out[$last]['role'] === 'user' && ($out[$last]['content'][0]['type'] ?? null) === 'tool_result') {
+                if ($last !== null && $out[$last]['role'] === 'user' && $out[$last]['content'][0]['type'] === 'tool_result') {
                     $out[$last]['content'][] = $block;
                 } else {
                     $out[] = ['role' => 'user', 'content' => [$block]];
