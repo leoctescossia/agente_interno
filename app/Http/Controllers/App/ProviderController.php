@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers\App;
 
+use App\Domain\Ai\Agents\Models\Agent;
+use App\Domain\Ai\Agents\Models\AgentVersion;
 use App\Domain\Ai\Chat\ChatCallContext;
 use App\Domain\Ai\Chat\ChatGateway;
 use App\Domain\Ai\Chat\ChatMessage;
@@ -88,6 +90,13 @@ final class ProviderController
     public function destroy(string $connection): RedirectResponse
     {
         $model = ProviderConnection::query()->findOrFail($connection);
+        $modelIds = $model->models()->pluck('id');
+        $users = Agent::query()->where(fn ($q) => $q->whereIn('provider_model_id', $modelIds)->orWhereIn('fallback_model_id', $modelIds))
+            ->pluck('name')->merge(AgentVersion::query()->whereIn('provider_model_id', $modelIds)->with('agent')->get()->map(fn (AgentVersion $v) => $v->agent->name))
+            ->unique()->values();
+        if ($users->isNotEmpty()) {
+            return back()->with('error', 'Esta conexão tem modelos usados por agentes ('.$users->take(5)->implode(', ').'). Troque o modelo desses agentes antes de removê-la; para só pausar, desabilite os modelos.');
+        }
         $model->delete();
         $this->audit->log('delete_provider', $model, before: ['name' => $model->name, 'type' => $model->type->value]);
 

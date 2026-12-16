@@ -1,0 +1,793 @@
+import { Link, router, useForm, usePage } from '@inertiajs/react';
+import { AlertTriangle, ArrowUp, Brain, ChevronDown, History, Plus, RotateCcw, Send, Sparkles, Star, Trash2, Wrench } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AGENT_COLORS, AGENT_SHAPES, AgentAvatar, type AgentShape } from '@/components/AgentAvatar';
+import { Dialog } from '@/components/Dialog';
+import { Switch } from '@/components/Switch';
+import { Badge, Button, Field, IconButton, Input, Segmented, Select, Textarea } from '@/components/ui';
+import { AppLayout } from '@/layouts/AppLayout';
+import { cn } from '@/lib/cn';
+import { dateTime, ms, usd } from '@/lib/format';
+import { postJson } from '@/lib/http';
+
+interface AgentItem {
+    id: string;
+    key: string;
+    name: string;
+    role: string;
+    shape: AgentShape;
+    color: string;
+    favorite: boolean;
+    published: boolean;
+    modelLabel: string | null;
+    updatedAt: string;
+}
+
+interface Version {
+    id: string;
+    version: number;
+    createdAt: string;
+    publishedBy: string;
+    notes: string | null;
+    modelLabel: string;
+    current: boolean;
+}
+
+interface AgentDetail {
+    id: string;
+    key: string;
+    name: string;
+    role: string;
+    shape: AgentShape;
+    color: string;
+    favorite: boolean;
+    instructions: string;
+    promptMode: 'gerado' | 'manual';
+    prompt: string;
+    providerModelId: string | null;
+    fallbackModelId: string | null;
+    effort: string | null;
+    showReasoning: boolean;
+    maxOutputTokens: number;
+    tools: string[];
+    promptOutdated: boolean;
+    unpublished: boolean;
+    publishedVersion: number | null;
+    versions: Version[];
+}
+
+interface ModelOption {
+    id: string;
+    label: string;
+    model: string;
+    connection: string;
+    capabilities: Record<string, boolean>;
+    maxOutputTokens: number | null;
+    priced: boolean;
+}
+
+interface Props {
+    agents: AgentItem[];
+    selected: AgentDetail | null;
+    compare: { version: number; lines: { op: ' ' | '-' | '+'; line: string }[] } | null;
+    models: ModelOption[];
+    tools: { key: string; label: string; description: string }[];
+    efforts: string[];
+    generatorModelId: string | null;
+    canEdit: boolean;
+}
+
+const EFFORT_LABEL: Record<string, string> = { low: 'Baixo', medium: 'Médio', high: 'Alto', xhigh: 'Muito alto', max: 'Máximo' };
+
+type Tab = 'conversa' | 'prompt' | 'config' | 'versoes';
+
+export default function AgentsIndex(props: Props) {
+    const { agents, selected, canEdit } = props;
+    const { tenant } = usePage().props;
+    const base = `/painel/${tenant!.slug}/agentes`;
+    const [creating, setCreating] = useState(false);
+    const [tab, setTab] = useState<Tab>(props.compare ? 'versoes' : 'conversa');
+
+    useEffect(() => {
+        if (!selected && agents.length > 0) router.replace({ url: `${base}/${agents[0].id}`, preserveState: false });
+    }, [selected, agents, base]);
+
+    const favorites = agents.filter((a) => a.favorite).slice(0, 6);
+    const others = agents.filter((a) => !favorites.includes(a));
+
+    return (
+        <AppLayout title={selected ? selected.name : 'Agentes'}>
+            <div className="flex h-full min-h-0">
+                {/* Lista de agentes, no estilo de mensageiro */}
+                <aside className="flex w-80 shrink-0 flex-col border-r border-line">
+                    <div className="flex items-center justify-between px-4 pt-4 pb-2">
+                        <h1 className="text-base font-semibold">Agentes</h1>
+                        {canEdit ? (
+                            <IconButton label="Novo agente" onClick={() => setCreating(true)}>
+                                <Plus className="size-4" />
+                            </IconButton>
+                        ) : null}
+                    </div>
+                    {favorites.length > 0 ? (
+                        <div className="grid grid-cols-3 gap-1 px-3 pb-2">
+                            {favorites.map((a) => (
+                                <Link
+                                    key={a.id}
+                                    href={`${base}/${a.id}`}
+                                    className={cn('flex flex-col items-center gap-1.5 rounded-2xl px-1 py-3 transition', selected?.id === a.id ? 'bg-surface-3' : 'hover:bg-surface-2')}
+                                >
+                                    <AgentAvatar shape={a.shape} color={a.color} size={52} />
+                                    <span className="w-full truncate text-center text-xs font-medium">{a.name}</span>
+                                </Link>
+                            ))}
+                        </div>
+                    ) : null}
+                    <ul className="scroll-thin flex-1 space-y-0.5 overflow-y-auto px-2 pb-3">
+                        {others.map((a) => (
+                            <li key={a.id}>
+                                <Link
+                                    href={`${base}/${a.id}`}
+                                    className={cn('flex items-center gap-3 rounded-2xl px-2.5 py-2.5 transition', selected?.id === a.id ? 'bg-surface-3' : 'hover:bg-surface-2')}
+                                >
+                                    <AgentAvatar shape={a.shape} color={a.color} size={40} />
+                                    <span className="min-w-0 flex-1">
+                                        <span className="flex items-center justify-between gap-2">
+                                            <span className="truncate text-sm font-semibold">{a.name}</span>
+                                            <span className="shrink-0 text-[11px] text-faint">{dateTime(a.updatedAt)}</span>
+                                        </span>
+                                        <span className="flex items-center gap-1.5">
+                                            {!a.published ? <span className="size-1.5 shrink-0 rounded-full bg-warning" title="Ainda não publicado" /> : null}
+                                            <span className="truncate text-[13px] text-muted">{a.role || a.modelLabel || 'Sem descrição'}</span>
+                                        </span>
+                                    </span>
+                                </Link>
+                            </li>
+                        ))}
+                        {agents.length === 0 ? (
+                            <li className="px-4 py-10 text-center text-sm text-muted">
+                                Nenhum agente ainda.
+                                {canEdit ? (
+                                    <Button size="sm" className="mt-4" onClick={() => setCreating(true)}>
+                                        <Plus className="size-4" /> Criar o primeiro
+                                    </Button>
+                                ) : null}
+                            </li>
+                        ) : null}
+                    </ul>
+                </aside>
+
+                {selected ? (
+                    <AgentWorkspace key={selected.id} {...props} agent={selected} base={base} tab={tab} setTab={setTab} />
+                ) : (
+                    <div className="flex flex-1 items-center justify-center text-sm text-muted">Selecione ou crie um agente.</div>
+                )}
+            </div>
+            <CreateAgentDialog open={creating} onClose={() => setCreating(false)} url={base} models={props.models} />
+        </AppLayout>
+    );
+}
+
+function AgentWorkspace(props: Props & { agent: AgentDetail; base: string; tab: Tab; setTab: (t: Tab) => void }) {
+    const { agent, base, tab, setTab, canEdit } = props;
+    const url = `${base}/${agent.id}`;
+    const model = props.models.find((m) => m.id === agent.providerModelId);
+
+    return (
+        <>
+            <section className="flex min-w-0 flex-1 flex-col">
+                <header className="flex h-16 shrink-0 items-center justify-center gap-3 border-b border-line px-4">
+                    <span className="inline-flex items-center gap-2 rounded-full bg-surface-2 py-1 pr-3.5 pl-1.5">
+                        <AgentAvatar shape={agent.shape} color={agent.color} size={24} />
+                        <span className="text-sm font-semibold">{agent.name}</span>
+                    </span>
+                    <Segmented<Tab>
+                        value={tab}
+                        onChange={setTab}
+                        options={[
+                            { value: 'conversa', label: 'Conversa de teste' },
+                            { value: 'prompt', label: 'Instruções e prompt' },
+                            { value: 'config', label: 'Configuração' },
+                            { value: 'versoes', label: 'Versões' },
+                        ]}
+                    />
+                </header>
+                <div className="min-h-0 flex-1">
+                    {tab === 'conversa' ? <TestChat agent={agent} url={url} /> : null}
+                    {tab === 'prompt' ? <PromptTab {...props} url={url} /> : null}
+                    {tab === 'config' ? <ConfigTab {...props} url={url} /> : null}
+                    {tab === 'versoes' ? <VersionsTab {...props} url={url} /> : null}
+                </div>
+            </section>
+
+            {/* Cartão do agente */}
+            <aside className="scroll-thin hidden w-80 shrink-0 overflow-y-auto border-l border-line p-5 xl:block">
+                <div className="flex flex-col items-center text-center">
+                    <AgentAvatar shape={agent.shape} color={agent.color} size={96} />
+                    <h2 className="mt-3 text-lg font-semibold">{agent.name}</h2>
+                    <p className="mt-1 text-sm text-muted">{agent.role || 'Sem descrição'}</p>
+                    <span className="mt-1 font-mono text-xs text-faint">@{agent.key}</span>
+                    <div className="mt-3 flex flex-wrap justify-center gap-1.5">
+                        {agent.publishedVersion ? <Badge tone="success">publicado v{agent.publishedVersion}</Badge> : <Badge tone="warning">não publicado</Badge>}
+                        {agent.unpublished && agent.publishedVersion ? <Badge tone="warning">alterações no rascunho</Badge> : null}
+                    </div>
+                </div>
+
+                <dl className="mt-6 space-y-4 text-sm">
+                    <div>
+                        <dt className="text-xs font-medium text-faint uppercase">Modelo</dt>
+                        <dd className="mt-1">{model ? `${model.label} · ${model.connection}` : <span className="text-warning">não escolhido</span>}</dd>
+                    </div>
+                    {agent.effort ? (
+                        <div>
+                            <dt className="text-xs font-medium text-faint uppercase">Esforço de raciocínio</dt>
+                            <dd className="mt-1">{EFFORT_LABEL[agent.effort] ?? agent.effort}</dd>
+                        </div>
+                    ) : null}
+                    <div>
+                        <dt className="text-xs font-medium text-faint uppercase">Ferramentas</dt>
+                        <dd className="mt-1.5 flex flex-wrap gap-1">
+                            {agent.tools.length === 0 ? <span className="text-muted">nenhuma</span> : null}
+                            {agent.tools.map((t) => (
+                                <Badge key={t} tone="accent">
+                                    <Wrench className="size-3" />
+                                    {props.tools.find((x) => x.key === t)?.label ?? t}
+                                </Badge>
+                            ))}
+                        </dd>
+                    </div>
+                </dl>
+
+                {canEdit ? (
+                    <div className="mt-6 space-y-2">
+                        <PublishBox agent={agent} url={url} />
+                        <div className="flex gap-2">
+                            <Button
+                                variant="secondary"
+                                size="sm"
+                                className="flex-1"
+                                onClick={() => router.patch(url, { favorite: !agent.favorite }, { preserveScroll: true })}
+                            >
+                                <Star className={cn('size-4', agent.favorite && 'fill-current text-warning')} /> {agent.favorite ? 'Favorito' : 'Favoritar'}
+                            </Button>
+                            <IconButton
+                                label="Arquivar agente"
+                                onClick={() => {
+                                    if (confirm(`Arquivar ${agent.name}? Ele deixa de aparecer na lista.`)) router.delete(url);
+                                }}
+                            >
+                                <Trash2 className="size-4 text-danger" />
+                            </IconButton>
+                        </div>
+                    </div>
+                ) : null}
+            </aside>
+        </>
+    );
+}
+
+function PublishBox({ agent, url }: { agent: AgentDetail; url: string }) {
+    const form = useForm({ notes: '' });
+    const { errors } = usePage().props;
+    const disabled = !agent.unpublished || form.processing;
+    return (
+        <form
+            className="space-y-2 rounded-2xl bg-surface-2 p-3"
+            onSubmit={(e) => {
+                e.preventDefault();
+                form.post(`${url}/publicar`, { preserveScroll: true, onSuccess: () => form.reset() });
+            }}
+        >
+            <Input placeholder="O que mudou? (opcional)" value={form.data.notes} onChange={(e) => form.setData('notes', e.target.value)} className="h-9 bg-surface" />
+            <Button type="submit" size="sm" className="w-full" disabled={disabled}>
+                {agent.unpublished ? 'Publicar rascunho' : 'Tudo publicado'}
+            </Button>
+            {['provider_model_id', 'prompt', 'fallback_model_id'].map((k) => (errors[k] ? <p key={k} className="text-[13px] text-danger">{errors[k]}</p> : null))}
+        </form>
+    );
+}
+
+interface ChatEntry {
+    role: 'user' | 'assistant';
+    text: string;
+    reasoning?: string;
+    meta?: string;
+    error?: boolean;
+}
+
+function TestChat({ agent, url }: { agent: AgentDetail; url: string }) {
+    const [entries, setEntries] = useState<ChatEntry[]>([]);
+    const [draft, setDraft] = useState('');
+    const [busy, setBusy] = useState(false);
+    const endRef = useRef<HTMLDivElement>(null);
+
+    useEffect(() => endRef.current?.scrollIntoView({ behavior: 'smooth' }), [entries, busy]);
+
+    const send = async () => {
+        const text = draft.trim();
+        if (!text || busy) return;
+        const history = [...entries.filter((e) => !e.error), { role: 'user' as const, text }];
+        setEntries([...entries, { role: 'user', text }]);
+        setDraft('');
+        setBusy(true);
+        const { ok, data } = await postJson<{ text?: string; reasoning?: string; latencyMs?: number; costMicros?: number | null; error?: string; message?: string; errors?: Record<string, string[]> }>(
+            `${url}/testar`,
+            { messages: history.map(({ role, text }) => ({ role, text })) },
+        );
+        setBusy(false);
+        if (!ok) {
+            const message = data.error ?? Object.values(data.errors ?? {})[0]?.[0] ?? data.message ?? 'Falha ao gerar a resposta.';
+            setEntries((cur) => [...cur, { role: 'assistant', text: message, error: true }]);
+            return;
+        }
+        setEntries((cur) => [
+            ...cur,
+            { role: 'assistant', text: data.text || '(resposta vazia)', reasoning: data.reasoning, meta: `${ms(data.latencyMs ?? 0)} · ${usd(data.costMicros)}` },
+        ]);
+    };
+
+    return (
+        <div className="flex h-full flex-col">
+            <div className="scroll-thin flex-1 space-y-3 overflow-y-auto px-6 py-6">
+                {entries.length === 0 ? (
+                    <div className="flex h-full flex-col items-center justify-center text-center">
+                        <AgentAvatar shape={agent.shape} color={agent.color} size={72} />
+                        <p className="mt-4 max-w-sm text-sm text-muted">Converse com o rascunho de {agent.name} como se fosse um cliente. Nada aqui chega a clientes reais.</p>
+                    </div>
+                ) : null}
+                {entries.map((e, i) =>
+                    e.role === 'user' ? (
+                        <div key={i} className="flex justify-end">
+                            <div className="max-w-[75%] rounded-3xl bg-bubble-me px-4 py-2.5 text-sm whitespace-pre-wrap text-bubble-me-fg">{e.text}</div>
+                        </div>
+                    ) : (
+                        <div key={i} className="flex max-w-[80%] flex-col items-start gap-1">
+                            {e.reasoning ? <Reasoning text={e.reasoning} /> : null}
+                            <div className={cn('rounded-3xl px-4 py-2.5 text-sm whitespace-pre-wrap', e.error ? 'bg-danger/10 text-danger' : 'bg-bubble')}>
+                                {e.error ? <AlertTriangle className="mr-1.5 inline size-4" /> : null}
+                                {e.text}
+                            </div>
+                            {e.meta ? <span className="px-2 text-[11px] text-faint">{e.meta}</span> : null}
+                        </div>
+                    ),
+                )}
+                {busy ? (
+                    <div className="flex items-center gap-2">
+                        <AgentAvatar shape={agent.shape} color={agent.color} size={22} active />
+                        <span className="inline-flex gap-1 rounded-3xl bg-bubble px-4 py-3">
+                            {[0, 1, 2].map((d) => (
+                                <span key={d} className="size-1.5 animate-bounce rounded-full bg-faint" style={{ animationDelay: `${d * 120}ms` }} />
+                            ))}
+                        </span>
+                    </div>
+                ) : null}
+                <div ref={endRef} />
+            </div>
+            <form
+                className="p-4"
+                onSubmit={(e) => {
+                    e.preventDefault();
+                    void send();
+                }}
+            >
+                <div className="flex items-end gap-2 rounded-[28px] border border-line bg-surface p-1.5 pl-4 shadow-soft">
+                    <textarea
+                        rows={1}
+                        value={draft}
+                        onChange={(e) => setDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                            if (e.key === 'Enter' && !e.shiftKey) {
+                                e.preventDefault();
+                                void send();
+                            }
+                        }}
+                        placeholder={`Mensagem para ${agent.name}`}
+                        className="max-h-40 min-h-9 flex-1 resize-none bg-transparent py-2 text-sm outline-none placeholder:text-faint"
+                    />
+                    {entries.length > 0 ? (
+                        <IconButton type="button" label="Limpar conversa" onClick={() => setEntries([])} className="border-0">
+                            <RotateCcw className="size-4" />
+                        </IconButton>
+                    ) : null}
+                    <button
+                        type="submit"
+                        disabled={!draft.trim() || busy}
+                        aria-label="Enviar"
+                        className="flex size-9 items-center justify-center rounded-full bg-bubble-me text-bubble-me-fg transition disabled:opacity-30"
+                    >
+                        <ArrowUp className="size-4" />
+                    </button>
+                </div>
+            </form>
+        </div>
+    );
+}
+
+export function Reasoning({ text, defaultOpen = false }: { text: string; defaultOpen?: boolean }) {
+    const [open, setOpen] = useState(defaultOpen);
+    return (
+        <div className="w-full">
+            <button type="button" onClick={() => setOpen(!open)} className="inline-flex items-center gap-1.5 px-2 text-xs text-muted hover:text-fg">
+                <Brain className="size-3.5" /> Raciocínio
+                <ChevronDown className={cn('size-3.5 transition', open && 'rotate-180')} />
+            </button>
+            {open ? <div className="mt-1 rounded-2xl border border-dashed border-line px-3.5 py-2.5 text-[13px] whitespace-pre-wrap text-muted">{text}</div> : null}
+        </div>
+    );
+}
+
+function PromptTab({ agent, url, models, generatorModelId, canEdit }: Props & { agent: AgentDetail; url: string }) {
+    const form = useForm({ instructions: agent.instructions, prompt: agent.prompt, prompt_mode: agent.promptMode });
+    const [generator, setGenerator] = useState(generatorModelId ?? agent.providerModelId ?? '');
+    const [generating, setGenerating] = useState(false);
+    const dirty = form.data.instructions !== agent.instructions || form.data.prompt !== agent.prompt || form.data.prompt_mode !== agent.promptMode;
+
+    useEffect(() => {
+        form.setData({ instructions: agent.instructions, prompt: agent.prompt, prompt_mode: agent.promptMode });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [agent.instructions, agent.prompt, agent.promptMode]);
+
+    const save = (then?: () => void) => form.patch(url, { preserveScroll: true, onSuccess: then });
+
+    return (
+        <div className="scroll-thin h-full overflow-y-auto">
+            <div className="mx-auto max-w-3xl space-y-6 px-6 py-6">
+                <section>
+                    <div className="mb-2 flex items-center justify-between">
+                        <h3 className="text-sm font-semibold">Instruções</h3>
+                        <Segmented
+                            value={form.data.prompt_mode}
+                            onChange={(v) => form.setData('prompt_mode', v)}
+                            options={[
+                                { value: 'gerado', label: 'Gerar prompt com IA' },
+                                { value: 'manual', label: 'Escrever à mão' },
+                            ]}
+                        />
+                    </div>
+                    <p className="mb-3 text-[13px] text-muted">
+                        {form.data.prompt_mode === 'gerado'
+                            ? 'Descreva em poucas linhas o que o agente faz. A IA escreve o prompt completo considerando os outros agentes e as ferramentas.'
+                            : 'Você escreve o prompt inteiro. O sistema só acrescenta o contrato de saída (etapas e passagens de vez) na execução.'}
+                    </p>
+                    <Textarea
+                        rows={6}
+                        disabled={!canEdit}
+                        value={form.data.instructions}
+                        invalid={!!form.errors.instructions}
+                        onChange={(e) => form.setData('instructions', e.target.value)}
+                        placeholder="Ex.: Recebe o cliente, descobre se a conta de luz é residencial ou empresarial e passa para Qualificação com o consumo médio."
+                    />
+                </section>
+
+                {form.data.prompt_mode === 'gerado' && canEdit ? (
+                    <section className="flex flex-wrap items-end gap-3 rounded-3xl bg-surface-2 p-4">
+                        <Field label="Modelo que gera o prompt">
+                            <Select value={generator} onChange={(e) => setGenerator(e.target.value)} className="min-w-64 bg-surface">
+                                <option value="">Escolha um modelo</option>
+                                {models.map((m) => (
+                                    <option key={m.id} value={m.id}>
+                                        {m.label} · {m.connection}
+                                    </option>
+                                ))}
+                            </Select>
+                        </Field>
+                        <Button
+                            disabled={!generator || generating}
+                            onClick={() => {
+                                const run = () => {
+                                    setGenerating(true);
+                                    router.post(`${url}/gerar-prompt`, { generator_model_id: generator }, { preserveScroll: true, onFinish: () => setGenerating(false) });
+                                };
+                                dirty ? save(run) : run();
+                            }}
+                        >
+                            <Sparkles className={cn('size-4', generating && 'animate-spin')} /> {generating ? 'Gerando...' : agent.prompt ? 'Gerar de novo' : 'Gerar prompt'}
+                        </Button>
+                    </section>
+                ) : null}
+
+                {agent.promptOutdated ? (
+                    <p className="flex items-center gap-2 rounded-2xl bg-warning/12 px-4 py-3 text-sm text-warning">
+                        <AlertTriangle className="size-4" /> O fluxo mudou desde que este prompt foi gerado. Gere de novo para incluir os novos vizinhos e etapas.
+                    </p>
+                ) : null}
+
+                <section>
+                    <h3 className="mb-2 text-sm font-semibold">Prompt do agente</h3>
+                    <Textarea
+                        rows={18}
+                        disabled={!canEdit}
+                        className="font-mono text-[13px]"
+                        value={form.data.prompt}
+                        invalid={!!form.errors.prompt}
+                        onChange={(e) => form.setData('prompt', e.target.value)}
+                        placeholder={form.data.prompt_mode === 'gerado' ? 'O prompt gerado aparece aqui. Você pode ajustá-lo antes de publicar.' : 'Você é...'}
+                    />
+                </section>
+
+                {canEdit ? (
+                    <div className="sticky bottom-0 flex justify-end gap-2 bg-surface/80 py-3 backdrop-blur">
+                        <Button variant="ghost" disabled={!dirty} onClick={() => form.setData({ instructions: agent.instructions, prompt: agent.prompt, prompt_mode: agent.promptMode })}>
+                            Descartar
+                        </Button>
+                        <Button disabled={!dirty || form.processing} onClick={() => save()}>
+                            Salvar rascunho
+                        </Button>
+                    </div>
+                ) : null}
+            </div>
+        </div>
+    );
+}
+
+function ConfigTab({ agent, url, models, tools, efforts, canEdit }: Props & { agent: AgentDetail; url: string }) {
+    const initial = useMemo(
+        () => ({
+            name: agent.name,
+            role: agent.role,
+            avatar_shape: agent.shape,
+            avatar_color: agent.color,
+            provider_model_id: agent.providerModelId ?? '',
+            fallback_model_id: agent.fallbackModelId ?? '',
+            effort: agent.effort ?? '',
+            show_reasoning: agent.showReasoning,
+            max_output_tokens: agent.maxOutputTokens,
+            tools: agent.tools,
+        }),
+        [agent],
+    );
+    const form = useForm(initial);
+    const model = models.find((m) => m.id === form.data.provider_model_id);
+
+    return (
+        <div className="scroll-thin h-full overflow-y-auto">
+            <form
+                className="mx-auto max-w-3xl space-y-8 px-6 py-6"
+                onSubmit={(e) => {
+                    e.preventDefault();
+                    form.transform((d) => ({ ...d, provider_model_id: d.provider_model_id || null, fallback_model_id: d.fallback_model_id || null, effort: d.effort || null }));
+                    form.patch(url, { preserveScroll: true });
+                }}
+            >
+                <fieldset disabled={!canEdit} className="space-y-8">
+                    <section className="grid gap-4 sm:grid-cols-2">
+                        <Field label="Nome" error={form.errors.name}>
+                            <Input value={form.data.name} onChange={(e) => form.setData('name', e.target.value)} />
+                        </Field>
+                        <Field label="Papel (uma frase)" error={form.errors.role}>
+                            <Input value={form.data.role} onChange={(e) => form.setData('role', e.target.value)} placeholder="Recebe e classifica o cliente" />
+                        </Field>
+                    </section>
+
+                    <AvatarPicker shape={form.data.avatar_shape} color={form.data.avatar_color} onChange={(shape, color) => form.setData({ ...form.data, avatar_shape: shape, avatar_color: color })} />
+
+                    <section className="space-y-4">
+                        <h3 className="text-sm font-semibold">Modelo</h3>
+                        <div className="grid gap-4 sm:grid-cols-2">
+                            <Field label="Modelo principal" error={form.errors.provider_model_id}>
+                                <ModelSelect models={models} value={form.data.provider_model_id} onChange={(v) => form.setData('provider_model_id', v)} />
+                            </Field>
+                            <Field label="Contingência (se o principal falhar)" error={form.errors.fallback_model_id}>
+                                <ModelSelect models={models} value={form.data.fallback_model_id} onChange={(v) => form.setData('fallback_model_id', v)} empty="Nenhum" />
+                            </Field>
+                        </div>
+                        {models.length === 0 ? <p className="text-[13px] text-warning">Nenhum modelo habilitado. Habilite modelos em Provedores e modelos.</p> : null}
+                        {model && !model.priced ? <p className="text-[13px] text-muted">Este modelo não tem preço cadastrado: o custo das chamadas fica desconhecido.</p> : null}
+                        {model?.capabilities.effort ? (
+                            <Field label="Esforço de raciocínio">
+                                <Segmented
+                                    value={form.data.effort}
+                                    onChange={(v) => form.setData('effort', v)}
+                                    options={[{ value: '', label: 'Padrão' }, ...efforts.map((e) => ({ value: e, label: EFFORT_LABEL[e] ?? e }))]}
+                                />
+                            </Field>
+                        ) : null}
+                        <div className="grid gap-4 sm:grid-cols-2">
+                            <label className="flex items-center justify-between gap-3 rounded-2xl bg-surface-2 px-4 py-3 text-sm">
+                                <span>
+                                    Mostrar raciocínio nas execuções
+                                    <span className="block text-xs text-muted">Resumo do raciocínio, quando o modelo oferece.</span>
+                                </span>
+                                <Switch checked={form.data.show_reasoning} label="Mostrar raciocínio" onChange={(v) => form.setData('show_reasoning', v)} />
+                            </label>
+                            <Field label="Máximo de tokens por resposta" error={form.errors.max_output_tokens}>
+                                <Input inputMode="numeric" value={form.data.max_output_tokens} onChange={(e) => form.setData('max_output_tokens', Number(e.target.value.replace(/\D/g, '')) || 0)} />
+                            </Field>
+                        </div>
+                    </section>
+
+                    <section>
+                        <h3 className="mb-3 text-sm font-semibold">Ferramentas</h3>
+                        <div className="grid gap-2 sm:grid-cols-2">
+                            {tools.map((t) => {
+                                const on = form.data.tools.includes(t.key);
+                                return (
+                                    <label key={t.key} className={cn('flex cursor-pointer gap-3 rounded-2xl border p-3 transition', on ? 'border-accent bg-accent/5' : 'border-line hover:bg-surface-2')}>
+                                        <input
+                                            type="checkbox"
+                                            className="mt-0.5 size-4 accent-[var(--accent)]"
+                                            checked={on}
+                                            onChange={() => form.setData('tools', on ? form.data.tools.filter((k) => k !== t.key) : [...form.data.tools, t.key])}
+                                        />
+                                        <span>
+                                            <span className="block text-sm font-medium">{t.label}</span>
+                                            <span className="block text-xs text-muted">{t.description}</span>
+                                        </span>
+                                    </label>
+                                );
+                            })}
+                        </div>
+                        {model && !model.capabilities.tools && form.data.tools.length > 0 ? (
+                            <p className="mt-2 text-[13px] text-warning">O modelo escolhido não aceita ferramentas: elas não serão enviadas.</p>
+                        ) : null}
+                    </section>
+                </fieldset>
+
+                {canEdit ? (
+                    <div className="sticky bottom-0 flex justify-end gap-2 bg-surface/80 py-3 backdrop-blur">
+                        <Button type="button" variant="ghost" disabled={!form.isDirty} onClick={() => form.reset()}>
+                            Descartar
+                        </Button>
+                        <Button type="submit" disabled={!form.isDirty || form.processing}>
+                            Salvar rascunho
+                        </Button>
+                    </div>
+                ) : null}
+            </form>
+        </div>
+    );
+}
+
+function VersionsTab({ agent, url, compare, canEdit }: Props & { agent: AgentDetail; url: string }) {
+    return (
+        <div className="scroll-thin h-full overflow-y-auto">
+            <div className="mx-auto max-w-3xl space-y-4 px-6 py-6">
+                {agent.versions.length === 0 ? <p className="py-10 text-center text-sm text-muted">Nenhuma versão publicada. As execuções só usam versões publicadas.</p> : null}
+                <ol className="relative space-y-3 border-l border-line pl-6">
+                    {agent.versions.map((v) => (
+                        <li key={v.id} className="relative">
+                            <span className={cn('absolute top-4 -left-[29px] size-2.5 rounded-full ring-4 ring-surface', v.current ? 'bg-success' : 'bg-faint')} />
+                            <div className="rounded-2xl border border-line p-4">
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <span className="text-sm font-semibold">Versão {v.version}</span>
+                                    {v.current ? <Badge tone="success">em uso</Badge> : null}
+                                    <span className="text-xs text-muted">
+                                        {dateTime(v.createdAt)} · {v.publishedBy.replace('painel:', '')} · {v.modelLabel}
+                                    </span>
+                                    <span className="flex-1" />
+                                    <Link href={`${url}?comparar=${v.id}`} preserveScroll className="inline-flex items-center gap-1 text-xs text-accent hover:underline">
+                                        <History className="size-3.5" /> comparar com o rascunho
+                                    </Link>
+                                    {canEdit && !v.current ? (
+                                        <button
+                                            type="button"
+                                            className="inline-flex items-center gap-1 text-xs text-muted hover:text-fg"
+                                            onClick={() => confirm(`Copiar a versão ${v.version} para o rascunho? As alterações não publicadas serão substituídas.`) && router.post(`${url}/versoes/${v.id}/restaurar`)}
+                                        >
+                                            <RotateCcw className="size-3.5" /> restaurar
+                                        </button>
+                                    ) : null}
+                                </div>
+                                {v.notes ? <p className="mt-1.5 text-sm text-muted">{v.notes}</p> : null}
+                            </div>
+                        </li>
+                    ))}
+                </ol>
+
+                {compare ? (
+                    <section className="rounded-3xl border border-line">
+                        <div className="border-b border-line px-4 py-3 text-sm font-semibold">Prompt: versão {compare.version} → rascunho</div>
+                        <pre className="scroll-thin max-h-[480px] overflow-auto p-3 font-mono text-[12px] leading-relaxed">
+                            {compare.lines.map((l, i) => (
+                                <div key={i} className={cn('px-2 whitespace-pre-wrap', l.op === '+' && 'bg-success/12 text-success', l.op === '-' && 'bg-danger/10 text-danger line-through')}>
+                                    {l.op} {l.line}
+                                </div>
+                            ))}
+                        </pre>
+                    </section>
+                ) : null}
+            </div>
+        </div>
+    );
+}
+
+function ModelSelect({ models, value, onChange, empty = 'Escolha um modelo' }: { models: ModelOption[]; value: string; onChange: (v: string) => void; empty?: string }) {
+    const groups = models.reduce<Record<string, ModelOption[]>>((acc, m) => ((acc[m.connection] ??= []).push(m), acc), {});
+    return (
+        <Select value={value} onChange={(e) => onChange(e.target.value)}>
+            <option value="">{empty}</option>
+            {Object.entries(groups).map(([connection, list]) => (
+                <optgroup key={connection} label={connection}>
+                    {list.map((m) => (
+                        <option key={m.id} value={m.id}>
+                            {m.label}
+                        </option>
+                    ))}
+                </optgroup>
+            ))}
+        </Select>
+    );
+}
+
+function AvatarPicker({ shape, color, onChange }: { shape: AgentShape; color: string; onChange: (shape: AgentShape, color: string) => void }) {
+    return (
+        <section>
+            <h3 className="mb-3 text-sm font-semibold">Avatar</h3>
+            <div className="flex flex-wrap items-center gap-2">
+                {AGENT_SHAPES.map((s) => (
+                    <button
+                        key={s}
+                        type="button"
+                        title={s}
+                        onClick={() => onChange(s, color)}
+                        className={cn('rounded-2xl p-1.5 transition', s === shape ? 'bg-surface-3 ring-2 ring-accent' : 'hover:bg-surface-2')}
+                    >
+                        <AgentAvatar shape={s} color={color} size={36} />
+                    </button>
+                ))}
+            </div>
+            <div className="mt-3 flex flex-wrap gap-2">
+                {AGENT_COLORS.map((c) => (
+                    <button
+                        key={c}
+                        type="button"
+                        aria-label={`Cor ${c}`}
+                        onClick={() => onChange(shape, c)}
+                        className={cn('size-7 rounded-full transition', c === color ? 'ring-2 ring-accent ring-offset-2 ring-offset-[var(--surface)]' : 'hover:scale-110')}
+                        style={{ background: c }}
+                    />
+                ))}
+            </div>
+        </section>
+    );
+}
+
+function CreateAgentDialog({ open, onClose, url, models }: { open: boolean; onClose: () => void; url: string; models: ModelOption[] }) {
+    const form = useForm({
+        name: '',
+        role: '',
+        avatar_shape: AGENT_SHAPES[Math.floor(Math.random() * AGENT_SHAPES.length)] as AgentShape,
+        avatar_color: AGENT_COLORS[Math.floor(Math.random() * AGENT_COLORS.length)] as string,
+        provider_model_id: '',
+        instructions: '',
+    });
+
+    return (
+        <Dialog open={open} onOpenChange={(o) => !o && onClose()} title="Novo agente" description="Você pode ajustar tudo depois. O agente só entra em uso quando for publicado." className="max-w-xl">
+            <form
+                className="space-y-5"
+                onSubmit={(e) => {
+                    e.preventDefault();
+                    form.transform((d) => ({ ...d, provider_model_id: d.provider_model_id || null }));
+                    form.post(url, { onSuccess: () => (form.reset(), onClose()) });
+                }}
+            >
+                <div className="flex items-center gap-4">
+                    <AgentAvatar shape={form.data.avatar_shape} color={form.data.avatar_color} size={64} />
+                    <div className="flex-1 space-y-3">
+                        <Field label="Nome" error={form.errors.name}>
+                            <Input autoFocus value={form.data.name} onChange={(e) => form.setData('name', e.target.value)} placeholder="Recepção" />
+                        </Field>
+                    </div>
+                </div>
+                <Field label="Papel (uma frase)" error={form.errors.role}>
+                    <Input value={form.data.role} onChange={(e) => form.setData('role', e.target.value)} placeholder="Recebe o cliente e descobre o que ele precisa" />
+                </Field>
+                <AvatarPicker shape={form.data.avatar_shape} color={form.data.avatar_color} onChange={(shape, color) => form.setData({ ...form.data, avatar_shape: shape, avatar_color: color })} />
+                <Field label="Modelo" error={form.errors.provider_model_id} hint={models.length === 0 ? 'Nenhum modelo habilitado ainda: dá para escolher depois.' : undefined}>
+                    <ModelSelect models={models} value={form.data.provider_model_id} onChange={(v) => form.setData('provider_model_id', v)} />
+                </Field>
+                <Field label="Instruções" error={form.errors.instructions}>
+                    <Textarea rows={4} value={form.data.instructions} onChange={(e) => form.setData('instructions', e.target.value)} placeholder="O que este agente deve fazer, em poucas linhas." />
+                </Field>
+                <div className="flex justify-end gap-2">
+                    <Button type="button" variant="ghost" onClick={onClose}>
+                        Cancelar
+                    </Button>
+                    <Button type="submit" disabled={form.processing}>
+                        <Send className="size-4" /> Criar agente
+                    </Button>
+                </div>
+            </form>
+        </Dialog>
+    );
+}

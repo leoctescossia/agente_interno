@@ -32,7 +32,7 @@ const NAV: { title: string; items: NavItem[] }[] = [
     {
         title: 'Agentes de IA',
         items: [
-            { label: 'Agentes', icon: Bot },
+            { label: 'Agentes', icon: Bot, path: 'agentes' },
             { label: 'Fluxos', icon: Workflow },
             { label: 'Execuções', icon: Activity },
             { label: 'Simulador', icon: FlaskConical },

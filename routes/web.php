@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\App\AgentController;
 use App\Http\Controllers\App\AuthController;
 use App\Http\Controllers\App\PanelController;
 use App\Http\Controllers\App\ProviderController;
@@ -34,6 +35,17 @@ Route::middleware(HandleInertiaRequests::class)->group(function (): void {
 
         Route::prefix('/painel/{tenant}')->middleware(SetAppTenant::class)->group(function (): void {
             Route::get('/', [PanelController::class, 'dashboard'])->name('panel.dashboard');
+
+            // Agentes (fase C). Leitura para todos; edição só admin (checado no controller).
+            Route::get('/agentes', [AgentController::class, 'index'])->name('panel.agents');
+            Route::post('/agentes', [AgentController::class, 'store'])->name('panel.agents.store');
+            Route::get('/agentes/{agent}', [AgentController::class, 'index'])->name('panel.agents.show');
+            Route::patch('/agentes/{agent}', [AgentController::class, 'update'])->name('panel.agents.update');
+            Route::delete('/agentes/{agent}', [AgentController::class, 'destroy'])->name('panel.agents.destroy');
+            Route::post('/agentes/{agent}/gerar-prompt', [AgentController::class, 'generate'])->name('panel.agents.generate');
+            Route::post('/agentes/{agent}/publicar', [AgentController::class, 'publish'])->name('panel.agents.publish');
+            Route::post('/agentes/{agent}/versoes/{version}/restaurar', [AgentController::class, 'restore'])->name('panel.agents.restore');
+            Route::post('/agentes/{agent}/testar', [AgentController::class, 'test'])->middleware('throttle:30,1')->name('panel.agents.test');
 
             Route::middleware(EnsurePanelAdmin::class)->group(function (): void {
                 Route::get('/provedores', [ProviderController::class, 'index'])->name('panel.providers');

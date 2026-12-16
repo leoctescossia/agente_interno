@@ -155,7 +155,7 @@ conexões curvas, verde para sucesso, vermelho para falha.
 
 ## 11. Fases
 
-Andamento: **A e B concluídas** (16/12/2026). Próxima: C.
+Andamento: **A, B e C concluídas** (16/12/2026). Próxima: D.
 
 | Fase | Entrega |
 |---|---|
@@ -186,6 +186,7 @@ Cada fase termina com testes (Pest), PHPStan nível 8 e Pint passando, como hoje
 | D-106 | Novo painel em `/painel/{tenant}` com login próprio (`/entrar`). O 2FA usa as **mesmas colunas e formatos** do Filament (segredo cifrado, códigos de recuperação com hash), então o mesmo usuário entra nos dois painéis até a fase F; código TOTP não pode ser reutilizado. Histórico do navegador cifrado pelo Inertia (dados pessoais não ficam legíveis depois de sair). |
 | D-107 | Provedores (fase B): conexões por tenant com chave cifrada (nunca volta ao navegador; mascarada na tela), catálogo sincronizado sem apagar modelos (ficam "fora do catálogo") e sem sobrescrever os editados no painel. Só modelos **habilitados** podem ser escolhidos pelos agentes. Custo: preço do modelo no catálogo; sem preço, o custo informado pelo provedor (OpenRouter); senão desconhecido. A OpenAI não informa capacidades nem preços: são estimados pelo nome e ajustáveis; para a Anthropic os preços dos modelos atuais vêm pré-preenchidos. O endereço da API é livre (inclui `localhost`, para Ollama/LM Studio), por isso a tela é só de admin. |
 | D-108 | Streaming em todos os provedores, com raciocínio resumido quando o agente o exibe. O estado de raciocínio do provedor (`raw`) é devolvido intacto no laço de ferramentas do mesmo turno e **não** é persistido entre turnos. |
+| D-109 | Agentes (fase C): a linha do agente é o **rascunho**; publicar grava uma versão imutável com a configuração completa, e as execuções usam só a versão publicada. Restaurar copia uma versão para o rascunho. Arquivar libera o identificador (`@chave`). O prompt gerado recebe os outros agentes e as ferramentas como contexto, mas não o contrato de saída (acrescentado na execução). O modelo gerador é escolhido na tela e lembrado por tenant. O teste rápido usa o rascunho, sem ferramentas nem fluxo, e o custo entra em `llm_calls` como `teste_agente`. Conexão com modelos usados por agentes (inclusive em versões) não pode ser removida. |
 | D-105 | Visual no estilo do Grok Bot: tema claro **e escuro**, agentes favoritos com avatar grande no topo da lista, chat entre agentes com menções (`@Agente`) e mensagens agrupadas. |
 
 ## 13. Riscos

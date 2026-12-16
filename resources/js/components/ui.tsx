@@ -91,3 +91,50 @@ export function Flash({ status, error }: { status?: string | null; error?: strin
         </div>
     );
 }
+
+export const Textarea = forwardRef<HTMLTextAreaElement, React.TextareaHTMLAttributes<HTMLTextAreaElement> & { invalid?: boolean }>(function Textarea(
+    { className, invalid, ...props },
+    ref,
+) {
+    return (
+        <textarea
+            ref={ref}
+            className={cn(
+                'w-full rounded-2xl border bg-surface px-3.5 py-3 text-sm leading-relaxed text-fg placeholder:text-faint transition outline-none',
+                invalid ? 'border-danger' : 'border-line focus:border-accent',
+                className,
+            )}
+            {...props}
+        />
+    );
+});
+
+export function Select({ className, children, ...props }: React.SelectHTMLAttributes<HTMLSelectElement>) {
+    return (
+        <select
+            className={cn('h-11 w-full rounded-xl border border-line bg-surface px-3 text-sm text-fg outline-none transition focus:border-accent', className)}
+            {...props}
+        >
+            {children}
+        </select>
+    );
+}
+
+export function Segmented<T extends string>({ value, options, onChange, className }: { value: T; options: { value: T; label: string }[]; onChange: (v: T) => void; className?: string }) {
+    return (
+        <div className={cn('inline-flex rounded-full bg-surface-2 p-1', className)} role="radiogroup">
+            {options.map((o) => (
+                <button
+                    key={o.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={value === o.value}
+                    onClick={() => onChange(o.value)}
+                    className={cn('rounded-full px-3 py-1 text-[13px] font-medium transition', value === o.value ? 'bg-surface text-fg shadow-soft' : 'text-muted hover:text-fg')}
+                >
+                    {o.label}
+                </button>
+            ))}
+        </div>
+    );
+}
