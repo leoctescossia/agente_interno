@@ -21,7 +21,7 @@ export interface SharedProps {
     auth: { user: AuthUser | null };
     tenants: TenantRef[];
     tenant: TenantRef | null;
-    flash: { status: string | null; error: string | null };
+    flash: { status: string | null; error: string | null; result: Record<string, unknown> | null };
     errors: Record<string, string>;
     [key: string]: unknown;
 }

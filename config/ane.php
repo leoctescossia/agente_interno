@@ -100,6 +100,14 @@ return [
         'store' => 'redis',
     ],
 
+    // Plataforma de agentes (docs/AGENTES.md §8): provedores configurados por tenant no painel.
+    'ai' => [
+        'connect_timeout_s' => (int) env('ANE_AI_CONNECT_TIMEOUT_S', 10),
+        'timeout_s' => (int) env('ANE_AI_TIMEOUT_S', 300),       // tempo total de uma geração em streaming
+        'read_timeout_s' => (int) env('ANE_AI_READ_TIMEOUT_S', 120), // silêncio máximo no meio do streaming
+        'max_retries' => 2, // 429/5xx/conexão antes do primeiro byte
+    ],
+
     'llm' => [
         'provider' => env('ANE_LLM_PROVIDER', 'openai'),
         'openai' => [

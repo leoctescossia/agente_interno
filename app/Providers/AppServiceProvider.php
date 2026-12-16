@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Domain\Ai\Providers\DriverRegistry;
 use App\Domain\Conversation\Turn\TurnHandler;
 use App\Domain\Flow\Calculators\CalculatorRegistry;
 use App\Domain\Flow\FlowTurnHandler;
@@ -42,6 +43,8 @@ class AppServiceProvider extends ServiceProvider
         ]));
 
         // Calculadoras chegam com o fluxo comercial (§18): registre-as aqui.
+        // Plataforma de agentes: tipo de provedor → driver (sem estado; os testes trocam por falsos).
+        $this->app->singleton(DriverRegistry::class);
         $this->app->singleton(CalculatorRegistry::class, fn () => new CalculatorRegistry([]));
     }
 

@@ -2,8 +2,10 @@
 
 use App\Http\Controllers\App\AuthController;
 use App\Http\Controllers\App\PanelController;
+use App\Http\Controllers\App\ProviderController;
 use App\Http\Controllers\App\TwoFactorController;
 use App\Http\Controllers\Panel\AttachmentPreviewController;
+use App\Http\Middleware\EnsurePanelAdmin;
 use App\Http\Middleware\EnsurePanelUser;
 use App\Http\Middleware\HandleInertiaRequests;
 use App\Http\Middleware\SetAppTenant;
@@ -32,6 +34,17 @@ Route::middleware(HandleInertiaRequests::class)->group(function (): void {
 
         Route::prefix('/painel/{tenant}')->middleware(SetAppTenant::class)->group(function (): void {
             Route::get('/', [PanelController::class, 'dashboard'])->name('panel.dashboard');
+
+            Route::middleware(EnsurePanelAdmin::class)->group(function (): void {
+                Route::get('/provedores', [ProviderController::class, 'index'])->name('panel.providers');
+                Route::post('/provedores', [ProviderController::class, 'store'])->name('panel.providers.store');
+                Route::put('/provedores/{connection}', [ProviderController::class, 'update'])->name('panel.providers.update');
+                Route::delete('/provedores/{connection}', [ProviderController::class, 'destroy'])->name('panel.providers.destroy');
+                Route::post('/provedores/{connection}/sincronizar', [ProviderController::class, 'sync'])->name('panel.providers.sync');
+                Route::post('/provedores/{connection}/modelos', [ProviderController::class, 'addModel'])->name('panel.providers.models.store');
+                Route::patch('/modelos/{model}', [ProviderController::class, 'updateModel'])->name('panel.models.update');
+                Route::post('/modelos/{model}/testar', [ProviderController::class, 'testModel'])->name('panel.models.test');
+            });
         });
     });
 });

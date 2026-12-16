@@ -48,7 +48,7 @@ const NAV: { title: string; items: NavItem[] }[] = [
     {
         title: 'Configuração',
         items: [
-            { label: 'Provedores e modelos', icon: Plug, adminOnly: true },
+            { label: 'Provedores e modelos', icon: Plug, adminOnly: true, path: 'provedores' },
             { label: 'Custos', icon: Coins },
             { label: 'Usuários', icon: Users, adminOnly: true },
             { label: 'Auditoria', icon: ScrollText, adminOnly: true },
@@ -56,7 +56,7 @@ const NAV: { title: string; items: NavItem[] }[] = [
     },
 ];
 
-export function AppLayout({ title, children, aside }: { title: string; children: React.ReactNode; aside?: React.ReactNode }) {
+export function AppLayout({ title, children, aside, header }: { title: string; children: React.ReactNode; aside?: React.ReactNode; header?: React.ReactNode }) {
     const { auth, tenant, tenants, flash } = usePage().props;
     const user = auth.user!;
     const base = tenant ? `/painel/${tenant.slug}` : '/painel';
@@ -128,6 +128,7 @@ export function AppLayout({ title, children, aside }: { title: string; children:
             </aside>
 
             <main className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-3xl border border-line bg-surface">
+                {header ? <div className="flex min-h-16 shrink-0 items-center gap-3 border-b border-line px-6">{header}</div> : null}
                 {flash.status || flash.error ? (
                     <div className="px-6 pt-4">
                         <Flash status={flash.status} error={flash.error} />
