@@ -153,7 +153,9 @@ final class ExecutionRecorder
         try {
             event(new ExecutionUpdated($this->execution->tenant_id, $this->execution->id, $type, $payload, $seq));
         } catch (Throwable $e) {
-            Log::debug('execucao.transmissao_falhou', ['erro' => $e->getMessage()]);
+            // Sem tempo real até o fim desta execução: o que foi gravado continua visível no painel.
+            $this->live = false;
+            Log::warning('execucao.transmissao_falhou', ['execution_id' => $this->execution->id, 'erro' => $e->getMessage()]);
         }
     }
 }

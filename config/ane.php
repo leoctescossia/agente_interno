@@ -202,6 +202,12 @@ return [
         'usd_brl' => (float) env('ANE_USD_BRL', 5.0),
         // Fila dos dry-runs (supervisor "background" do Horizon).
         'dry_run_queue' => 'default',
+        // Endereço do Reverb visto pelo navegador. Vazio = mesma origem do painel (produção, via nginx).
+        'realtime' => [
+            'host' => env('ANE_REVERB_PUBLIC_HOST'),
+            'port' => env('ANE_REVERB_PUBLIC_PORT'),
+            'scheme' => env('ANE_REVERB_PUBLIC_SCHEME'),
+        ],
     ],
 
     // Proxies confiáveis (balanceador): `*` ou IPs/CIDRs separados por vírgula. Vazio = nenhum.

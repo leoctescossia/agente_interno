@@ -3,7 +3,12 @@
 namespace App\Console\Commands;
 
 use App\Console\SchedulerHeartbeat;
+use App\Domain\Ai\Agents\Models\Agent;
+use App\Domain\Ai\Providers\Models\ProviderConnection;
+use App\Domain\Ai\Workflows\Models\Workflow;
 use App\Domain\Llm\Models\ModelPrice;
+use App\Domain\Tenancy\Models\Tenant;
+use App\Domain\Tenancy\TenantContext;
 use App\Models\User;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
@@ -33,6 +38,9 @@ final class CheckProduction extends Command
         $this->infrastructure($migrator);
         $this->storage();
         $this->llm();
+        $this->panelAssets();
+        $this->realtime();
+        $this->tenants();
         $this->observability();
 
         $this->table(['', 'Item', 'Detalhe'], array_map(fn ($r) => [$r[0], $r[1], $r[2]], $this->results));
@@ -118,13 +126,49 @@ final class CheckProduction extends Command
 
     private function llm(): void
     {
-        $this->check(filled(config('ane.llm.openai.api_key')), 'OPENAI_API_KEY', 'sem chave o núcleo não responde');
+        $this->check(filled(config('ane.llm.openai.api_key')), 'OPENAI_API_KEY', 'sem chave não há análise de mídia nem embeddings da base (os agentes usam os provedores do painel)');
         /** @var array<string, array{model: string}> $slots */
         $slots = config('ane.llm.slots');
         $models = array_unique([...array_column($slots, 'model'), (string) config('ane.llm.embeddings.model')]);
         $withoutPrice = array_values(array_filter($models, fn (string $m) => ! ModelPrice::query()->where('model', $m)
             ->where('valid_from', '<=', now())->where(fn ($q) => $q->whereNull('valid_to')->orWhere('valid_to', '>', now()))->exists()));
         $this->check($withoutPrice === [], 'preço dos modelos (ane:llm:price)', 'custos ficam nulos para: '.implode(', ', $withoutPrice), warnOnly: true);
+    }
+
+    private function panelAssets(): void
+    {
+        $this->check(is_file(public_path('build/manifest.json')), 'painel compilado (public/build)', 'rode npm run build (a imagem de produção já faz)', warnOnly: true);
+    }
+
+    private function realtime(): void
+    {
+        $reverb = (array) config('broadcasting.connections.reverb');
+        $configured = config('broadcasting.default') === 'reverb' && filled($reverb['key'] ?? null) && filled($reverb['secret'] ?? null) && filled($reverb['app_id'] ?? null);
+        $this->check($configured, 'tempo real (BROADCAST_CONNECTION=reverb + REVERB_APP_*)', 'sem Reverb, execuções só aparecem ao recarregar', warnOnly: true);
+        if (! $configured) {
+            return;
+        }
+        $host = (string) ($reverb['options']['host'] ?? '');
+        $port = (int) ($reverb['options']['port'] ?? 0);
+        $socket = @fsockopen($host, $port, $code, $message, 2);
+        $this->check($socket !== false, "Reverb acessível ($host:$port)", 'serviço reverb fora do ar ou REVERB_HOST/PORT errados', warnOnly: true);
+        if (is_resource($socket)) {
+            fclose($socket);
+        }
+    }
+
+    /** Cada tenant ativo precisa de provedor, agente publicado e fluxo ativo para responder. */
+    private function tenants(): void
+    {
+        $context = app(TenantContext::class);
+        foreach (Tenant::query()->where('status', 'active')->orderBy('slug')->get() as $tenant) {
+            $missing = $context->runAs($tenant, fn () => array_keys(array_filter([
+                'provedor' => ! ProviderConnection::query()->exists(),
+                'agente publicado' => ! Agent::query()->active()->whereNotNull('published_version_id')->exists(),
+                'fluxo ativo' => ! Workflow::query()->where('active', true)->whereNotNull('published_version_id')->exists(),
+            ])));
+            $this->check($missing === [], "tenant {$tenant->slug} pronto para responder", 'falta: '.implode(', ', $missing), warnOnly: true);
+        }
     }
 
     private function observability(): void

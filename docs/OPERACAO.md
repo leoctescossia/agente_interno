@@ -10,11 +10,12 @@ Guia para subir, monitorar e manter o Núcleo Ane. As decisões estão em [`DECI
 | `app` | `ane-app` (php-fpm) | API (`/api`) e painel (`/painel`, login em `/entrar`). |
 | `horizon` | `ane-app` | Filas `turns`, `media`, `deliveries`, `knowledge`, `default` (dry-run). |
 | `scheduler` | `ane-app` | Sweepers (rede de segurança da fila), expurgo de mídia, batimento do health. |
+| `reverb` | `ane-app` | Tempo real do painel (execuções ao vivo, simulador). O nginx encaminha o WebSocket (`/app`) na mesma origem; o app publica direto em `reverb:8081`. Fora do ar, o painel só deixa de atualizar sozinho. |
 | PostgreSQL 17 + pgvector | | Fonte da verdade. Precisa de backup. |
 | Redis 7 | | Fila, locks, debounce, cache e sessão. Não precisa de backup (tudo é refeito a partir do banco). Use `maxmemory-policy noeviction`. |
 | S3 (bucket privado) | | Arquivos de mídia (`ANE_MEDIA_DISK=media_s3`). |
 
-A imagem `ane-app` não tem dependências de desenvolvimento, roda como `www-data`, usa opcache sem revalidação (código só muda com imagem nova) e gera os caches de config/rotas/views ao iniciar (`docker/production/entrypoint.sh`).
+A imagem `ane-web` leva o painel React já compilado (`public/build`, estágio `assets` do Dockerfile); a configuração de tempo real não entra no build: vai ao navegador em tempo de execução. A imagem `ane-app` não tem dependências de desenvolvimento, roda como `www-data`, usa opcache sem revalidação (código só muda com imagem nova) e gera os caches de config/rotas/views ao iniciar (`docker/production/entrypoint.sh`).
 
 ## 2. Primeiro deploy
 
@@ -29,8 +30,9 @@ podman compose -f compose.prod.yaml run --rm app php artisan ane:check-productio
 podman compose -f compose.prod.yaml up -d
 
 podman compose -f compose.prod.yaml exec app php artisan ane:user:create voce@empresa.com "Seu Nome" --role=admin --pii
-podman compose -f compose.prod.yaml exec app php artisan ane:llm:price ...   # preço de cada modelo (custos)
 ```
+
+Depois, no painel (`https://<domínio>/entrar`): cadastre um provedor em **Provedores e modelos** (habilite os modelos e confira os preços), crie e publique os agentes, monte o fluxo e **publique e ative**. O `ane:check-production` avisa, por tenant, o que falta para responder.
 
 Banco ou Redis gerenciados: remova os serviços `postgres`/`redis` do `compose.prod.yaml` e aponte `DB_HOST`/`REDIS_HOST`. Com PgBouncer, use o modo **sessão** (o lock de contingência usa advisory lock de sessão, D-29).
 
@@ -43,7 +45,7 @@ Banco ou Redis gerenciados: remova os serviços `postgres`/`redis` do `compose.p
 
 ## 3. `ane:check-production`
 
-Confere ambiente, debug, HTTPS, cookies seguros, segredos, 2FA, filas, migrations, scheduler, disco de mídia (com **gravação, leitura e comparação** de um arquivo de teste), chave e preços do modelo, logs e Sentry. **FALHA** = não suba; **AVISO** = decida conscientemente. Termina com código de saída ≠ 0 se houver falha (dá para usar no pipeline de deploy).
+Confere ambiente, debug, HTTPS, cookies seguros, segredos, 2FA, filas, migrations, scheduler, disco de mídia (com **gravação, leitura e comparação** de um arquivo de teste), chave e preços do modelo, painel compilado, tempo real (Reverb configurado e acessível), se cada tenant ativo tem provedor, agente publicado e fluxo ativo, logs e Sentry. **FALHA** = não suba; **AVISO** = decida conscientemente. Termina com código de saída ≠ 0 se houver falha (dá para usar no pipeline de deploy).
 
 O teste de ida e volta existe por um motivo real: o SeaweedFS 3.97 devolve o objeto **ainda cifrado** quando gravado com SSE-S3. Qualquer provedor com esse comportamento corromperia todas as análises de mídia sem erro aparente.
 
@@ -70,10 +72,13 @@ O teste de ida e volta existe por um motivo real: o SeaweedFS 3.97 devolve o obj
 | `redis` | `ok` / `fail` | `fail` → `degraded` (503) |
 | `filas` | `ok` / `atrasada` / `fail` | job mais antigo pendente acima de `ane.health.queue_lag_s` (turns 60 s, deliveries 120 s, media 300 s, knowledge/default 900 s) → `degraded` |
 | `scheduler` | `ok` / `parado` / `desconhecido` | batimento com mais de 180 s → `degraded`; `desconhecido` só logo depois de subir |
+| `tempo_real` | `ok` / `fora` | só com `BROADCAST_CONNECTION=reverb`. **Informativo**, não degrada: sem Reverb os turnos seguem e o painel mostra o que foi gravado. A transmissão de uma execução é abandonada na primeira falha (timeouts de 1 s/2 s), então o Reverb fora não atrasa turnos. |
 
 Monitore também:
 - **Horizon** (`/horizon`, só admin ativo com 2FA configurado): jobs falhos, tempo de espera.
-- **Entregas mortas**: contador no painel (Operação → Entregas). Reenvio manual com motivo.
+- **Entregas mortas**: contador no início do painel e em **Entregas**. Reenvio manual com motivo.
+- **Execuções** (`/painel/{tenant}/execucoes`): cada turno com os agentes, passagens de vez, consultas, ferramentas, raciocínio e custo; filtro por falha. **Custos** por dia, agente e modelo.
+- Alerta útil: `execucao.transmissao_falhou` (Reverb fora).
 - **Logs** em JSON no stderr com `request_id`, `tenant_id`, `turn_id`; CPF, CNPJ, e-mail e telefone são mascarados em todos os canais (`App\Logging\MaskPiiProcessor`). Eventos úteis para alertas: `turno.falhou` (com `desistiu: true` = turno sem resposta após as tentativas; veja a execução em Execuções), `entrega.falhou` (com `morta: true`), `midia.mover_disco.falhou`.
 - **Sentry** (opcional, `SENTRY_LARAVEL_DSN`): `send_default_pii` fixo em `false` e máscara de dados pessoais em mensagens, extras e breadcrumbs.
 

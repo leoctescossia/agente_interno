@@ -84,3 +84,13 @@ it('health degrada com fila atrasada e com scheduler parado', function () {
     $this->travel(5)->minutes();
     $this->getJson('/api/health')->assertStatus(503)->assertJsonPath('checks.scheduler', 'parado');
 });
+
+it('health informa o Reverb sem degradar quando ele está fora', function () {
+    $server = stream_socket_server('tcp://127.0.0.1:0');
+    $port = (int) explode(':', (string) stream_socket_get_name($server, false))[1];
+    config(['broadcasting.default' => 'reverb', 'broadcasting.connections.reverb.options.host' => '127.0.0.1', 'broadcasting.connections.reverb.options.port' => $port]);
+    $this->getJson('/api/health')->assertOk()->assertJsonPath('checks.tempo_real', 'ok');
+
+    fclose($server);
+    $this->getJson('/api/health')->assertOk()->assertJsonPath('status', 'ok')->assertJsonPath('checks.tempo_real', 'fora');
+});

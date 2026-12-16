@@ -15,6 +15,8 @@ use Throwable;
  * - filas: idade do job mais antigo pendente (sem os agendados) acima de ane.health.queue_lag_s → `atrasada`.
  * - scheduler: último batimento mais velho que ane.health.scheduler_stale_s → `parado`; sem batimento ainda → `desconhecido`
  *   (não degrada: acontece no primeiro minuto depois de subir).
+ * - tempo_real (só com BROADCAST_CONNECTION=reverb): Reverb fora → `fora`. Informativo, não degrada: sem ele o painel
+ *   perde só a atualização ao vivo e os turnos seguem.
  */
 final class HealthController
 {
@@ -30,9 +32,14 @@ final class HealthController
             $checks['scheduler'] = $this->check(fn () => $this->scheduler());
         }
 
+        $blocking = $checks;
+        if (config('broadcasting.default') === 'reverb') {
+            $checks['tempo_real'] = $this->reverb();
+        }
+
         $status = match (true) {
             $checks['postgres'] !== 'ok' => 'down',
-            count(array_diff($checks, ['ok', 'desconhecido'])) > 0 => 'degraded',
+            count(array_diff($blocking, ['ok', 'desconhecido'])) > 0 => 'degraded',
             default => 'ok',
         };
 
@@ -64,6 +71,20 @@ final class HealthController
         }
 
         return now()->getTimestamp() - $last > (int) config('ane.health.scheduler_stale_s') ? 'parado' : 'ok';
+    }
+
+    private function reverb(): string
+    {
+        $host = (string) config('broadcasting.connections.reverb.options.host');
+        $port = (int) config('broadcasting.connections.reverb.options.port');
+        $socket = $host !== '' ? @fsockopen($host, $port, $code, $message, 1) : false;
+        if (is_resource($socket)) {
+            fclose($socket);
+
+            return 'ok';
+        }
+
+        return 'fora';
     }
 
     /** @param callable(): (string|mixed) $probe */

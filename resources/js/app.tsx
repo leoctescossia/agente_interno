@@ -1,8 +1,5 @@
 import '../css/app.css';
 import { createInertiaApp } from '@inertiajs/react';
-import { setupEcho } from '@/lib/echo';
-
-setupEcho();
 
 createInertiaApp({
     title: (title) => (title ? `${title} · Ane` : 'Ane'),

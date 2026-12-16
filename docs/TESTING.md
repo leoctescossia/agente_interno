@@ -28,6 +28,8 @@ Provedores falsos (`FakeChatDriver`) no lugar dos modelos; o resto é real (Post
 | Modelo de contingência do agente; saída `erro` até um agente de contingência; validador com reescrita e resposta padrão | `AgentEngineTest` |
 | Condição por dados, transformar (mensagem fixa, etapa); nó Mídia aplicando campos do documento sem expor valores no resumo | `AgentEngineTest` |
 | Grafo inválido não publica; prompts marcados como desatualizados quando a vizinhança muda; transmissão ao vivo nos canais privados | `AgentEngineTest` |
+| **Ponta a ponta** com os drivers reais de OpenAI, OpenRouter e Anthropic (só o HTTP simulado): `POST /messages` → Recepção passa a vez → Especialista consulta o Analista → resposta → callback assinado com as três mensagens → `GET /conversations` com etapa, responsável e versão → turno seguinte retoma no responsável → execução e custos no painel; custo por provedor (catálogo e informado pelo OpenRouter) | `EndToEnd/MultiAgentPlatformTest` |
+| Reverb fora: o turno conclui, a transmissão é abandonada na primeira falha e os eventos ficam gravados | `MultiAgentPlatformTest` |
 | Telas Fluxos e Execuções: criar, autosave com problemas, publicar/ativar/restaurar/arquivar, perfis; lista e detalhe da execução (passos, eventos, mensagens do cliente), filtros, reexecução em teste, isolamento por tenant | `Ai/WorkflowsPanelTest` |
 | Turnos: debounce, mensagens durante o processamento, `superseded`, falhas com backoff e desistência sem resposta | `Turn/TurnLifecycleTest` |
 
@@ -92,9 +94,9 @@ Testes HTTP com asserções do Inertia (`assertInertia`) em `/painel/{slug}`; `t
 | Caso | Onde |
 |---|---|
 | Mídia no S3 real (SeaweedFS do compose): ingestão, análise, arquivo sem EXIF, pré-visualização; `ane:media:move-disk` local → S3 (idempotente) e expurgo no S3 | `Storage/S3MediaTest` — só com `ANE_TEST_S3_ENDPOINT=http://127.0.0.1:58333` e `podman compose up -d s3` |
-| Health com fila atrasada e scheduler parado | `Api/AuthAndHealthTest` |
+| Health com fila atrasada e scheduler parado; Reverb informativo (`tempo_real`), sem degradar | `Api/AuthAndHealthTest` |
 | Máscara de dados pessoais nos logs e no Sentry | `Unit/Logging/MaskPiiProcessorTest` |
-| `ane:check-production` (falhas, configuração completa, disco que devolve conteúdo diferente) | `CheckProductionTest` |
+| `ane:check-production` (falhas, configuração completa, disco que devolve conteúdo diferente, tempo real, tenant pronto para responder) | `CheckProductionTest` |
 | Cabeçalhos de segurança, acesso ao Horizon, proxies confiáveis | `HardeningTest` |
 
 A imagem de produção foi verificada subindo `compose.prod.yaml` (migrations, health, painel com cookies seguros, estáticos pelo nginx, turno processado pelo Horizon, logs sem telefone) e o backup com `scripts/pg-backup.sh` + `scripts/pg-restore-check.sh`.

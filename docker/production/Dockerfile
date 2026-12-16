@@ -1,5 +1,5 @@
 # Imagem de PRODUÇÃO do Núcleo Ane (D-91).
-#   podman build -f docker/production/Dockerfile --target app -t ane-app .   → php-fpm (API, painel, Horizon, scheduler)
+#   podman build -f docker/production/Dockerfile --target app -t ane-app .   → php-fpm (API, painel, Horizon, scheduler, Reverb)
 #   podman build -f docker/production/Dockerfile --target web -t ane-web .   → nginx (estáticos + proxy para o php-fpm)
 
 # ---------- base: PHP com as extensões e ferramentas de mídia ----------
@@ -17,6 +17,16 @@ COPY docker/production/php-production.ini /usr/local/etc/php/conf.d/zz-ane-produ
 COPY docker/production/www.conf /usr/local/etc/php-fpm.d/zz-ane.conf
 WORKDIR /var/www/html
 
+# ---------- assets: painel React compilado (Vite) ----------
+# A configuração de tempo real não entra no build: vai ao navegador em tempo de execução (props `realtime`).
+FROM docker.io/library/node:22-bookworm-slim AS assets
+WORKDIR /build
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY vite.config.js tsconfig.json ./
+COPY resources ./resources
+RUN npm run build
+
 # ---------- vendor: dependências sem as de desenvolvimento ----------
 FROM base AS vendor
 COPY --from=docker.io/library/composer:2 /usr/bin/composer /usr/bin/composer
@@ -24,9 +34,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends git unzip && rm
 COPY composer.json composer.lock ./
 RUN composer install --no-dev --no-scripts --no-autoloader --no-interaction --prefer-dist
 COPY . .
+COPY --from=assets /build/public/build ./public/build
 RUN composer dump-autoload --optimize --classmap-authoritative --no-dev \
     && php artisan package:discover --ansi \
-    && php artisan filament:assets \
     && rm -f bootstrap/cache/config.php bootstrap/cache/routes-*.php
 
 # ---------- app: php-fpm, usuário sem privilégios ----------

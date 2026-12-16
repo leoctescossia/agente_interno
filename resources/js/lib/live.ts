@@ -1,5 +1,7 @@
-import { echo, echoIsConfigured } from '@laravel/echo-react';
+import { usePage } from '@inertiajs/react';
+import { echo } from '@laravel/echo-react';
 import { useEffect, useRef } from 'react';
+import { ensureEcho } from '@/lib/echo';
 
 export interface ExecutionEventMessage {
     execution_id: string;
@@ -13,11 +15,12 @@ export interface ExecutionEventMessage {
  * a tela continua funcionando com o que foi gravado.
  */
 export function useExecutionChannel(channel: string | null, onEvent: (e: ExecutionEventMessage) => void): void {
+    const { realtime } = usePage().props;
     const handler = useRef(onEvent);
     handler.current = onEvent;
 
     useEffect(() => {
-        if (!channel || !echoIsConfigured()) return;
+        if (!channel || !ensureEcho(realtime)) return;
         const instance = echo();
         const listener = (e: ExecutionEventMessage) => handler.current(e);
         instance.private(channel).listen('.execution.updated', listener);
@@ -25,5 +28,5 @@ export function useExecutionChannel(channel: string | null, onEvent: (e: Executi
             instance.private(channel).stopListening('.execution.updated', listener);
             instance.leave(channel);
         };
-    }, [channel]);
+    }, [channel, realtime]);
 }

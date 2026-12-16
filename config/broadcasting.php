@@ -41,8 +41,10 @@ return [
                 'scheme' => env('REVERB_SCHEME', 'https'),
                 'useTLS' => env('REVERB_SCHEME', 'https') === 'https',
             ],
+            // Reverb fora não pode atrasar o turno: conexão e envio curtos (o ExecutionRecorder desiste na 1ª falha).
             'client_options' => [
-                // Guzzle client options: https://docs.guzzlephp.org/en/stable/request-options.html
+                'connect_timeout' => (float) env('REVERB_CLIENT_CONNECT_TIMEOUT', 1),
+                'timeout' => (float) env('REVERB_CLIENT_TIMEOUT', 2),
             ],
         ],
 

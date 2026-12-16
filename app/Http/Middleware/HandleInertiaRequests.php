@@ -43,11 +43,34 @@ class HandleInertiaRequests extends Middleware
 
                 return $tenant instanceof Tenant ? ['slug' => $tenant->slug, 'name' => $tenant->name] : null;
             },
+            'realtime' => fn () => $this->realtime($request),
             'flash' => [
                 'status' => fn () => $request->session()->get('status'),
                 'error' => fn () => $request->session()->get('error'),
                 'result' => fn () => $request->session()->get('result'),
             ],
+        ];
+    }
+
+    /**
+     * Onde o navegador conecta no Reverb. Por padrão, a mesma origem do painel (o nginx de produção
+     * encaminha /app e /apps para o Reverb); em desenvolvimento, ANE_REVERB_PUBLIC_PORT aponta para o reverb:start.
+     *
+     * @return array{key: string, host: string, port: int, scheme: string}|null
+     */
+    private function realtime(Request $request): ?array
+    {
+        $key = (string) config('broadcasting.connections.reverb.key');
+        if (config('broadcasting.default') !== 'reverb' || $key === '' || ! $request->user() instanceof User) {
+            return null;
+        }
+        $public = (array) config('ane.panel.realtime');
+
+        return [
+            'key' => $key,
+            'host' => (string) ($public['host'] ?? null ?: $request->getHost()),
+            'port' => (int) ($public['port'] ?? null ?: $request->getPort()),
+            'scheme' => (string) ($public['scheme'] ?? null ?: $request->getScheme()),
         ];
     }
 }

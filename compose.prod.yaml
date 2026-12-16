@@ -41,6 +41,7 @@ services:
     ports: ["8080:8080"]   # atrás do balanceador com TLS
     depends_on:
       app: { condition: service_healthy }
+      reverb: { condition: service_started }
 
   horizon:
     <<: *app
@@ -50,6 +51,17 @@ services:
   scheduler:
     <<: *app
     command: ["php", "artisan", "schedule:work"]
+
+  # Tempo real do painel (execuções ao vivo). O nginx (`web`) encaminha o WebSocket (/app) para cá; o navegador
+  # conecta na mesma origem do painel. O app publica em REVERB_HOST=reverb, REVERB_PORT=8081, REVERB_SCHEME=http.
+  reverb:
+    <<: *app
+    command: ["php", "artisan", "reverb:start", "--host=0.0.0.0", "--port=8081"]
+    healthcheck:
+      test: ["CMD-SHELL", "php -r 'exit(@fsockopen(\"127.0.0.1\", 8081) ? 0 : 1);'"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
 
   postgres:
     image: docker.io/pgvector/pgvector:pg17

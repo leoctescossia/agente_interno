@@ -1,17 +1,30 @@
-import { configureEcho } from '@laravel/echo-react';
+import { configureEcho, echoIsConfigured } from '@laravel/echo-react';
 
-/** Tempo real (Reverb): execuções ao vivo no painel (docs/AGENTES.md §9). */
-export function setupEcho(): void {
-    const key = import.meta.env.VITE_REVERB_APP_KEY as string | undefined;
-    if (!key) return;
+/** Configuração de tempo real enviada pelo servidor (props compartilhadas `realtime`); null = sem Reverb. */
+export interface RealtimeConfig {
+    key: string;
+    host: string;
+    port: number;
+    scheme: 'http' | 'https';
+}
+
+/**
+ * Tempo real (Reverb): execuções ao vivo no painel (docs/AGENTES.md §9).
+ * A configuração vem do servidor em tempo de execução, então a mesma imagem serve qualquer domínio.
+ */
+export function ensureEcho(config: RealtimeConfig | null): boolean {
+    if (echoIsConfigured()) return true;
+    if (!config) return false;
 
     configureEcho({
         broadcaster: 'reverb',
-        key,
-        wsHost: import.meta.env.VITE_REVERB_HOST as string,
-        wsPort: Number(import.meta.env.VITE_REVERB_PORT ?? 80),
-        wssPort: Number(import.meta.env.VITE_REVERB_PORT ?? 443),
-        forceTLS: (import.meta.env.VITE_REVERB_SCHEME ?? 'https') === 'https',
+        key: config.key,
+        wsHost: config.host,
+        wsPort: config.port,
+        wssPort: config.port,
+        forceTLS: config.scheme === 'https',
         enabledTransports: ['ws', 'wss'],
     });
+
+    return true;
 }

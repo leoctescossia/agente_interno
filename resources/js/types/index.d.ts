@@ -1,3 +1,5 @@
+import type { RealtimeConfig } from '@/lib/echo';
+
 export type Role = 'admin' | 'operador' | 'leitura';
 
 export interface AuthUser {
@@ -23,6 +25,7 @@ export interface SharedProps {
     tenant: TenantRef | null;
     flash: { status: string | null; error: string | null; result: Record<string, unknown> | null };
     errors: Record<string, string>;
+    realtime: RealtimeConfig | null;
     [key: string]: unknown;
 }
 

@@ -10,7 +10,6 @@ storage/framework/sessions/*
 storage/framework/views/*
 storage/framework/testing
 storage/logs/*
-public/css/filament
-public/js/filament
-public/fonts/filament
+public/build
+public/hot
 tests/Fixtures/media
