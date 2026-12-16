@@ -114,7 +114,7 @@ final class MessageIngestor
 
         $conversation->last_seq++;
         $conversation->last_inbound_at = $now;
-        if ($author === 'cliente' && $conversation->status === ConversationStatus::AguardandoCliente) {
+        if ($author === 'cliente' && in_array($conversation->status, [ConversationStatus::AguardandoCliente, ConversationStatus::Encerrada], true)) {
             $conversation->status = ConversationStatus::EmAndamento;
         }
         $conversation->save();
@@ -142,8 +142,8 @@ final class MessageIngestor
             }
         });
 
-        // Mensagem de atendente, ou cliente falando com humano: só histórico, o bot não responde.
-        if ($author !== 'cliente' || $conversation->status === ConversationStatus::Humano) {
+        // Mensagem que não é do cliente (ex.: enviada por outro sistema): só histórico, os agentes não respondem.
+        if ($author !== 'cliente') {
             $message->update(['status' => MessageStatus::NoReply]);
 
             return new IngestResult($message, created: true);

@@ -31,7 +31,8 @@ use Illuminate\Support\Carbon;
  * @property array<string, mixed>|null $decision
  * @property array<string, mixed>|null $interpretation
  * @property array<string, mixed>|null $parameters_snapshot
- * @property string|null $flow_version_id
+ * @property string|null $flow_version_id legado (motor YAML)
+ * @property string|null $workflow_version_id
  * @property string|null $error
  * @property int|null $latency_ms
  * @property int $cost_micros
@@ -49,7 +50,7 @@ class Turn extends DomainModel
     protected $fillable = [
         'tenant_id', 'conversation_id', 'status', 'input_from_seq', 'input_to_seq', 'first_message_at', 'last_message_at',
         'debounce_deadline', 'not_before', 'supersede_count', 'superseded_by', 'attempts', 'failures', 'started_at',
-        'finished_at', 'decision', 'interpretation', 'parameters_snapshot', 'flow_version_id', 'cost_micros', 'error', 'latency_ms', 'shadow', 'dry_run', 'dry_run_of', 'dry_run_by',
+        'finished_at', 'decision', 'interpretation', 'parameters_snapshot', 'flow_version_id', 'workflow_version_id', 'cost_micros', 'error', 'latency_ms', 'shadow', 'dry_run', 'dry_run_of', 'dry_run_by',
     ];
 
     protected $attributes = ['supersede_count' => 0, 'attempts' => 0, 'failures' => 0, 'shadow' => false, 'dry_run' => false];

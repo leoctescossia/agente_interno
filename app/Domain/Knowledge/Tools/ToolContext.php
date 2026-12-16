@@ -2,8 +2,8 @@
 
 namespace App\Domain\Knowledge\Tools;
 
-use App\Domain\Flow\ParameterSnapshot;
 use App\Domain\Llm\LlmCallContext;
+use App\Domain\Support\Parameters\ParameterSnapshot;
 
 /** Contexto de execução das ferramentas num turno (conta as chamadas para o limite por turno). */
 final class ToolContext

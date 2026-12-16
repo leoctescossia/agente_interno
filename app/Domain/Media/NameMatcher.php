@@ -2,7 +2,7 @@
 
 namespace App\Domain\Media;
 
-use App\Domain\Flow\ParameterSnapshot;
+use App\Domain\Support\Parameters\ParameterSnapshot;
 
 /**
  * Conferência de nomes (§8.5): normaliza (minúsculas, sem acento, sem de/da/do/das/dos/e),

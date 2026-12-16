@@ -35,7 +35,7 @@ it('cada página do painel abre para o admin', function () {
     $this->actingAs(Panel::user(Role::Admin));
     $conversation = $this->asTenant($this->tenant, fn () => Conversation::create(['conversation_key' => 'conta1:1', 'api_client_id' => $this->client->id]));
 
-    foreach (['', '/conversations', '/conversations/'.$conversation->id, '/deliveries', '/flows', '/templates', '/parameters',
+    foreach (['', '/conversations', '/conversations/'.$conversation->id, '/deliveries',
         '/knowledge', '/simulator', '/users', '/audit-logs'] as $path) {
         $this->get('/admin/empresa-a'.$path)->assertOk();
     }

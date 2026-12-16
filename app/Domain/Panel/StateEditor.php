@@ -2,9 +2,11 @@
 
 namespace App\Domain\Panel;
 
+use App\Domain\Ai\Workflows\Graph;
+use App\Domain\Ai\Workflows\Models\WorkflowVersion;
+use App\Domain\Ai\Workflows\WorkflowRepository;
 use App\Domain\Conversation\Models\Conversation;
-use App\Domain\Flow\CompiledFlow;
-use App\Domain\Flow\Models\FlowVersion;
+use App\Domain\Conversation\Models\Turn;
 use App\Domain\Memory\FieldValidator;
 use App\Domain\Memory\FieldValue;
 use App\Domain\Memory\Fonte;
@@ -27,21 +29,27 @@ final class StateEditor
         private readonly StateRepository $states,
         private readonly FieldValidator $validator,
         private readonly AuditLogger $audit,
+        private readonly WorkflowRepository $workflows,
     ) {}
 
-    public function flowFor(Conversation $conversation): ?CompiledFlow
+    /** Grafo que atendeu o último turno da conversa (ou o do fluxo ativo). */
+    public function graphFor(Conversation $conversation): ?Graph
     {
-        $state = $this->states->load($conversation);
-        $versionId = $state->flowVersionId ?? $conversation->flow_version_id;
+        $versionId = Turn::query()->where('conversation_id', $conversation->id)->whereNotNull('workflow_version_id')
+            ->where('dry_run', false)->orderByDesc('created_at')->value('workflow_version_id');
+        $version = is_string($versionId) ? WorkflowVersion::query()->find($versionId) : $this->workflows->activeVersion();
 
-        return $versionId !== null ? FlowVersion::query()->find($versionId)?->flow() : null;
+        return $version?->toGraph();
     }
 
     /** @throws InvalidArgumentException valor inválido, campo ou etapa inexistente, ou conflito */
     public function setField(Conversation $conversation, string $campo, mixed $raw, Fonte $fonte, string $reason, User $user): void
     {
-        $flow = $this->flowFor($conversation) ?? throw new InvalidArgumentException('Conversa sem versão de fluxo.');
-        $definition = $flow->fields()[$campo] ?? throw new InvalidArgumentException("Campo `$campo` não existe no fluxo.");
+        $graph = $this->graphFor($conversation) ?? throw new InvalidArgumentException('Nenhum fluxo publicado.');
+        if ($graph->field($campo) === null) {
+            throw new InvalidArgumentException("Campo `$campo` não existe no fluxo.");
+        }
+        $definition = $graph->fieldDefinition($campo);
 
         $result = $this->validator->validate($definition, self::coerce($definition, $raw));
         if (! $result['ok']) {
@@ -63,17 +71,17 @@ final class StateEditor
         });
     }
 
-    /** Move a conversa para outra etapa. A última pergunta é limpa: ela pertencia à etapa anterior. */
+    /** Move a conversa para outra etapa (os agentes seguem a partir dela). */
     public function setStep(Conversation $conversation, string $etapa, string $reason, User $user): void
     {
-        $flow = $this->flowFor($conversation) ?? throw new InvalidArgumentException('Conversa sem versão de fluxo.');
-        if (! $flow->hasStep($etapa)) {
+        $graph = $this->graphFor($conversation) ?? throw new InvalidArgumentException('Nenhum fluxo publicado.');
+        if ($graph->stage($etapa) === null) {
             throw new InvalidArgumentException("Etapa `$etapa` não existe no fluxo.");
         }
 
         $this->mutate($conversation, $reason, $user, function (StateWorkspace $ws) use ($etapa, $reason) {
             $ws->setCore('etapa', $etapa, 'painel', $reason);
-            $ws->setCore('ultima_pergunta', null, 'painel', $reason);
+            $ws->setCore('motivo_etapa', 'definida no painel: '.$reason, 'painel', $reason);
         });
     }
 
@@ -98,8 +106,7 @@ final class StateEditor
             }
 
             $actor = AuditLogger::actor($user);
-            $flowVersionId = $before->flowVersionId ?? $conversation->flow_version_id;
-            if (! $this->states->apply($conversation, new StateChange($ws->state(), $mutations, $before->version, $flowVersionId), null, $actor)) {
+            if (! $this->states->apply($conversation, new StateChange($ws->state(), $mutations, $before->version, $before->flowVersionId), null, $actor)) {
                 throw new InvalidArgumentException('O estado mudou enquanto você editava. Recarregue e tente de novo.');
             }
 

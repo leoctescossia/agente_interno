@@ -1,6 +1,6 @@
 # Núcleo de IA da Ane — Arquitetura (Fase 0)
 
-> Status: **proposta, aguardando aprovação.** Nenhum código foi escrito.
+> Status: documento histórico da Fase 0. **O motor de fluxo YAML, o interpretador, o Responder e o handoff humano descritos aqui foram substituídos pela plataforma de agentes** (fase D): veja [`AGENTES.md`](AGENTES.md). Ingestão, turnos, outbox, memória, mídia e conhecimento continuam valendo.
 > Documentos irmãos: [`RESPOSTAS_E_ANALISES.md`](RESPOSTAS_E_ANALISES.md) (detalhe da geração de respostas e das etapas da análise de mídia, **foco atual**), [`DECISIONS.md`](DECISIONS.md) (decisões e perguntas em aberto) e [`openapi.yaml`](openapi.yaml) (contrato da API).
 > Referência: `ane-nucleo-ia-prompt-v2.md` (as seções citadas como §N são desse documento).
 

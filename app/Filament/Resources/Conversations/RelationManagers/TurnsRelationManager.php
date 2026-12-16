@@ -2,11 +2,9 @@
 
 namespace App\Filament\Resources\Conversations\RelationManagers;
 
+use App\Domain\Ai\Workflows\Models\WorkflowVersion;
 use App\Domain\Conversation\Enums\TurnStatus;
-use App\Domain\Conversation\Models\Conversation;
 use App\Domain\Conversation\Models\Turn;
-use App\Domain\Flow\Models\FlowDefinition;
-use App\Domain\Flow\Models\FlowVersion;
 use App\Domain\Panel\DryRunner;
 use App\Domain\Panel\PanelFormat;
 use App\Filament\Support\PanelUser;
@@ -69,33 +67,23 @@ class TurnsRelationManager extends RelationManager
                 Action::make('dryRun')->label('Dry-run')->icon(Heroicon::OutlinedBeaker)->color('info')
                     ->visible(fn (Turn $record) => ! $record->dry_run && $record->status === TurnStatus::Committed && PanelUser::get()->canOperate())
                     ->modalDescription('Reexecuta o turno com as mesmas mensagens contra o estado ATUAL da conversa e a versão de fluxo escolhida, com prompts e parâmetros atuais. Nada é gravado no estado nem entregue; as chamadas ao modelo são reais e têm custo.')
-                    ->schema(fn () => [
-                        Select::make('flow_version_id')->label('Versão do fluxo')->options($this->versionOptions())
-                            ->default($this->conversation()->flow_version_id)->required(),
+                    ->schema(fn (Turn $record) => [
+                        Select::make('workflow_version_id')->label('Versão do fluxo')->options($this->versionOptions())
+                            ->default($record->workflow_version_id ?? null)->required(),
                     ])
                     ->action(function (Turn $record, array $data, DryRunner $runner) {
-                        $runner->start($record, FlowVersion::query()->whereKey($data['flow_version_id'])->firstOrFail(), PanelUser::get());
+                        $runner->start($record, WorkflowVersion::query()->with('workflow')->whereKey($data['workflow_version_id'])->firstOrFail(), PanelUser::get());
                         Notification::make()->info()->title('Dry-run iniciado')->body('O resultado aparece nesta lista em alguns segundos.')->send();
                     }),
             ]);
-    }
-
-    private function conversation(): Conversation
-    {
-        $owner = $this->getOwnerRecord();
-        assert($owner instanceof Conversation);
-
-        return $owner;
     }
 
     /** @return array<string, string> */
     private function versionOptions(): array
     {
         $options = [];
-        foreach (FlowDefinition::query()->get() as $definition) {
-            foreach (FlowVersion::query()->where('flow_definition_id', $definition->id)->orderByDesc('number')->get() as $version) {
-                $options[$version->id] = $version->label().' ('.$version->status.')';
-            }
+        foreach (WorkflowVersion::query()->with('workflow')->orderByDesc('created_at')->limit(50)->get() as $version) {
+            $options[$version->id] = $version->label();
         }
 
         return $options;

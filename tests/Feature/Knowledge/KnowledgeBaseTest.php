@@ -1,6 +1,5 @@
 <?php
 
-use App\Domain\Flow\ParameterSnapshot;
 use App\Domain\Knowledge\KnowledgeBase;
 use App\Domain\Knowledge\KnowledgeIndexer;
 use App\Domain\Knowledge\Models\KnowledgeDocumentVersion;
@@ -11,6 +10,7 @@ use App\Domain\Knowledge\Tools\ToolRunner;
 use App\Domain\Llm\LlmException;
 use App\Domain\Llm\Models\LlmCall;
 use App\Domain\Llm\Models\ModelPrice;
+use App\Domain\Support\Parameters\ParameterSnapshot;
 use App\Domain\Tenancy\TenantContext;
 use App\Jobs\IndexKnowledgeVersionJob;
 use Illuminate\Support\Facades\DB;
@@ -28,7 +28,7 @@ beforeEach(function () {
 
         return $approve ? app(KnowledgeBase::class)->approve($version->fresh(), 'ana') : $version->fresh();
     }, $tenant);
-    $this->params = fn (array $over = []) => new ParameterSnapshot([...config('ane.flow.core_parameters'), 'conhecimento.limiar_similaridade' => 0.3, ...$over]);
+    $this->params = fn (array $over = []) => new ParameterSnapshot([...config('ane.parameters'), 'conhecimento.limiar_similaridade' => 0.3, ...$over]);
     $this->search = fn (string $q, array $over = [], $tenant = null) => ($this->as)(fn () => app(ToolRunner::class)->run(KnowledgeSearchTool::NAME, ['consulta' => $q], new ToolContext(($this->params)($over))), $tenant);
 
     $this->faq = "# Pagamento\n\nO pagamento da mensalidade pode ser feito por boleto bancário ou Pix até o dia do vencimento.\n\n# Cancelamento\n\nO cancelamento pode ser pedido a qualquer momento pelo atendimento, sem multa.";

@@ -2,13 +2,11 @@
 
 namespace App\Filament\Resources\Conversations\Pages;
 
+use App\Domain\Ai\Workflows\Graph;
 use App\Domain\Conversation\Enums\ConversationStatus;
-use App\Domain\Conversation\Exceptions\InvalidConversationTransition;
-use App\Domain\Conversation\HandoffService;
 use App\Domain\Conversation\Models\Conversation;
 use App\Domain\Conversation\Models\Message;
 use App\Domain\Conversation\Models\MessageAttachment;
-use App\Domain\Flow\Models\FlowVersion;
 use App\Domain\Memory\ConversationState;
 use App\Domain\Memory\Fonte;
 use App\Domain\Memory\StateRepository;
@@ -24,7 +22,6 @@ use Filament\Actions\ActionGroup;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
-use Filament\Forms\Components\Toggle;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ViewRecord;
@@ -60,7 +57,7 @@ class ViewConversation extends ViewRecord
                     ->formatStateUsing(fn (ConversationStatus $state) => $state->value)
                     ->color(fn (ConversationStatus $state) => ConversationResource::statusColor($state)),
                 TextEntry::make('etapa')->state(fn () => $this->state()->etapa() ?? '—'),
-                TextEntry::make('fluxo')->label('Versão do fluxo')->state(fn () => $this->flowVersion()?->label() ?? '—'),
+                TextEntry::make('fluxo')->label('Agente responsável')->state(fn () => $this->state()->core['agente_responsavel'] ?? '—'),
                 TextEntry::make('cost_total_micros')->label('Custo total')->formatStateUsing(fn (?int $state) => PanelFormat::cost($state)),
                 TextEntry::make('last_inbound_at')->label('Última mensagem do cliente')->dateTime('d/m/Y H:i:s')->placeholder('—'),
                 TextEntry::make('last_outbound_at')->label('Última resposta')->dateTime('d/m/Y H:i:s')->placeholder('—'),
@@ -88,8 +85,6 @@ class ViewConversation extends ViewRecord
                 $this->setStepAction(),
             ])->label('Editar estado')->icon(Heroicon::OutlinedPencilSquare)->button()
                 ->visible(fn () => PanelUser::get()->canOperate()),
-            $this->handoffAction(),
-            $this->resumeAction(),
         ];
     }
 
@@ -161,47 +156,6 @@ class ViewConversation extends ViewRecord
             ));
     }
 
-    private function handoffAction(): Action
-    {
-        return Action::make('handoff')
-            ->label('Transferir para humano')
-            ->icon(Heroicon::OutlinedUser)
-            ->color('warning')
-            ->visible(fn () => PanelUser::get()->canOperate() && ! in_array($this->record->status, [ConversationStatus::Humano, ConversationStatus::Encerrada], true))
-            ->schema([Textarea::make('reason')->label('Motivo')->required()->maxLength(200)])
-            ->action(function (array $data, HandoffService $handoffs, AuditLogger $audit) {
-                try {
-                    $handoffs->handoff($this->record, $data['reason'], PanelUser::get()->email, HandoffService::SOURCE_PANEL);
-                } catch (InvalidConversationTransition $e) {
-                    Notification::make()->danger()->title($e->getMessage())->send();
-
-                    return;
-                }
-                $audit->log(AuditLogger::HANDOFF, $this->record, null, null, $data['reason']);
-                $this->record->refresh();
-                Notification::make()->success()->title('Conversa com atendente humano: o bot silenciou.')->send();
-            });
-    }
-
-    private function resumeAction(): Action
-    {
-        return Action::make('resume')
-            ->label('Devolver ao bot')
-            ->icon(Heroicon::OutlinedCpuChip)
-            ->color('success')
-            ->visible(fn () => PanelUser::get()->canOperate() && $this->record->status === ConversationStatus::Humano)
-            ->schema([
-                Toggle::make('reply_now')->label('Responder agora às mensagens recebidas durante o atendimento humano'),
-                Textarea::make('reason')->label('Motivo')->required()->maxLength(200),
-            ])
-            ->action(function (array $data, HandoffService $handoffs, AuditLogger $audit) {
-                $handoffs->resume($this->record, (bool) $data['reply_now'], $data['reason'], HandoffService::SOURCE_PANEL);
-                $audit->log(AuditLogger::RESUME, $this->record, null, ['reply_now' => (bool) $data['reply_now']], $data['reason']);
-                $this->record->refresh();
-                Notification::make()->success()->title('Conversa devolvida ao bot.')->send();
-            });
-    }
-
     /** @param callable(): void $edit */
     private function runEdit(callable $edit): void
     {
@@ -223,17 +177,26 @@ class ViewConversation extends ViewRecord
         return $this->cachedState ??= app(StateRepository::class)->load($this->record);
     }
 
-    private function flowVersion(): ?FlowVersion
+    private function graph(): ?Graph
     {
-        $id = $this->state()->flowVersionId ?? $this->record->flow_version_id;
+        return app(StateEditor::class)->graphFor($this->record);
+    }
 
-        return $id !== null ? FlowVersion::query()->find($id) : null;
+    /** @return array<string, array<string, mixed>> definições no formato antigo (`description`, `x-pii`) */
+    private function fieldDefinitions(): array
+    {
+        $out = [];
+        foreach ($this->graph()?->fields() ?? [] as $field) {
+            $out[$field['key']] = ['description' => $field['label'], 'x-pii' => $field['pii']];
+        }
+
+        return $out;
     }
 
     /** @return array<string, string> */
     private function fieldOptions(): array
     {
-        $fields = $this->flowVersion()?->flow()->fields() ?? [];
+        $fields = $this->fieldDefinitions();
         $options = [];
         foreach ($fields as $campo => $definition) {
             $options[$campo] = $campo.(isset($definition['description']) ? ' — '.$definition['description'] : '');
@@ -246,8 +209,8 @@ class ViewConversation extends ViewRecord
     private function stepOptions(): array
     {
         $options = [];
-        foreach ($this->flowVersion()?->flow()->stepTitles() ?? [] as $id => $title) {
-            $options[$id] = $title !== '' ? "$id — $title" : $id;
+        foreach ($this->graph()?->stages() ?? [] as $stage) {
+            $options[$stage['key']] = "{$stage['key']} — {$stage['label']}";
         }
 
         return $options;
@@ -257,7 +220,7 @@ class ViewConversation extends ViewRecord
     private function stateView(): array
     {
         $state = $this->state();
-        $fields = $this->flowVersion()?->flow()->fields() ?? [];
+        $fields = $this->fieldDefinitions();
         $rows = [];
         foreach ($state->dados as $campo => $envelope) {
             $pii = PiiMasker::isPii($fields, $campo);

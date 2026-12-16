@@ -2,9 +2,9 @@
 
 namespace App\Console\Commands;
 
-use App\Domain\Flow\ParameterSnapshot;
 use App\Domain\Knowledge\KnowledgeRetriever;
 use App\Domain\Llm\LlmCallContext;
+use App\Domain\Support\Parameters\ParameterSnapshot;
 use App\Domain\Tenancy\Models\Tenant;
 use App\Domain\Tenancy\TenantContext;
 use Illuminate\Console\Attributes\Description;
@@ -18,7 +18,7 @@ final class KnowledgeSearch extends Command
     public function handle(TenantContext $tenants, KnowledgeRetriever $retriever): int
     {
         $tenant = Tenant::query()->where('slug', (string) $this->argument('tenant'))->firstOrFail();
-        $defaults = new ParameterSnapshot(config('ane.flow.core_parameters'));
+        $defaults = ParameterSnapshot::defaults();
 
         $results = $tenants->runAs($tenant, fn () => $retriever->search(
             (string) $this->argument('query'),

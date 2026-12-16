@@ -153,60 +153,44 @@ return [
         'max_document_chars' => 400_000,
     ],
 
-    'flow' => [
-        // Parâmetros do NÚCLEO com valor inicial. O fluxo pode declarar outros e o painel
-        // (flow_parameters) sobrescreve qualquer um, por tenant ou por fluxo.
-        'core_parameters' => [
-            'interpretacao.confianca_minima' => 0.7,
-            'fluxo.max_encadeamento' => 5,
-            'fluxo.avancar_com_duvida' => false,
-            'saida.max_mensagens' => 2,
-            'saida.delay_base_ms' => 800,
-            'saida.ms_por_caractere' => 25,
-            'saida.delay_min_ms' => 600,
-            'saida.delay_max_ms' => 4000,
-            'saida.max_caracteres' => 1000,
-            'validador.similaridade_prompt_ngram' => 8,
-            'historico.interacoes' => 30,
-            // Mídia (técnicos, calibrados com as imagens sintéticas; ajuste com dados reais)
-            'midia.classificacao_confianca_min' => 0.6,
-            'midia.campo_confianca_min' => 0.7,
-            'midia.max_passadas' => 1,
-            'midia.fator_divergencia_texto' => 0.5,
-            'qualidade.foco_min' => 40,
-            'qualidade.foco_critico' => 12,
-            'qualidade.brilho_min' => 60,
-            'qualidade.brilho_critico' => 35,
-            'qualidade.reflexo_max' => 0.12,
-            'qualidade.reflexo_critico' => 0.3,
-            'nomes.limiar_igual' => 0.97,
-            'nomes.limiar_provavelmente_igual' => 0.85,
-            // Regras de negócio SEM valor padrão (nulo = desligado): o fluxo comercial define.
-            'fatura.idade_max_meses' => null,
-            // Conhecimento e ferramentas
-            'conhecimento.k' => 4,
-            'conhecimento.limiar_similaridade' => 0.45, // calibrar com o modelo de embeddings real
-            'conhecimento.categorias' => null,          // lista de categorias consultadas; nulo = todas
-            'conhecimento.sem_base_acao' => 'responder', // responder (template sem_base) | handoff
-            'ferramentas.max_por_turno' => 3,
-        ],
-        // Tipo dos parâmetros do núcleo cujo padrão é nulo (os demais têm o tipo do padrão). Usado pelo painel.
-        'core_parameter_types' => [
-            'fatura.idade_max_meses' => 'integer',
-            'conhecimento.categorias' => 'array',
-        ],
-        // Templates que o núcleo usa por conta própria e as variáveis que ele fornece a cada um.
-        'core_templates' => [
-            'esclarecimento' => ['pergunta'],
-            'sem_base' => [],
-            'contingencia' => [],
-            'retomar_etapa' => ['pergunta'],
-            'transferindo' => [],
-            'midia_problema' => ['problema'],
-        ],
-        'required_templates' => ['esclarecimento', 'sem_base', 'contingencia'],
-        // Status que o fluxo pode definir diretamente (humano só via handoff).
-        'settable_statuses' => ['em_andamento', 'aguardando_cliente', 'encerrada'],
+    // Parâmetros de um turno (docs/AGENTES.md): padrões do núcleo; o fluxo publicado pode sobrescrever.
+    'parameters' => [
+        // Execução do grafo de agentes (proteções por turno)
+        'execucao.max_passos' => 12,
+        'execucao.max_transferencias' => 4,
+        'execucao.max_custo_micros' => 500_000,   // US$ 0,50 por turno
+        'execucao.max_segundos' => 150,
+        'agente.max_rodadas_ferramentas' => 4,    // idas e voltas de ferramentas por agente
+        'agente.tentativas_formato' => 1,         // nova tentativa quando a saída não segue o contrato
+        'historico.interacoes' => 30,
+        // Saída para o cliente
+        'saida.max_mensagens' => 3,
+        'saida.delay_base_ms' => 800,
+        'saida.ms_por_caractere' => 25,
+        'saida.delay_min_ms' => 600,
+        'saida.delay_max_ms' => 4000,
+        'saida.max_caracteres' => 1000,
+        'validador.similaridade_prompt_ngram' => 8,
+        // Mídia (técnicos, calibrados com as imagens sintéticas; ajuste com dados reais)
+        'midia.classificacao_confianca_min' => 0.6,
+        'midia.campo_confianca_min' => 0.7,
+        'midia.max_passadas' => 1,
+        'midia.fator_divergencia_texto' => 0.5,
+        'qualidade.foco_min' => 40,
+        'qualidade.foco_critico' => 12,
+        'qualidade.brilho_min' => 60,
+        'qualidade.brilho_critico' => 35,
+        'qualidade.reflexo_max' => 0.12,
+        'qualidade.reflexo_critico' => 0.3,
+        'nomes.limiar_igual' => 0.97,
+        'nomes.limiar_provavelmente_igual' => 0.85,
+        // Regras de negócio SEM valor padrão (nulo = desligado): o fluxo define.
+        'fatura.idade_max_meses' => null,
+        // Conhecimento e ferramentas
+        'conhecimento.k' => 4,
+        'conhecimento.limiar_similaridade' => 0.45, // calibrar com o modelo de embeddings real
+        'conhecimento.categorias' => null,          // lista de categorias consultadas; nulo = todas
+        'ferramentas.max_por_turno' => 8,
     ],
 
     'panel' => [

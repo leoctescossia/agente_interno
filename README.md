@@ -1,19 +1,19 @@
 # Núcleo de IA da Ane
 
-Backend multi-tenant que recebe mensagens e anexos por API, controla o fluxo da conversa e devolve as respostas por callback assinado.
+Backend multi-tenant que recebe mensagens e anexos por API, passa cada turno por uma equipe de agentes de IA configurável (grafo desenhado pelo usuário) e devolve as respostas por callback assinado.
 
 - Especificação: [`ane-nucleo-ia-prompt-v2.md`](ane-nucleo-ia-prompt-v2.md)
 - Arquitetura: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) · Respostas e mídia: [`docs/RESPOSTAS_E_ANALISES.md`](docs/RESPOSTAS_E_ANALISES.md)
-- **Em andamento:** plataforma de agentes de IA em grafo, com painel React: [`docs/AGENTES.md`](docs/AGENTES.md)
+- **Plataforma de agentes** (em andamento, fases A–D concluídas): [`docs/AGENTES.md`](docs/AGENTES.md)
 - Decisões: [`docs/DECISIONS.md`](docs/DECISIONS.md) · Contrato da API: [`docs/openapi.yaml`](docs/openapi.yaml) · Testes: [`docs/TESTING.md`](docs/TESTING.md)
 
 ## Estado atual: Fases 1 a 7 concluídas + preparação para produção (a migração do n8n foi cancelada)
 
-- **Fase 1:** tenants e chaves de API, ingestão idempotente, debounce, turnos com lock e `superseded`, commit atômico com outbox, callbacks HMAC, handoff/resume, sweepers.
+- **Fase 1:** tenants e chaves de API, ingestão idempotente, debounce, turnos com lock e `superseded`, commit atômico com outbox, callbacks HMAC, sweepers. (O handoff humano foi removido na plataforma de agentes, D-104.)
 - **Memória:** estado estruturado com envelope por campo, matriz de sobrescrita e auditoria (`state_events`).
-- **Fase 3:** motor de fluxo configurável (YAML versionado, compilado e validado), templates, parâmetros, publicação/rollback e migração de conversas. Formato em [`docs/FLUXO.md`](docs/FLUXO.md).
+- **Fases 3 e 4 (substituídas):** o motor de fluxo YAML, o interpretador e o Responder deram lugar à plataforma de agentes (fase D). O validador de saída, o histórico de N interações, os custos e o disjuntor continuam.
 
-- **Fase 4:** interpretador e Responder com LLM (OpenAI Responses API, JSON Schema estrito), validador de saída, prompts versionados, histórico de N interações, custos por chamada/turno/conversa, disjuntor e modelo de contingência.
+- **Plataforma de agentes:** provedores (OpenAI, Anthropic, OpenRouter, compatível com OpenAI) com streaming e custo; agentes versionados com prompt gerado por IA; fluxos em grafo (agentes, condição, mídia, base de conhecimento, transformar, validador, resposta final) com etapas do cliente, passagem de vez e consulta entre agentes, execuções gravadas e transmitidas ao vivo (Reverb). Painel novo em `/painel`.
 
 - **Fase 5:** análise de mídia (faturas e documentos de identidade): download seguro, tipo real, HEIC/PDF, métricas de qualidade, classificação e extração por visão com schema estrito, cruzamento com o texto do PDF, validação de CPF/CNPJ/datas, problemas padronizados, frente/verso, conferência de nomes, deduplicação e retenção.
 
@@ -23,7 +23,7 @@ Backend multi-tenant que recebe mensagens e anexos por API, controla o fluxo da 
 
 - **Produção:** mídia em S3 com criptografia no servidor (`ANE_MEDIA_DISK=media_s3`, `ane:media:move-disk`), health com filas e scheduler, dados pessoais mascarados em logs e Sentry, imagem php-fpm + nginx (`docker/production`, `compose.prod.yaml`), `ane:check-production`, backups verificados (`scripts/`), suíte de concorrência com processos reais. Guia: [`docs/OPERACAO.md`](docs/OPERACAO.md).
 
-Para responder de verdade é preciso `OPENAI_API_KEY` no `.env`, um fluxo publicado (`ane:flow:import <tenant> <arquivo> --publish`) e, para custos, o preço do modelo (`ane:llm:price`).
+Para responder de verdade: cadastre um provedor em **Provedores e modelos** (`/painel/{tenant}/provedores`), crie e publique os agentes e publique e ative um fluxo. A análise de mídia e os embeddings ainda usam `OPENAI_API_KEY` do `.env`.
 
 ## Rodando localmente
 

@@ -1,3 +1,5 @@
+> **Obsoleto (16/12/2026):** o motor de fluxo YAML foi removido na fase D da plataforma de agentes (D-95, D-103). O fluxo agora é um grafo de agentes: veja [`AGENTES.md`](AGENTES.md). Este documento fica como histórico.
+
 # Formato do fluxo (schema_version 1)
 
 Guia de referência para escrever o arquivo `flows/<nome>.yaml` que o motor executa. O schema formal está em [`resources/schemas/flow.v1.json`](../resources/schemas/flow.v1.json), e um exemplo completo (neutro, só para testes) em [`tests/Fixtures/flows/fixture_neutro.yaml`](../tests/Fixtures/flows/fixture_neutro.yaml).

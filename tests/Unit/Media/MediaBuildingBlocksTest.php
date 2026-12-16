@@ -1,11 +1,11 @@
 <?php
 
-use App\Domain\Flow\ParameterSnapshot;
 use App\Domain\Media\Fetch\SsrfGuard;
 use App\Domain\Media\FileTypeDetector;
 use App\Domain\Media\Image\MetadataStripper;
 use App\Domain\Media\NameMatcher;
 use App\Domain\Media\Validation\DocumentValidator;
+use App\Domain\Support\Parameters\ParameterSnapshot;
 use App\Domain\Support\Validators\BrDates;
 use App\Domain\Support\Validators\Cnpj;
 use Illuminate\Support\Carbon;

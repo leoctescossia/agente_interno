@@ -2,9 +2,10 @@
 
 namespace Tests\Support;
 
+use App\Domain\Ai\Workflows\Graph;
+use App\Domain\Ai\Workflows\Models\Workflow;
+use App\Domain\Ai\Workflows\Models\WorkflowVersion;
 use App\Domain\Conversation\Models\MessageAttachment;
-use App\Domain\Flow\FlowImporter;
-use App\Domain\Flow\FlowPublisher;
 use App\Domain\Media\MediaPipeline;
 use App\Domain\Media\Models\MediaAnalysis;
 use App\Domain\Tenancy\Models\Tenant;
@@ -20,10 +21,19 @@ final class MediaScenario
 {
     public function __construct(public readonly TestCase $test, public readonly Tenant $tenant, public readonly string $key) {}
 
-    public static function make(TestCase $test, array $client, ?string $yaml = null): self
+    /** @param array<string, mixed>|null $documents configuração `documentos` do nó Mídia do fluxo ativo */
+    public static function make(TestCase $test, array $client, ?array $documents = null): self
     {
         $scenario = new self($test, $client['tenant'], $client['key']);
-        $scenario->as(fn () => app(FlowPublisher::class)->publish(app(FlowImporter::class)->import($yaml ?? FlowFixture::yaml())));
+        if ($documents !== null) {
+            $scenario->as(function () use ($documents) {
+                $graph = Graph::starter();
+                $graph['nodes'][] = ['id' => 'midia', 'type' => 'midia', 'position' => ['x' => 300, 'y' => 120], 'data' => ['documentos' => $documents]];
+                $workflow = Workflow::create(['name' => 'Mídia', 'graph' => $graph]);
+                $version = WorkflowVersion::create(['workflow_id' => $workflow->id, 'version' => 1, 'graph' => $graph, 'published_by' => 'teste']);
+                $workflow->forceFill(['published_version_id' => $version->id, 'active' => true])->save();
+            });
+        }
 
         return $scenario;
     }

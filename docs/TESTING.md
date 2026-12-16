@@ -9,34 +9,26 @@ podman compose up -d postgres redis
 
 - PostgreSQL e Redis **reais** (banco `ane_test`; Redis bancos 14 e 15, limpos a cada teste). Nada de SQLite nem cache em memória.
 - Jobs são capturados (`Queue::fake`) e executados explicitamente pelos testes, para controlar o relógio (debounce) e a ordem.
-- Dublês existem só em `tests/Support`: `FakeLlmProvider` (provedor de LLM roteirizado, ligado por padrão em todos os testes), `ScriptedInterpreter` e `ScriptedTurnHandler`.
-- **Evals com o modelo real:** `ANE_RUN_EVALS=1 OPENAI_API_KEY=... ./vendor/bin/pest --testsuite=Evals` (fora da suíte padrão; custam dinheiro).
+- Dublês existem só em `tests/Support`: `FakeLlmProvider` (mídia e embeddings), `FakeChatDriver` (provedores dos agentes, com fila de respostas e registro dos pedidos), `AgentFlow` (provedor falso + agentes publicados + fluxo ativo) e `ScriptedTurnHandler`.
 - Callbacks: o destino HTTP é simulado com `Http::fake` (é o sistema do chamador, externo ao núcleo).
 - Na imagem PHP 8.4: `podman compose run --rm --no-deps -T -e DB_HOST=postgres -e DB_PORT=5432 -e REDIS_HOST=redis -e REDIS_PORT=6379 app ./vendor/bin/pest`
 
-## Cobertura dos cenários do prompt (§16) — situação após a Fase 3
+## Plataforma de agentes (fases B a D)
 
-Fluxo e memória usam o fluxo fixture neutro (`tests/Fixtures/flows/fixture_neutro.yaml`) e o `ScriptedInterpreter` (no lugar do LLM até a Fase 4).
+Provedores falsos (`FakeChatDriver`) no lugar dos modelos; o resto é real (PostgreSQL, Redis, orquestrador, outbox). Os cenários do motor YAML (§16 do prompt) saíram com ele (D-103): o comportamento da conversa agora é definido pelos agentes de cada fluxo.
 
-| # | Cenário | Situação | Onde |
-|---|---|---|---|
-| 1 | Cliente que responde normalmente | **Coberto** | `Flow/FlowEngineTest` (1), `Flow/FlowTurnEndToEndTest` |
-| 2 | Perguntas entre etapas | **Coberto** | `FlowEngineTest` (2), `FlowTurnEndToEndTest` |
-| 3 | Mudança de assunto | **Coberto** (motor). Qualidade da classificação: evals da Fase 4 | `FlowEngineTest` (3) |
-| 4 | Várias mensagens seguidas | **Coberto** | `Turn/TurnLifecycleTest` |
-| 5 | Mensagem nova durante o processamento | **Coberto** | `TurnLifecycleTest` |
-| 6 | Dado informado antes de ser pedido | **Coberto** | `FlowEngineTest` (6) |
-| 7 | Correção de dado confirmado | **Coberto** (com e sem correção explícita) | `FlowEngineTest` (7), `Unit/Memory/StateMutatorTest` |
-| 8 | Baixa confiança | **Coberto** | `FlowEngineTest` (8) |
-| 9 | Cliente que volta após horas/dias | **Coberto** (`estado.tempo_inativo`) | `FlowEngineTest` (9) |
-| 10 | Mais de 30 interações | **Coberto** (só as últimas N vão ao modelo, em ordem) | `Llm/InterpreterAndHistoryTest` |
-| 11 | Reinício do worker durante um turno | **Coberto** | `TurnLifecycleTest`, `SweepersTest` |
-| 12 | Falha do modelo, Redis, duplicada, concorrência | **Coberto** para fundação e motor (falha do interpretador não grava estado) | `TurnLifecycleTest`, `FlowTurnEndToEndTest` |
-| 13 | Isolamento entre tenants e conversas | **Coberto** | `TenantIsolationTest` |
-| 14 | Validador de saída; callback com retentativas | **Coberto** (cada regra, regeneração, contingência) | `Llm/OutputValidatorTest`, `Llm/ResponderAndTurnTest`, `CallbackDeliveryTest` |
-| 15 | Handoff e retomada | **Coberto** (API e decidido pelo fluxo) | `ConversationApiTest`, `FlowTurnEndToEndTest` |
-
-Também cobertos: matriz completa de sobrescrita, conflito de versão do estado (turno refeito), compilação (schema, referências, expressões proibidas, ciclos), versionamento (importar, publicar, rollback, migração com mapeamento) e precedência de parâmetros.
+| Caso | Onde |
+|---|---|
+| Drivers: OpenAI (Responses, streaming, raciocínio), Anthropic (SDK, pensamento adaptativo, esforço), OpenRouter e compatível (Chat Completions, ferramentas, custo informado) | `Ai/DriversTest` |
+| Gateway: custo pelo preço do modelo ou do provedor, falhas registradas, JSON por instrução, teto de saída; catálogo e tela de provedores (chave nunca vai ao navegador) | `Ai/ProvidersPanelTest` |
+| Agentes: identificador único, só modelos habilitados, geração de prompt (com etapas, vizinhos e campos do fluxo), versões imutáveis, restauração, diff, teste em chat, perfis | `Ai/AgentsPanelTest` |
+| Turno com um agente: etapa classificada, dados com fonte, notas, execução com passos e eventos, custo, prompt + contrato | `Ai/AgentEngineTest` |
+| Passagem de vez com resumo e retomada no responsável; consulta a outro agente como ferramenta | `AgentEngineTest` |
+| Saída fora do contrato (nova tentativa; persistindo, turno reagendado); ciclo de passagens; limite de custo; sem fluxo ativo | `AgentEngineTest` |
+| Modelo de contingência do agente; saída `erro` até um agente de contingência; validador com reescrita e resposta padrão | `AgentEngineTest` |
+| Condição por dados, transformar (mensagem fixa, etapa); nó Mídia aplicando campos do documento sem expor valores no resumo | `AgentEngineTest` |
+| Grafo inválido não publica; prompts marcados como desatualizados quando a vizinhança muda; transmissão ao vivo nos canais privados | `AgentEngineTest` |
+| Turnos: debounce, mensagens durante o processamento, `superseded`, falhas com backoff e desistência sem resposta | `Turn/TurnLifecycleTest` |
 
 ### Mídia (§16 do prompt) — Fase 5
 
@@ -49,17 +41,13 @@ Arquivos sintéticos gerados por `tests/Support/SyntheticMedia.php` (nenhum docu
 | PDF escaneado | `MediaPipelineTest` |
 | PDF com senha, HEIC | `MediaPipelineTest` (rodam no container; pulados sem `qpdf`/`libheif`) |
 | Arquivo gigante, dimensão/pixels demais, renamed (extensão falsa), corrompido, formato não suportado | `MediaPipelineTest` |
-| Fatura no lugar da identidade (tipo inesperado), imagem sem relação | `Media/MediaTurnTest`, `MediaPipelineTest` |
-| Documento só com a frente; frente e verso em mensagens separadas; no mesmo PDF; de documentos diferentes | `MediaTurnTest` |
-| Nome diferente entre documento e cliente | `MediaTurnTest`, `Unit/Media` (conferência) |
+| Imagem sem relação | `MediaPipelineTest` |
+| Nome diferente entre documento e cliente | `Unit/Media` (conferência) |
 | CPF inválido, documento vencido, fatura antiga | `Unit/Media` |
 | Instrução maliciosa dentro da imagem | `MediaPipelineTest` |
 | Mesmo arquivo duas vezes | `MediaPipelineTest` |
 | Download por URL, SSRF (inclusive via redirect), EXIF/GPS removido do arquivo guardado | `MediaPipelineTest`, `Unit/Media` |
-| Falha repetida da análise → handoff; turno espera a análise e segue sem ela no prazo | `MediaTurnTest` |
 | Retenção (expurgo do arquivo, campos mantidos) | `Media/RetentionTest` |
-
-Em todos os cenários de turno, a etapa, o histórico e os dados confirmados são verificados.
 
 ## Concorrência real (suíte `Concurrency`)
 
@@ -81,11 +69,10 @@ Embeddings determinísticos do `FakeLlmProvider` (saco de palavras com hash): te
 | Indexação, custo do embedding, versão idempotente, falha → `failed` | `Knowledge/KnowledgeBaseTest` |
 | Aprovação (só indexada; aposenta a anterior), busca só em aprovadas e só do próprio tenant, limiar, categorias | `KnowledgeBaseTest` |
 | Ferramentas: registro em `tool_calls`, cache invalidado pela revisão da base, limite por turno, entrada inválida, falha | `KnowledgeBaseTest` |
-| Dúvida com base (fontes citadas, etapa preservada), ancoragem barrando resposta sem fonte/inventada, base vazia, `sem_base_acao = handoff` | `Knowledge/KnowledgeTurnTest` |
 | Formato da chamada de embeddings (lote, ordem, dimensão) | `Llm/OpenAiProviderTest` |
 
 
-### Painel — Fase 7
+### Painel Filament — Fase 7 (sai na fase F)
 
 Testes Livewire (`pestphp/pest-plugin-livewire`) e HTTP, com o tenant do painel definido como numa requisição em `/admin/{slug}` (`tests/Support/Panel.php`).
 
@@ -94,12 +81,8 @@ Testes Livewire (`pestphp/pest-plugin-livewire`) e HTTP, com o tenant do painel 
 | Todas as páginas abrem; isolamento por tenant (URL e tabelas); usuário inativo; perfis sem acesso a usuários/auditoria | `Panel/PanelAccessTest` |
 | Dados pessoais mascarados; revelar com permissão, motivo e auditoria | `Panel/ConversationPanelTest` |
 | Edição de estado (validação pelo schema, etapa, `state_events` de origem painel, auditoria); leitura não edita | `ConversationPanelTest` |
-| Handoff e resume pelo painel, com `conversation.status_changed` para o chamador | `ConversationPanelTest` |
-| Dry-run: mesmo resultado sem tocar no estado nem nas entregas; histórico sem o que veio depois do turno original | `ConversationPanelTest` |
-| Fluxo: editor recusa YAML inválido, importa rascunho, diff, publicar, rollback, migração com mapeamento | `Panel/ConfigPanelTest` |
-| Template: nova versão ativa; recusa variável que a versão publicada não fornece | `ConfigPanelTest` |
-| Parâmetros: tipo declarado, chave desconhecida recusada, efeito no snapshot, volta ao padrão | `ConfigPanelTest` |
-| Base de conhecimento: cadastrar, indexar, aprovar, aposentar | `ConfigPanelTest` |
+| Dry-run com uma versão do fluxo: mesmo resultado sem tocar no estado nem nas entregas; execução marcada como dry-run; histórico sem o que veio depois | `ConversationPanelTest` |
+| Base de conhecimento: cadastrar, indexar, aprovar, aposentar | `Panel/KnowledgePanelTest` |
 | Reentrega de entrega morta; criação de usuário (painel e `ane:user:create`); 2FA segue a configuração | `PanelAccessTest` |
 | Simulador pelo pipeline da API (texto e anexo); pré-visualização de anexo com URL assinada, expiração, outro tenant | `PanelAccessTest` |
 

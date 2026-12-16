@@ -17,7 +17,6 @@ beforeEach(function () {
 it('um tenant não lê mensagens nem conversas de outro pela API', function () {
     $this->withToken($this->b['key'])->getJson('/api/v1/messages/'.$this->msgA['id'])->assertStatus(404);
     $this->withToken($this->b['key'])->getJson('/api/v1/conversations/conta1:+5584999990000')->assertStatus(404);
-    $this->withToken($this->b['key'])->postJson('/api/v1/conversations/conta1:+5584999990000/handoff')->assertStatus(404);
 });
 
 it('a mesma conversation_key em tenants diferentes são conversas diferentes', function () {

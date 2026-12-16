@@ -2,8 +2,8 @@
 
 namespace App\Domain\Media\Quality;
 
-use App\Domain\Flow\ParameterSnapshot;
 use App\Domain\Media\MediaProblem;
+use App\Domain\Support\Parameters\ParameterSnapshot;
 
 /**
  * Consolida métricas determinísticas + sinais do modelo + extração na lista padronizada de problemas (B.12).

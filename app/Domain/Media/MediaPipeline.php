@@ -2,11 +2,9 @@
 
 namespace App\Domain\Media;
 
+use App\Domain\Ai\Workflows\WorkflowRepository;
 use App\Domain\Conversation\Models\Conversation;
 use App\Domain\Conversation\Models\MessageAttachment;
-use App\Domain\Flow\FlowRepository;
-use App\Domain\Flow\ParameterResolver;
-use App\Domain\Flow\ParameterSnapshot;
 use App\Domain\Llm\LlmCallContext;
 use App\Domain\Llm\Models\LlmCall;
 use App\Domain\Media\Fetch\AttachmentFetcher;
@@ -21,6 +19,7 @@ use App\Domain\Media\Validation\DocumentValidator;
 use App\Domain\Media\Vision\ExtractionSchemaRepository;
 use App\Domain\Media\Vision\VisionClassifier;
 use App\Domain\Media\Vision\VisionExtractor;
+use App\Domain\Support\Parameters\ParameterSnapshot;
 use App\Domain\Tenancy\TenantContext;
 use Illuminate\Support\Facades\Storage;
 use Throwable;
@@ -55,8 +54,7 @@ final class MediaPipeline
         private readonly ExtractionSchemaRepository $schemas,
         private readonly DocumentValidator $validator,
         private readonly ProblemConsolidator $problems,
-        private readonly FlowRepository $flows,
-        private readonly ParameterResolver $parameters,
+        private readonly WorkflowRepository $workflows,
     ) {}
 
     public function process(MessageAttachment $attachment): void
@@ -66,7 +64,7 @@ final class MediaPipeline
         }
         $started = hrtime(true);
         $conversation = Conversation::query()->findOrFail($attachment->conversation_id);
-        [$params, $documents] = $this->flowConfig($conversation);
+        [$params, $documents] = $this->flowConfig();
 
         try {
             $bytes = $this->obtain($attachment);
@@ -99,16 +97,17 @@ final class MediaPipeline
         $attachment->update(['status' => 'failed', 'error' => mb_substr($error->getMessage(), 0, 1000)]);
     }
 
-    /** @return array{0: ParameterSnapshot, 1: array<string, mixed>} */
-    private function flowConfig(Conversation $conversation): array
+    /**
+     * Parâmetros do fluxo ativo e a configuração por documento do nó Mídia (sem fluxo: padrões,
+     * todos os campos do tipo).
+     *
+     * @return array{0: ParameterSnapshot, 1: array<string, mixed>}
+     */
+    private function flowConfig(): array
     {
-        try {
-            $version = $this->flows->versionFor($conversation, $this->tenants->tenant());
+        $version = $this->workflows->activeVersion();
 
-            return [$this->parameters->snapshot($version), (array) ($version->compiled['documentos'] ?? [])];
-        } catch (Throwable) {
-            return [new ParameterSnapshot(config('ane.flow.core_parameters')), []];
-        }
+        return [$this->workflows->parameters($version), $this->workflows->mediaConfig($version)];
     }
 
     private function obtain(MessageAttachment $attachment): string

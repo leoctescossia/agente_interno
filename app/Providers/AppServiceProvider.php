@@ -3,11 +3,8 @@
 namespace App\Providers;
 
 use App\Domain\Ai\Providers\DriverRegistry;
+use App\Domain\Ai\Runtime\AgentTurnHandler;
 use App\Domain\Conversation\Turn\TurnHandler;
-use App\Domain\Flow\Calculators\CalculatorRegistry;
-use App\Domain\Flow\FlowTurnHandler;
-use App\Domain\Flow\Interpretation\Interpreter;
-use App\Domain\Flow\Interpretation\LlmInterpreter;
 use App\Domain\Knowledge\Tools\KnowledgeSearchTool;
 use App\Domain\Knowledge\Tools\ToolRegistry;
 use App\Domain\Llm\Contracts\LlmProvider;
@@ -26,9 +23,8 @@ class AppServiceProvider extends ServiceProvider
         // Descartado ao fim de cada request e de cada job: o tenant nunca vaza para a próxima execução.
         $this->app->scoped(TenantContext::class);
 
-        // Pipeline do turno: motor de fluxo + interpretador (LLM) + Responder + validador de saída.
-        $this->app->bind(TurnHandler::class, FlowTurnHandler::class);
-        $this->app->bind(Interpreter::class, LlmInterpreter::class);
+        // Turno: grafo de agentes do fluxo ativo (docs/AGENTES.md).
+        $this->app->bind(TurnHandler::class, AgentTurnHandler::class);
 
         $this->app->bind(LlmProvider::class, fn () => match (config('ane.llm.provider')) {
             'openai' => new OpenAiProvider,
@@ -42,10 +38,8 @@ class AppServiceProvider extends ServiceProvider
             $app->make(KnowledgeSearchTool::class),
         ]));
 
-        // Calculadoras chegam com o fluxo comercial (§18): registre-as aqui.
         // Plataforma de agentes: tipo de provedor → driver (sem estado; os testes trocam por falsos).
         $this->app->singleton(DriverRegistry::class);
-        $this->app->singleton(CalculatorRegistry::class, fn () => new CalculatorRegistry([]));
     }
 
     public function boot(): void

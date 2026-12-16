@@ -116,12 +116,6 @@ class Conversation extends DomainModel
         return $this->hasMany(Delivery::class);
     }
 
-    /** @return HasMany<HumanHandoff, $this> */
-    public function handoffs(): HasMany
-    {
-        return $this->hasMany(HumanHandoff::class);
-    }
-
     /** Recarrega a linha com SELECT … FOR UPDATE (deve estar dentro de uma transação). */
     public function lockForUpdateFresh(): self
     {

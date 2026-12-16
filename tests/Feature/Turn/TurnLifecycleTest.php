@@ -3,10 +3,8 @@
 use App\Domain\Conversation\Enums\ConversationStatus;
 use App\Domain\Conversation\Enums\MessageStatus;
 use App\Domain\Conversation\Enums\TurnStatus;
-use App\Domain\Conversation\HandoffService;
 use App\Domain\Conversation\MessageIngestor;
 use App\Domain\Conversation\Models\Conversation;
-use App\Domain\Conversation\Models\HumanHandoff;
 use App\Domain\Conversation\Models\Message;
 use App\Domain\Conversation\Models\Turn;
 use App\Domain\Conversation\Turn\OutboundMessage;
@@ -178,7 +176,7 @@ it('depois de max_supersede confirma mesmo com mensagem nova, que fica para o pr
         ->and(($this->deliveries)()->sole()->payload['in_reply_to'])->toBe(['m1']);
 });
 
-it('em falha do modelo não avança: reagenda com backoff e, após o limite, gera handoff', function () {
+it('em falha do modelo não avança: reagenda com backoff e, após o limite, desiste sem resposta (sem handoff humano)', function () {
     $this->handler->push(new TurnFailed('timeout', 'falha_modelo'))
         ->push(new TurnFailed('timeout', 'falha_modelo'))
         ->push(new TurnFailed('timeout', 'falha_modelo'));
@@ -203,13 +201,11 @@ it('em falha do modelo não avança: reagenda com backoff e, após o limite, ger
     ($this->runTurn)($turn->id);
 
     $turn = ($this->turns)()->sole();
-    expect($turn->status)->toBe(TurnStatus::Committed)->and($turn->failures)->toBe(3);
-    $delivery = ($this->deliveries)()->sole();
-    expect($delivery->payload['actions'])->toBe([['type' => 'handoff', 'reason' => 'falha_modelo']])
-        ->and($delivery->payload['state']['status'])->toBe('humano');
-    $this->asTenant($this->tenant, function () {
-        expect(Conversation::query()->sole()->status)->toBe(ConversationStatus::Humano)
-            ->and(HumanHandoff::query()->sole()->source)->toBe('motor');
+    expect($turn->status)->toBe(TurnStatus::Committed)->and($turn->failures)->toBe(3)
+        ->and(($this->deliveries)())->toBeEmpty();
+    $this->asTenant($this->tenant, function () use ($m1) {
+        expect(Conversation::query()->sole()->status)->not->toBe(ConversationStatus::Humano)
+            ->and(Message::query()->find($m1['id'])->status)->toBe(MessageStatus::NoReply);
     });
 });
 
@@ -234,22 +230,6 @@ it('é idempotente: rodar de novo um turno confirmado não reprocessa nem duplic
     ($this->runTurn)($m1['turn_id']);
 
     expect($this->handler->calls)->toHaveCount(1)->and(($this->deliveries)())->toHaveCount(1);
-});
-
-it('descarta a resposta se a conversa foi para humano durante o turno', function () {
-    $this->handler->push(function (TurnContext $ctx) {
-        app(HandoffService::class)->handoff($ctx->conversation, 'atendente_assumiu', 'ana', 'api');
-
-        return reply('não deve sair');
-    });
-    $m1 = ($this->send)('m1');
-    $this->travel(5)->seconds();
-
-    ($this->runTurn)($m1['turn_id']);
-
-    expect(($this->turns)()->sole()->status)->toBe(TurnStatus::Discarded)
-        ->and(($this->deliveries)())->toBeEmpty();
-    $this->asTenant($this->tenant, fn () => expect(Message::query()->find($m1['id'])->status)->toBe(MessageStatus::NoReply));
 });
 
 it('modo sombra processa e grava a resposta, mas nunca entrega', function () {

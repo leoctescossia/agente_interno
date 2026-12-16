@@ -2,14 +2,12 @@
 
 namespace App\Domain\Response;
 
-use App\Domain\Flow\Templates\ResolvedItem;
 use App\Domain\Support\Validators\Cpf;
 
 /**
- * Validador de saída (§11 do prompt), executado antes de entregar. Regras:
+ * Validador de saída (nó Validador do fluxo), executado sobre as mensagens em rascunho. Regras:
  * vazia, tamanho, termos/padrões proibidos do tenant, sistemas internos, negar ser IA,
- * pedido de mídia fora de etapa, vazamento de instruções, dados de terceiros, idioma e
- * trechos obrigatórios do template adaptável.
+ * pedido de documento quando o nó não permite, vazamento de instruções, dados de terceiros e idioma.
  */
 final class OutputValidator
 {
@@ -20,14 +18,14 @@ final class OutputValidator
     private const MEDIA_REQUEST = '/\b(envi[ae]|mand[ae]|encaminh[ae]|anex[ae]|tir[ae]|fotograf[ae]|compartilh[ae])\w*\b.{0,60}\b(foto|imagem|print|documento|arquivo|pdf|conta de luz|fatura|rg|cnh|identidade)\b/iu';
 
     /**
-     * @param  list<ResolvedItem>  $items
+     * @param  list<string>  $messages
      * @return list<Violation>
      */
-    public function validate(array $items, ValidationContext $context): array
+    public function validate(array $messages, ValidationContext $context): array
     {
         $violations = [];
-        foreach ($items as $item) {
-            foreach ($this->check($item, $context) as $violation) {
+        foreach ($messages as $i => $message) {
+            foreach ($this->check($message, (string) ($i + 1), $context) as $violation) {
                 $violations[] = $violation;
             }
         }
@@ -36,12 +34,12 @@ final class OutputValidator
     }
 
     /** @return list<Violation> */
-    public function check(ResolvedItem $item, ValidationContext $context): array
+    public function check(string $message, string $id, ValidationContext $context): array
     {
-        $text = trim($item->text);
+        $text = trim($message);
         $v = [];
-        $add = function (string $rule, string $detail) use (&$v, $item): void {
-            $v[] = new Violation($rule, $item->id, $detail);
+        $add = function (string $rule, string $detail) use (&$v, $id): void {
+            $v[] = new Violation($rule, $id, $detail);
         };
 
         if ($text === '') {
@@ -72,8 +70,8 @@ final class OutputValidator
             $add('identidade', 'nega ser uma IA');
         }
 
-        if ($context->mediaAllowed === [] && preg_match(self::MEDIA_REQUEST, $text) === 1) {
-            $add('pedido_midia_fora_de_etapa', 'pede documento/arquivo numa etapa que não permite');
+        if (! $context->mayRequestMedia && preg_match(self::MEDIA_REQUEST, $text) === 1) {
+            $add('pedido_midia', 'pede documento ou arquivo, e o validador não permite');
         }
 
         if ($this->leaksPrompt($text, $context)) {
@@ -86,22 +84,6 @@ final class OutputValidator
 
         if ($this->looksEnglish($text)) {
             $add('idioma', 'texto fora do português');
-        }
-
-        // Ancoragem: resposta redigida a partir da base precisa citar só trechos que foram fornecidos.
-        if ($item->knowledge !== [] && $text !== trim($item->baseText)) {
-            $provided = array_column($item->knowledge, 'id');
-            if ($item->sources === []) {
-                $add('ancoragem', 'resposta de conhecimento sem fonte');
-            } elseif (array_diff($item->sources, $provided) !== []) {
-                $add('ancoragem', 'cita fonte que não foi fornecida');
-            }
-        }
-
-        foreach ($item->requiredSnippets as $snippet) {
-            if (! str_contains($text, $snippet)) {
-                $add('obrigatorio_ausente', 'trecho obrigatório removido: `'.$snippet.'`');
-            }
         }
 
         return $v;

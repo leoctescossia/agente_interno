@@ -25,6 +25,7 @@ final readonly class TurnResult
         public array $audit = [],
         /** @var list<string> análises de mídia consumidas por este turno (marcadas como aplicadas no commit) */
         public array $mediaAnalysisIds = [],
+        public ?string $workflowVersionId = null,
     ) {}
 
     public static function noReply(): self
@@ -32,25 +33,9 @@ final readonly class TurnResult
         return new self;
     }
 
-    public static function handoff(string $reason): self
-    {
-        return new self(actions: [['type' => 'handoff', 'reason' => $reason]]);
-    }
-
     public function isEmpty(): bool
     {
         return $this->messages === [] && $this->actions === [];
-    }
-
-    public function handoffReason(): ?string
-    {
-        foreach ($this->actions as $action) {
-            if ($action['type'] === 'handoff') {
-                return $action['reason'] ?? 'nao_informado';
-            }
-        }
-
-        return null;
     }
 
     /** @return array<string, mixed> */

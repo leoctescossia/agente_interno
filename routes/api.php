@@ -15,8 +15,6 @@ Route::middleware('ane.request_id')->group(function () {
         Route::get('messages/{id}', [MessageController::class, 'show']);
 
         Route::get('conversations/{key}', [ConversationController::class, 'show']);
-        Route::post('conversations/{key}/handoff', [ConversationController::class, 'handoff']);
-        Route::post('conversations/{key}/resume', [ConversationController::class, 'resume']);
 
         Route::get('phone-numbers/normalize', [PhoneNumberController::class, 'normalize']);
     });

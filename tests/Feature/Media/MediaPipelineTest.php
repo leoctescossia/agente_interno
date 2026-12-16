@@ -11,7 +11,6 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Tests\Support\FakeLlmProvider as Fake;
-use Tests\Support\FlowFixture;
 use Tests\Support\MediaScenario;
 use Tests\Support\SyntheticMedia as S;
 
@@ -81,8 +80,7 @@ it('qualidade: métrica + sinal do modelo, ou métrica crítica sozinha', functi
 ]);
 
 it('fatura em PDF com texto: páginas juntas numa extração, cruzamento com o texto e validade pelo fluxo', function () {
-    $yaml = str_replace('  conferencia_nome: { campo_cliente: nome_cliente }', "  conferencia_nome: { campo_cliente: nome_cliente }\n  fatura_energia:\n    campos_obrigatorios: [titular_nome, unidade_consumidora, mes_referencia]", FlowFixture::yaml());
-    $s = MediaScenario::make($this, $this->makeClient(), $yaml);
+    $s = MediaScenario::make($this, $this->makeClient(), ['fatura_energia' => ['campos_obrigatorios' => ['titular_nome', 'unidade_consumidora', 'mes_referencia']]]);
     $pdf = S::textPdf([['CONTA DE ENERGIA - DISTRIBUIDORA FICTICIA', 'Titular: MARIA DE TESTE', 'Unidade consumidora: 123456789', 'Referencia: 10/2026'], ['Consumo: 250 kWh', 'Vencimento: 10/11/2026']]);
     $this->llm->push('midia.classificacao', Fake::classification('fatura_energia', 0.9))->push('midia.classificacao', Fake::classification('fatura_energia', 0.9));
     $this->llm->push('midia.extracao', Fake::extraction(['titular_nome' => ['MARIA DE TESTE', 0.9], 'unidade_consumidora' => ['123456789', 0.95], 'mes_referencia' => ['10/2026', 0.9], 'consumo_kwh' => ['999', 0.9]]));
@@ -101,8 +99,7 @@ it('fatura em PDF com texto: páginas juntas numa extração, cruzamento com o t
 });
 
 it('segunda passada só para campos obrigatórios com confiança baixa', function () {
-    $yaml = str_replace('  conferencia_nome: { campo_cliente: nome_cliente }', "  conferencia_nome: { campo_cliente: nome_cliente }\n  fatura_energia:\n    campos_obrigatorios: [titular_nome, unidade_consumidora]", FlowFixture::yaml());
-    $s = MediaScenario::make($this, $this->makeClient(), $yaml);
+    $s = MediaScenario::make($this, $this->makeClient(), ['fatura_energia' => ['campos_obrigatorios' => ['titular_nome', 'unidade_consumidora']]]);
     $this->llm->push('midia.classificacao', Fake::classification('fatura_energia', 0.9));
     $this->llm->push('midia.extracao', Fake::extraction(['titular_nome' => ['MARIA DE TESTE', 0.95], 'unidade_consumidora' => ['12345', 0.4]]));
     $this->llm->push('midia.extracao', Fake::extraction(['unidade_consumidora' => ['123456789', 0.92]]));
@@ -118,8 +115,7 @@ it('segunda passada só para campos obrigatórios com confiança baixa', functio
 });
 
 it('minimização: só os campos que o fluxo pede vão para o modelo', function () {
-    $yaml = str_replace('    lados_obrigatorios: [frente, verso]', "    lados_obrigatorios: [frente, verso]\n    campos: [nome, cpf]", FlowFixture::yaml());
-    $s = MediaScenario::make($this, $this->makeClient(), $yaml);
+    $s = MediaScenario::make($this, $this->makeClient(), ['identidade' => ['lados_obrigatorios' => ['frente', 'verso'], 'campos' => ['nome', 'cpf']]]);
     $this->llm->push('midia.classificacao', Fake::classification('documento_identidade', 0.95, 'cnh', 'ambos'));
 
     [, $attachment] = $s->upload(S::jpeg(S::card()));

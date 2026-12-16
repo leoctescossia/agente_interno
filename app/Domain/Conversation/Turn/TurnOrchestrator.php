@@ -2,10 +2,9 @@
 
 namespace App\Domain\Conversation\Turn;
 
-use App\Domain\Conversation\Enums\ConversationStatus;
+use App\Domain\Ai\Runtime\Models\Execution;
 use App\Domain\Conversation\Enums\MessageStatus;
 use App\Domain\Conversation\Enums\TurnStatus;
-use App\Domain\Conversation\HandoffService;
 use App\Domain\Conversation\Models\Conversation;
 use App\Domain\Conversation\Models\Message;
 use App\Domain\Conversation\Models\MessageAttachment;
@@ -38,7 +37,6 @@ final class TurnOrchestrator
         private readonly TurnScheduler $scheduler,
         private readonly TurnMerger $merger,
         private readonly OutboxWriter $outbox,
-        private readonly HandoffService $handoffs,
         private readonly TenantContext $tenants,
         private readonly StateRepository $states,
     ) {}
@@ -158,12 +156,6 @@ final class TurnOrchestrator
                 return null; // prazo estendido entre a leitura e o lock; o job do prazo novo assume
             }
 
-            if ($conversation->status === ConversationStatus::Humano) {
-                $this->discard($turn);
-
-                return null;
-            }
-
             $turn->status = TurnStatus::Processing;
             $turn->attempts++;
             $turn->started_at = now();
@@ -195,19 +187,13 @@ final class TurnOrchestrator
             $open = $this->merger->openTurn($conversation);
             if ($open !== null && $turn->supersede_count < (int) config('ane.turn.max_supersede')) {
                 $scheduleTurn = $this->merger->reopen($conversation, $turn, null, countAsSupersede: true);
+                Execution::query()->where('turn_id', $turn->id)->whereIn('status', [Execution::OK, Execution::NO_REPLY])->update(['status' => Execution::DISCARDED]);
                 Log::info('turno.superseded', ['turn_id' => $turn->id, 'novo_turno' => $scheduleTurn->id]);
 
                 return;
             }
 
-            // (b) a conversa foi para humano durante o turno → o bot silencia.
-            if ($conversation->status === ConversationStatus::Humano) {
-                $this->discard($turn);
-
-                return;
-            }
-
-            // (c) o estado mudou desde a leitura (ex.: edição no painel) → reprocessar com o estado novo.
+            // (b) o estado mudou desde a leitura (ex.: edição no painel) → reprocessar com o estado novo.
             if (! $this->apply($conversation, $turn, $result)) {
                 $scheduleTurn = $this->merger->reopen($conversation, $turn, null, countAsSupersede: false);
                 Log::info('turno.conflito_de_estado', ['turn_id' => $turn->id]);
@@ -228,9 +214,8 @@ final class TurnOrchestrator
             if (! $this->states->apply($conversation, $result->stateChange, $turn->id)) {
                 return false;
             }
-            $conversation->flow_version_id ??= $result->stateChange->flowVersionId;
-            $turn->flow_version_id = $result->stateChange->flowVersionId;
         }
+        $turn->workflow_version_id = $result->workflowVersionId;
 
         foreach ($result->messages as $i => $message) {
             Message::create([
@@ -247,9 +232,6 @@ final class TurnOrchestrator
 
         if ($result->status !== null) {
             $conversation->status = $result->status;
-        }
-        if (($reason = $result->handoffReason()) !== null) {
-            $this->handoffs->startLocked($conversation, $reason, 'motor', $turn);
         }
         if ($result->messages !== []) {
             $conversation->last_outbound_at = $now;
@@ -305,7 +287,8 @@ final class TurnOrchestrator
     }
 
     /**
-     * Falha do handler: nada é confirmado. Reagenda com backoff; depois de max_failures, confirma só o handoff.
+     * Falha do handler: nada é confirmado. Reagenda com backoff; depois de max_failures, desiste:
+     * o turno é confirmado sem resposta (a falha fica visível em Execuções; não há atendimento humano).
      */
     private function fail(Turn $turn, Throwable $error): void
     {
@@ -338,22 +321,11 @@ final class TurnOrchestrator
         Log::warning('turno.falhou', ['turn_id' => $turn->id, 'falhas' => $turn->failures + 1, 'desistiu' => $giveUp, 'erro' => $error->getMessage()]);
 
         if ($giveUp) {
-            $reason = $error instanceof TurnFailed ? $error->reason : 'falha_turno';
-            $this->commit($turn, TurnResult::handoff($reason));
+            $this->commit($turn, TurnResult::noReply());
         }
 
         if ($scheduleTurn !== null) {
             $this->scheduler->dispatch($scheduleTurn);
         }
-    }
-
-    private function discard(Turn $turn): void
-    {
-        $turn->status = TurnStatus::Discarded;
-        $turn->finished_at = now();
-        $turn->save();
-
-        Message::query()->where('turn_id', $turn->id)->where('direction', Message::DIRECTION_IN)
-            ->update(['status' => MessageStatus::NoReply]);
     }
 }

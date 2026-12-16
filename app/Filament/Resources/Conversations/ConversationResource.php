@@ -137,7 +137,6 @@ class ConversationResource extends Resource
             RelationManagers\LlmCallsRelationManager::class,
             RelationManagers\ToolCallsRelationManager::class,
             RelationManagers\DeliveriesRelationManager::class,
-            RelationManagers\HandoffsRelationManager::class,
         ];
     }
 

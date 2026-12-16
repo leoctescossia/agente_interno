@@ -26,8 +26,6 @@ class OperationStats extends StatsOverviewWidget
 
         return [
             Stat::make('Conversas ativas (24 h)', (string) $active),
-            Stat::make('Com atendente humano', (string) Conversation::query()->where('status', ConversationStatus::Humano)->count())
-                ->color('warning'),
             Stat::make('Entregas mortas', (string) Delivery::query()->where('status', DeliveryStatus::Dead)->count())
                 ->color('danger')->description('reenvie em Operação → Entregas'),
             Stat::make('Custo 24 h', PanelFormat::cost($cost(1))),

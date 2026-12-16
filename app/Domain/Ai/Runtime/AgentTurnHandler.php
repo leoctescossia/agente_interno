@@ -1,0 +1,204 @@
+<?php
+
+namespace App\Domain\Ai\Runtime;
+
+use App\Domain\Ai\Agents\Models\Agent;
+use App\Domain\Ai\Agents\Models\AgentVersion;
+use App\Domain\Ai\Providers\Models\ProviderModel;
+use App\Domain\Ai\Runtime\Models\Execution;
+use App\Domain\Ai\Workflows\Graph;
+use App\Domain\Ai\Workflows\Models\WorkflowVersion;
+use App\Domain\Ai\Workflows\WorkflowRepository;
+use App\Domain\Conversation\Enums\ConversationStatus;
+use App\Domain\Conversation\Models\Message;
+use App\Domain\Conversation\Turn\TurnContext;
+use App\Domain\Conversation\Turn\TurnFailed;
+use App\Domain\Conversation\Turn\TurnHandler;
+use App\Domain\Conversation\Turn\TurnResult;
+use App\Domain\Knowledge\Tools\ToolContext;
+use App\Domain\Media\Models\MediaAnalysis;
+use App\Domain\Memory\HistoryLoader;
+use App\Domain\Memory\StateChange;
+use App\Domain\Memory\StateRepository;
+use App\Domain\Memory\StateWorkspace;
+
+/**
+ * Turno com a plataforma de agentes (substitui o motor YAML): executa o grafo do fluxo ativo e devolve
+ * a resposta e o novo contexto no TurnResult; o orquestrador confirma tudo numa transação.
+ *
+ * Falha de modelo (agente sem resposta válida) → TurnFailed: o turno é reagendado. Falha de
+ * configuração ou proteção estourada sem saída `erro` → turno sem resposta, execução marcada como
+ * falha (aparece em Execuções); reprocessar não mudaria o resultado.
+ */
+final class AgentTurnHandler implements TurnHandler
+{
+    private const RETRYABLE = [ExecutionError::AGENT_FAILED, ExecutionError::INVALID_OUTPUT];
+
+    public function __construct(
+        private readonly WorkflowRepository $workflows,
+        private readonly StateRepository $states,
+        private readonly HistoryLoader $history,
+        private readonly GraphRunner $runner,
+        private readonly MessagePacker $packer,
+    ) {}
+
+    public function handle(TurnContext $context): TurnResult
+    {
+        $version = $context->turn->workflow_version_id !== null && $context->turn->dry_run
+            ? WorkflowVersion::query()->with('workflow')->find($context->turn->workflow_version_id)
+            : $this->workflows->activeVersion();
+        if ($version === null) {
+            throw new TurnFailed('Nenhum fluxo ativo publicado.', 'sem_fluxo_publicado');
+        }
+        $graph = $version->toGraph();
+        $params = $this->workflows->parameters($version);
+        $state = $this->states->load($context->conversation);
+        $ws = new StateWorkspace($state);
+
+        $analyses = MediaAnalysis::query()
+            ->where('conversation_id', $context->conversation->id)
+            // Dry-run: as análises que o turno original consumiu; turno normal: as ainda não aplicadas.
+            ->when($context->turn->dry_run,
+                fn ($q) => $q->where('applied_turn_id', $context->turn->dry_run_of),
+                fn ($q) => $q->whereNull('applied_at'))
+            ->whereIn('status', [MediaAnalysis::ANALYZED, MediaAnalysis::REJECTED])
+            ->orderBy('created_at')->orderBy('page')
+            ->get();
+        $details = array_values($analyses->map(fn (MediaAnalysis $a) => self::mediaEvent($a))->all());
+
+        $recorder = new ExecutionRecorder;
+        $execution = $recorder->start([
+            'workflow_version_id' => $version->id,
+            'conversation_id' => $context->conversation->id,
+            'turn_id' => $context->turn->id,
+            'dry_run' => (bool) $context->turn->dry_run,
+        ]);
+
+        $run = new RunState(
+            turn: $context,
+            graph: $graph,
+            params: $params,
+            ws: $ws,
+            recorder: $recorder,
+            tools: new ToolContext($params, $context->conversation->id, $context->turn->id),
+            agents: $this->loadAgents($graph),
+            media: self::mediaSummary($details),
+            mediaDetails: $details,
+            history: $this->history->forTurn($context->turn, (int) $params->get('historico.interacoes')),
+            clientText: trim($context->messages->map(fn (Message $m) => (string) $m->content)->implode("\n")),
+        );
+
+        try {
+            $this->runner->run($run);
+        } catch (ExecutionError $e) {
+            $recorder->finish(Execution::FAILED, $this->summary($run, error: $e->getMessage()));
+            if (in_array($e->reason, self::RETRYABLE, true)) {
+                throw new TurnFailed($e->getMessage(), $e->reason);
+            }
+
+            return new TurnResult(audit: ['decision' => ['execution_id' => $execution->id, 'erro' => $e->reason]], workflowVersionId: $version->id);
+        }
+
+        $messages = $this->packer->pack($run->drafts, $params);
+        $recorder->finish($messages !== [] ? Execution::OK : Execution::NO_REPLY, $this->summary($run, $messages !== [] ? array_map(fn ($m) => $m->text, $messages) : []));
+
+        return new TurnResult(
+            messages: $messages,
+            etapa: $run->etapa(),
+            status: match (true) {
+                $run->finished => ConversationStatus::Encerrada,
+                $messages !== [] => ConversationStatus::AguardandoCliente,
+                default => null,
+            },
+            flowVersion: $version->label(),
+            stateChange: new StateChange($ws->state(), $ws->mutations(), $state->version, null),
+            audit: [
+                'decision' => [
+                    'execution_id' => $execution->id,
+                    'agente' => $run->responsible(),
+                    'acao' => $run->lastAction,
+                    'passagens' => $run->transferPairs,
+                ],
+                'parameters' => $params->values,
+            ],
+            mediaAnalysisIds: array_values(array_map(fn (MediaAnalysis $a) => $a->id, $analyses->all())),
+            workflowVersionId: $version->id,
+        );
+    }
+
+    /**
+     * Agentes do grafo, com a versão publicada e os modelos habilitados.
+     *
+     * @return array<string, LoadedAgent>
+     */
+    private function loadAgents(Graph $graph): array
+    {
+        $loaded = [];
+        $agents = Agent::query()->whereIn('id', $graph->agentIds())->whereNull('archived_at')->get()->keyBy('id');
+        $versions = AgentVersion::query()->whereIn('id', $agents->pluck('published_version_id')->filter())->get()->keyBy('id');
+        $models = ProviderModel::query()->with('connection')->where('enabled', true)
+            ->whereIn('id', $versions->pluck('provider_model_id')->merge($versions->pluck('fallback_model_id'))->filter())->get()->keyBy('id');
+
+        foreach ($graph->nodesOfType('agente') as $node) {
+            $agent = $agents->get((string) ($node['data']['agent_id'] ?? ''));
+            $version = $agent !== null ? $versions->get((string) $agent->published_version_id) : null;
+            $model = $version !== null ? $models->get($version->provider_model_id) : null;
+            if ($agent === null || $version === null || $model === null) {
+                continue; // o nó falha com erro de configuração quando for alcançado
+            }
+            $loaded[$agent->id] = new LoadedAgent($agent, $version, $model, $version->fallback_model_id !== null ? $models->get($version->fallback_model_id) : null, $node['id']);
+        }
+
+        return $loaded;
+    }
+
+    /**
+     * @param  list<string>  $messages
+     * @return array<string, mixed>
+     */
+    private function summary(RunState $run, array $messages = [], ?string $error = null): array
+    {
+        return [
+            'etapa' => $run->etapa(),
+            'final_agent_key' => $run->responsible(),
+            'transfers' => $run->transfers,
+            'output' => ['mensagens' => $messages, 'acao' => $run->lastAction, 'concluiu' => $run->finished],
+            'error' => $error !== null ? mb_substr($error, 0, 2000) : null,
+        ];
+    }
+
+    /** @return array<string, mixed> evento completo (com valores; fica só no backend) */
+    private static function mediaEvent(MediaAnalysis $analysis): array
+    {
+        return [
+            'analysis_id' => $analysis->id,
+            'status' => $analysis->status,
+            'tipo' => $analysis->classification,
+            'subtipo' => $analysis->document_subtype,
+            'lado' => $analysis->side,
+            'pagina' => $analysis->page,
+            'campos' => $analysis->fields ?? [],
+            'validacoes' => $analysis->validations,
+            'problemas' => $analysis->problems,
+            'sinais' => $analysis->signals,
+        ];
+    }
+
+    /**
+     * Para os agentes: tipo, lado, problemas e QUAIS campos foram lidos — nunca os valores.
+     *
+     * @param  list<array<string, mixed>>  $events
+     * @return list<array<string, mixed>>
+     */
+    private static function mediaSummary(array $events): array
+    {
+        return array_map(fn (array $e) => [
+            'tipo' => $e['tipo'],
+            'subtipo' => $e['subtipo'],
+            'lado' => $e['lado'],
+            'problemas' => $e['problemas'],
+            'campos_lidos' => array_keys(array_filter((array) $e['campos'], fn ($f) => is_array($f) && ($f['valor'] ?? null) !== null)),
+            'analise_falhou' => (bool) ($e['sinais']['falha_analise'] ?? false),
+        ], $events);
+    }
+}

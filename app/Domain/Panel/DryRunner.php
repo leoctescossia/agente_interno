@@ -2,12 +2,12 @@
 
 namespace App\Domain\Panel;
 
+use App\Domain\Ai\Workflows\Models\WorkflowVersion;
 use App\Domain\Conversation\Enums\TurnStatus;
 use App\Domain\Conversation\Models\Message;
 use App\Domain\Conversation\Models\Turn;
 use App\Domain\Conversation\Turn\TurnContext;
 use App\Domain\Conversation\Turn\TurnHandler;
-use App\Domain\Flow\Models\FlowVersion;
 use App\Domain\Llm\Models\LlmCall;
 use App\Domain\Tenancy\TenantContext;
 use App\Jobs\DryRunTurnJob;
@@ -16,9 +16,9 @@ use InvalidArgumentException;
 use Throwable;
 
 /**
- * Dry-run (§15): reexecuta um turno já confirmado com as mesmas mensagens, contra o estado ATUAL
- * da conversa e a versão de fluxo escolhida (prompts e parâmetros atuais). O histórico e a mídia
- * são os que o turno original viu.
+ * Dry-run: reexecuta um turno já confirmado com as mesmas mensagens, contra o estado ATUAL da
+ * conversa e a versão de fluxo escolhida (agentes nas versões publicadas atuais). O histórico e a
+ * mídia são os que o turno original viu. Gera uma execução marcada como dry-run.
  *
  * O resultado vai para um turno próprio (`dry_run = true`, status final `discarded`): o orquestrador
  * e os sweepers o ignoram, nada é gravado no estado e nada é entregue. As chamadas ao modelo são reais
@@ -32,7 +32,7 @@ final class DryRunner
         private readonly AuditLogger $audit,
     ) {}
 
-    public function start(Turn $original, FlowVersion $version, User $user): Turn
+    public function start(Turn $original, WorkflowVersion $version, User $user): Turn
     {
         if ($original->dry_run || $original->status !== TurnStatus::Committed) {
             throw new InvalidArgumentException('Só turnos confirmados podem ser reexecutados em dry-run.');
@@ -46,7 +46,7 @@ final class DryRunner
             'first_message_at' => $original->first_message_at,
             'last_message_at' => $original->last_message_at,
             'debounce_deadline' => $original->debounce_deadline,
-            'flow_version_id' => $version->id,
+            'workflow_version_id' => $version->id,
             'shadow' => true,
             'dry_run' => true,
             'dry_run_of' => $original->id,
@@ -72,13 +72,9 @@ final class DryRunner
         $messages = Message::query()->where('turn_id', $dry->dry_run_of)
             ->where('direction', Message::DIRECTION_IN)->orderBy('seq')->get();
 
-        // A conversa vai "fixada" na versão escolhida só em memória: a cópia nunca é salva.
-        $conversation = clone $dry->conversation;
-        $conversation->flow_version_id = $dry->flow_version_id;
-
         $started = hrtime(true);
         try {
-            $result = $this->handler->handle(new TurnContext($this->tenants->tenant(), $conversation, $dry, $messages));
+            $result = $this->handler->handle(new TurnContext($this->tenants->tenant(), $dry->conversation, $dry, $messages));
             $dry->decision = [...$result->toArray(), ...($result->audit['decision'] ?? [])];
             $dry->interpretation = $result->audit['interpretation'] ?? null;
             $dry->parameters_snapshot = $result->audit['parameters'] ?? null;

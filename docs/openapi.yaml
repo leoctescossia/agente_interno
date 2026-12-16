@@ -221,74 +221,6 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
-  /api/v1/conversations/{conversation_key}/handoff:
-    post:
-      tags: [Conversas]
-      operationId: handoffConversation
-      summary: Humano assume a conversa (o bot silencia)
-      description: |
-        Idempotente: chamar com a conversa já em `humano` devolve `200` com o estado atual.
-        Turnos em andamento são descartados no commit e não entregam resposta.
-      parameters:
-        - $ref: '#/components/parameters/ConversationKey'
-        - $ref: '#/components/parameters/RequestId'
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                reason: { type: string, maxLength: 200, examples: [atendente_assumiu] }
-                agent: { type: string, maxLength: 120, description: Identificador do atendente (opcional). }
-      responses:
-        '200':
-          description: Conversa em `humano`.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Conversation' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '404': { $ref: '#/components/responses/NotFound' }
-        '409':
-          description: Transição inválida (por exemplo, conversa `encerrada`).
-          content:
-            application/problem+json:
-              schema: { $ref: '#/components/schemas/Problem' }
-
-  /api/v1/conversations/{conversation_key}/resume:
-    post:
-      tags: [Conversas]
-      operationId: resumeConversation
-      summary: Devolve a conversa ao bot
-      description: |
-        Idempotente. A etapa é preservada. Por padrão o bot espera a próxima mensagem do cliente;
-        com `reply_now: true`, processa imediatamente as mensagens recebidas durante o handoff.
-      parameters:
-        - $ref: '#/components/parameters/ConversationKey'
-        - $ref: '#/components/parameters/RequestId'
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                reply_now: { type: boolean, default: false }
-                reason: { type: string, maxLength: 200 }
-      responses:
-        '200':
-          description: Conversa devolvida ao bot.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Conversation' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '404': { $ref: '#/components/responses/NotFound' }
-        '409':
-          description: Transição inválida.
-          content:
-            application/problem+json:
-              schema: { $ref: '#/components/schemas/Problem' }
-
   /api/v1/phone-numbers/normalize:
     get:
       tags: [Utilitários]
@@ -482,7 +414,7 @@ components:
           type: string
           enum: [cliente, atendente]
           default: cliente
-          description: '`atendente` registra no histórico uma mensagem enviada por humano durante o handoff; não dispara turno.'
+          description: '`atendente` registra no histórico uma mensagem enviada por outro sistema; não dispara turno (não há atendimento humano na plataforma).'
         text:
           type: [string, 'null']
           maxLength: 8000
@@ -530,8 +462,8 @@ components:
           type: string
           description: |
             `queued` aguardando debounce · `processing` em turno · `answered` resposta pronta ·
-            `no_reply` processada sem resposta (ex.: conversa em `humano`, autor `atendente`) ·
-            `failed` falhou e gerou handoff.
+            `no_reply` processada sem resposta (ex.: autor `atendente`, execução sem resposta) ·
+            `failed` a execução falhou; a falha aparece na tela de Execuções.
           enum: [queued, processing, answered, no_reply, failed]
         turn_id: { type: [string, 'null'], format: uuid }
         received_at: { type: string, format: date-time }
@@ -562,7 +494,7 @@ components:
       type: object
       required: [type]
       properties:
-        type: { type: string, enum: [handoff, close] }
+        type: { type: string, enum: [close] }
         reason:
           type: string
           examples: [pedido_do_cliente, frustracao, falha_modelo, falha_midia, tentativas_estouradas, regra_fluxo]
@@ -597,6 +529,7 @@ components:
 
     StatusChangedEvent:
       type: object
+      description: Emitido só para conversas antigas (handoff humano, removido na plataforma de agentes).
       required: [event, delivery_id, delivery_seq, conversation_key, status, previous_status, source, created_at]
       properties:
         event: { type: string, const: conversation.status_changed }
@@ -611,7 +544,8 @@ components:
 
     ConversationStatus:
       type: string
-      enum: [em_andamento, aguardando_cliente, humano, encerrada, erro]
+      enum: [em_andamento, aguardando_cliente, encerrada, erro]
+      description: '`humano` existe só em conversas antigas (antes da plataforma de agentes).'
 
     Conversation:
       type: object
@@ -622,6 +556,7 @@ components:
         etapa: { type: [string, 'null'] }
         flow_version: { type: [string, 'null'] }
         aguardando_resposta: { type: boolean }
+        agente_responsavel: { type: [string, 'null'], description: Identificador do agente que conduz a conversa. }
         tempo_inativo_s: { type: [integer, 'null'] }
         documentos:
           type: object

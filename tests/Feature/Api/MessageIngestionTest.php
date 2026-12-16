@@ -176,16 +176,17 @@ it('registra mensagem de atendente sem abrir turno', function () {
     Queue::assertNothingPushed();
 });
 
-it('registra mensagem do cliente sem responder quando a conversa está com humano', function () {
+it('mensagem do cliente numa conversa encerrada reabre a conversa', function () {
     $this->postMessage($this->key, $this->messagePayload(['message_id' => 'm1']));
     $this->asTenant($this->tenant, function () {
-        Conversation::query()->update(['status' => ConversationStatus::Humano->value]);
+        Conversation::query()->update(['status' => ConversationStatus::Encerrada->value]);
         Turn::query()->update(['status' => TurnStatus::Discarded->value]);
     });
 
     $this->postMessage($this->key, $this->messagePayload(['message_id' => 'm2']))
-        ->assertJsonPath('status', 'no_reply')
+        ->assertJsonPath('status', 'queued')
         ->assertJsonPath('seq', 2);
+    expect($this->asTenant($this->tenant, fn () => Conversation::query()->sole()->status))->toBe(ConversationStatus::EmAndamento);
 });
 
 it('continua aceitando mensagens (202) quando a fila está indisponível', function () {

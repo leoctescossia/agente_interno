@@ -74,7 +74,7 @@ O teste de ida e volta existe por um motivo real: o SeaweedFS 3.97 devolve o obj
 Monitore também:
 - **Horizon** (`/horizon`, só admin ativo com 2FA configurado): jobs falhos, tempo de espera.
 - **Entregas mortas**: contador no painel (Operação → Entregas). Reenvio manual com motivo.
-- **Logs** em JSON no stderr com `request_id`, `tenant_id`, `turn_id`; CPF, CNPJ, e-mail e telefone são mascarados em todos os canais (`App\Logging\MaskPiiProcessor`). Eventos úteis para alertas: `turno.falhou` (com `desistiu: true` = handoff por falha), `entrega.falhou` (com `morta: true`), `midia.mover_disco.falhou`.
+- **Logs** em JSON no stderr com `request_id`, `tenant_id`, `turn_id`; CPF, CNPJ, e-mail e telefone são mascarados em todos os canais (`App\Logging\MaskPiiProcessor`). Eventos úteis para alertas: `turno.falhou` (com `desistiu: true` = turno sem resposta após as tentativas; veja a execução em Execuções), `entrega.falhou` (com `morta: true`), `midia.mover_disco.falhou`.
 - **Sentry** (opcional, `SENTRY_LARAVEL_DSN`): `send_default_pii` fixo em `false` e máscara de dados pessoais em mensagens, extras e breadcrumbs.
 
 ## 6. Backups

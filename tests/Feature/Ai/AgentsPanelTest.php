@@ -14,6 +14,7 @@ use App\Domain\Panel\Models\AuditLog;
 use App\Domain\Panel\Role;
 use App\Domain\Tenancy\TenantContext;
 use Inertia\Testing\AssertableInertia as Assert;
+use Tests\Support\AgentFlow;
 use Tests\Support\FakeChatDriver;
 use Tests\Support\Panel;
 
@@ -158,4 +159,16 @@ it('agentes de outro tenant dão 404', function () {
     $this->admin->tenants()->attach($other->id);
 
     $this->actingAs($this->admin)->get('/painel/'.$other->slug.'/agentes/'.$agent->id)->assertNotFound();
+});
+
+it('o prompt gerado considera etapas, vizinhos e campos do fluxo ativo', function () {
+    $flow = AgentFlow::make();
+    $flow->driver->push(FakeChatDriver::text('Você é a Recepção.'));
+
+    $this->actingAs($this->admin)->post("{$this->base}/{$flow->agents['recepcao']->id}/gerar-prompt", ['generator_model_id' => $flow->model->id])
+        ->assertSessionHas('status');
+
+    $brief = $flow->driver->requests[0]['request']->messages[0]->text;
+    expect($brief)->toContain('Qualificação')->toContain('pode_passar_a_vez_para')->toContain('Especialista')->toContain('Consumo médio (kWh)')
+        ->and($flow->agents['recepcao']->fresh()->prompt_outdated)->toBeFalse();
 });

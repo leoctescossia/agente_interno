@@ -155,7 +155,7 @@ conexões curvas, verde para sucesso, vermelho para falha.
 
 ## 11. Fases
 
-Andamento: **A, B e C concluídas** (16/12/2026). Próxima: D.
+Andamento: **A, B, C e D concluídas** (16/12/2026). Próxima: E (editor visual e tela de execuções).
 
 | Fase | Entrega |
 |---|---|
@@ -188,6 +188,10 @@ Cada fase termina com testes (Pest), PHPStan nível 8 e Pint passando, como hoje
 | D-108 | Streaming em todos os provedores, com raciocínio resumido quando o agente o exibe. O estado de raciocínio do provedor (`raw`) é devolvido intacto no laço de ferramentas do mesmo turno e **não** é persistido entre turnos. |
 | D-109 | Agentes (fase C): a linha do agente é o **rascunho**; publicar grava uma versão imutável com a configuração completa, e as execuções usam só a versão publicada. Restaurar copia uma versão para o rascunho. Arquivar libera o identificador (`@chave`). O prompt gerado recebe os outros agentes e as ferramentas como contexto, mas não o contrato de saída (acrescentado na execução). O modelo gerador é escolhido na tela e lembrado por tenant. O teste rápido usa o rascunho, sem ferramentas nem fluxo, e o custo entra em `llm_calls` como `teste_agente`. Conexão com modelos usados por agentes (inclusive em versões) não pode ser removida. |
 | D-105 | Visual no estilo do Grok Bot: tema claro **e escuro**, agentes favoritos com avatar grande no topo da lista, chat entre agentes com menções (`@Agente`) e mensagens agrupadas. |
+| D-110 | Motor (fase D): todo turno usa a **última versão publicada do fluxo ativo** (um ativo por tenant); o dry-run usa a versão escolhida. Consulta a outro agente só pela ferramenta `consultar_agente` (o consultado responde em texto, sem ferramentas nem passagem de vez); passagem de vez pela ação `transferir` com resumo, e o turno seguinte retoma no agente responsável quando o gatilho tem `retomar_responsavel`. Contexto compartilhado no estado: etapa, motivo, responsável, notas (últimas 20) e resumo da passagem. |
+| D-111 | Falhas: saída fora do contrato ganha `agente.tentativas_formato` novas tentativas; persistindo (ou falha do modelo e da contingência), o turno é reagendado com backoff e, após `turno.max_falhas`, **desiste sem resposta** (mensagens ficam `no_reply`). A saída `erro` de um nó é seguida uma vez por turno (agente de contingência ou resposta padrão). Ciclo de passagens, limites de passos, passagens, custo e tempo encerram a execução como falha visível, sem resposta e sem reprocessar. |
+| D-112 | A configuração de documentos da análise de mídia fica no nó **Mídia** (`data.documentos`); o nó aplica aos dados os campos lidos (fonte `documento`, via `data.mapa`), e os agentes veem só o resumo do que foi lido. Os parâmetros (`config/ane.php` → `parameters`) podem ser sobrescritos por fluxo (`params`). |
+| D-113 | API v1: saem `POST /conversations/{key}/handoff` e `/resume` e o status `humano`; `flow_version` passa a ser o rótulo da versão do fluxo (`Nome vN`) e a resposta ganha `agente_responsavel`. O validador de saída perde as regras de ancoragem/trechos obrigatórios (eram do Responder); a regra `pedido_midia` vale só quando o fluxo tem nó Mídia. |
 
 ## 13. Riscos
 

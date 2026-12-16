@@ -11,6 +11,7 @@ use App\Domain\Ai\Agents\PromptGenerator;
 use App\Domain\Ai\Chat\ChatRequest;
 use App\Domain\Ai\Providers\Capabilities;
 use App\Domain\Ai\Providers\Models\ProviderModel;
+use App\Domain\Ai\Workflows\WorkflowRepository;
 use App\Domain\Llm\LlmException;
 use App\Domain\Panel\AuditLogger;
 use App\Domain\Panel\LineDiff;
@@ -154,7 +155,7 @@ final class AgentController
         return redirect($this->base())->with('status', "Agente {$model->name} arquivado.");
     }
 
-    public function generate(Request $request, string $agent, PromptGenerator $generator): RedirectResponse
+    public function generate(Request $request, string $agent, PromptGenerator $generator, WorkflowRepository $workflows): RedirectResponse
     {
         $this->ensureAdmin($request);
         $model = $this->find($agent);
@@ -170,7 +171,7 @@ final class AgentController
         }
 
         try {
-            $prompt = $generator->generate($model, $generatorModel, AuditLogger::actor($this->user($request)));
+            $prompt = $generator->generate($model, $generatorModel, AuditLogger::actor($this->user($request)), $workflows->agentContext($model));
         } catch (LlmException $e) {
             return back()->with('error', 'Não foi possível gerar o prompt: '.$e->getMessage());
         }
