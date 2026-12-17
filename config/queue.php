@@ -74,6 +74,17 @@ return [
             'after_commit' => false,
         ],
 
+        // Trabalhos longos de IA (gerente, assistente do painel): o job só volta para a fila depois de
+        // retry_after, que precisa passar do timeout do job para ele não rodar duas vezes (D-125).
+        'redis-long' => [
+            'driver' => 'redis',
+            'connection' => env('REDIS_QUEUE_CONNECTION', 'default'),
+            'queue' => 'long',
+            'retry_after' => (int) env('REDIS_LONG_QUEUE_RETRY_AFTER', 2000),
+            'block_for' => (int) env('REDIS_QUEUE_BLOCK_FOR', 1),
+            'after_commit' => false,
+        ],
+
         'deferred' => [
             'driver' => 'deferred',
         ],

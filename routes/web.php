@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\App\AgentController;
+use App\Http\Controllers\App\AssistantController;
 use App\Http\Controllers\App\AuditController;
 use App\Http\Controllers\App\AuthController;
 use App\Http\Controllers\App\ConversationController;
@@ -65,6 +66,11 @@ Route::middleware(HandleInertiaRequests::class)->group(function (): void {
 
             Route::get('/supervisao', [SupervisionController::class, 'index'])->name('panel.supervision');
             Route::get('/gestao', [ManagementController::class, 'index'])->name('panel.management');
+            Route::get('/assistente/{thread?}', [AssistantController::class, 'index'])->name('panel.assistant');
+            Route::post('/assistente', [AssistantController::class, 'send'])->middleware('throttle:30,1')->name('panel.assistant.send');
+            Route::get('/assistente/{thread}/estado', [AssistantController::class, 'show'])->name('panel.assistant.state');
+            Route::delete('/assistente/{thread}', [AssistantController::class, 'destroy'])->name('panel.assistant.destroy');
+            Route::post('/assistente/acoes/{message}/{decision}', [AssistantController::class, 'decide'])->name('panel.assistant.decide');
             Route::post('/gestao/propostas/{proposal}/aprovar', [ManagementController::class, 'approve'])->name('panel.management.approve');
             Route::post('/gestao/propostas/{proposal}/recusar', [ManagementController::class, 'reject'])->name('panel.management.reject');
 

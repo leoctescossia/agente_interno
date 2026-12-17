@@ -265,3 +265,13 @@ Decisões do usuário: só gerentes, com a permissão `editar_fluxos` (desligada
 - `workflows.managed_by_agent_id` marca os fluxos do gerente.
 - Proposta `ativar_fluxo`: só para fluxo do gerente, sem problemas. Aprovar publica e ativa. Fica obsoleta se o rascunho mudou depois da proposta ou se o fluxo ativo mudou (ativar descartaria a mudança).
 - "Gerar relatório agora" aceita um pedido em texto ("monte um fluxo de pós-venda…"), que entra na análise.
+
+### D-125 — Assistente do painel (17/12/2026)
+
+Pedido do usuário: um chat no sistema, ligado ao plano do Claude, para dar instruções a um agente que mexe no sistema (montar fluxos, mudar prompts…). Tela **Assistente** (só admin; conversas de cada pessoa).
+
+- **Modelo:** padrão é o plano do Claude (Claude Code, opus, depois sonnet), com troca por conversa para qualquer modelo com ferramentas. Em produção, onde o Claude Code fica desligado, vale o primeiro modelo da API.
+- **Ferramentas:** `listar_agentes`, `ver_agente`, `listar_modelos`, `criar_agente`, `editar_agente`, `ver_fluxo`, `salvar_fluxo`, `buscar_base` e `pedir_confirmacao`. Ele age com as permissões de quem pediu; toda mudança vai para a auditoria com motivo `assistente`.
+- **Regra de aprovação mantida:** o assistente muda só rascunhos (agentes e fluxos, inclusive o rascunho do fluxo ativo). Publicar agente, publicar fluxo e publicar e ativar fluxo viram um cartão no chat com **Confirmar** e **Descartar**. Na mensagem seguinte, o modelo recebe a decisão como evento.
+- **Execução** (`AssistantRunJob`): em segundo plano, até 20 rodadas de ferramenta por mensagem. Cada passo é gravado (`assistant_messages`) e a tela consulta o estado a cada 1,5 s. Uma conversa trabalha numa mensagem por vez.
+- **Fila `long`** (conexão `redis-long`, `retry_after` de 2000 s, supervisor do Horizon com timeout de 1800 s) para o assistente e os gerentes. Na `default`, `retry_after` de 200 s faria um job longo rodar duas vezes.

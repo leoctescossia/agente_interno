@@ -104,6 +104,7 @@ Testes HTTP com asserções do Inertia (`assertInertia`) em `/painel/{slug}`; `t
 | Gestão com fluxos: ferramentas só com `editar_fluxos`, só edita os próprios, cópia do ativo, proposta de ativação (obsoleta, publica e ativa) | `Ai/ManagementTest` |
 | Conversas de teste do agente gravadas por pessoa, histórico, falha sem voltar ao modelo | `Ai/AgentsPanelTest` |
 | Documento personalizado no nó Mídia (classificação, extração, obrigatórios, validação do fluxo) | `Media/MediaPipelineTest` |
+| Assistente do painel: edita rascunho, confirmação publica, evento volta ao modelo, fluxo novo e ativação, erros de ferramenta e do modelo, só admin, conversas por pessoa | `Ai/AssistantTest` |
 | `ane:check-production` (falhas, configuração completa, disco que devolve conteúdo diferente, tempo real, tenant pronto para responder) | `CheckProductionTest` |
 | Cabeçalhos de segurança, acesso ao Horizon, proxies confiáveis | `HardeningTest` |
 

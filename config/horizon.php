@@ -212,6 +212,11 @@ return [
             'connection' => 'redis', 'queue' => ['deliveries'], 'balance' => 'auto', 'autoScalingStrategy' => 'time',
             'minProcesses' => 1, 'maxProcesses' => 10, 'memory' => 128, 'tries' => 0, 'timeout' => 30, 'nice' => 0,
         ],
+        // Gerentes e assistente do painel: chamadas longas (Claude Code leva segundos por chamada).
+        'long' => [
+            'connection' => 'redis-long', 'queue' => ['long'], 'balance' => 'simple',
+            'minProcesses' => 1, 'maxProcesses' => 2, 'memory' => 256, 'tries' => 0, 'timeout' => 1800, 'nice' => 0,
+        ],
         'background' => [
             'connection' => 'redis', 'queue' => ['knowledge', 'maintenance', 'default'], 'balance' => 'simple',
             'minProcesses' => 1, 'maxProcesses' => 2, 'memory' => 256, 'tries' => 3, 'timeout' => 600, 'nice' => 0,

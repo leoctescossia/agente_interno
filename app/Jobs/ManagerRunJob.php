@@ -26,7 +26,7 @@ final class ManagerRunJob implements ShouldQueue
         public readonly ?string $focusAgentId = null,
         public readonly ?string $request = null,
     ) {
-        $this->onQueue('default');
+        $this->onConnection('redis-long')->onQueue('long');
     }
 
     public function handle(TenantContext $tenants, Manager $manager): void
