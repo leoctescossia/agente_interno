@@ -62,7 +62,8 @@ final class ProviderController
                 'requiresApiKey' => $t->requiresApiKey(),
                 'serverKeyEnv' => $t->serverKeyEnv(),
                 'serverKeyConfigured' => $t->serverKey() !== null,
-            ], ProviderType::cases()),
+                'isLocalCli' => $t->isLocalCli(),
+            ], array_values(array_filter(ProviderType::cases(), fn (ProviderType $t) => $t->isAvailable()))),
             'capabilityLabels' => Capabilities::LABELS,
         ]);
     }
@@ -235,6 +236,13 @@ final class ProviderController
         ]);
         if ($type === null) {
             throw ValidationException::withMessages(['type' => 'Tipo inválido.']);
+        }
+        if ($existing === null && ! $type->isAvailable()) {
+            throw ValidationException::withMessages(['type' => 'Claude Code (plano pessoal) está desligado neste servidor (ANE_CLAUDE_CODE_ENABLED) ou é produção.']);
+        }
+        if ($type->isLocalCli()) {
+            $data['base_url'] = null;
+            $data['api_key'] = null;
         }
         $serverKey = $request->boolean('server_key', $existing?->usesServerKey() ?? false);
         if ($serverKey && $type->serverKeyEnv() === null) {

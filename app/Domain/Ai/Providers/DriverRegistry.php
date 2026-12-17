@@ -4,6 +4,7 @@ namespace App\Domain\Ai\Providers;
 
 use App\Domain\Ai\Providers\Contracts\ChatDriver;
 use App\Domain\Ai\Providers\Drivers\AnthropicDriver;
+use App\Domain\Ai\Providers\Drivers\ClaudeCodeDriver;
 use App\Domain\Ai\Providers\Drivers\OpenAiCompatibleDriver;
 use App\Domain\Ai\Providers\Drivers\OpenAiDriver;
 use Illuminate\Contracts\Container\Container;
@@ -22,6 +23,7 @@ final class DriverRegistry
             ProviderType::OpenAi => OpenAiDriver::class,
             ProviderType::Anthropic => AnthropicDriver::class,
             ProviderType::OpenRouter, ProviderType::OpenAiCompatible => OpenAiCompatibleDriver::class,
+            ProviderType::ClaudeCode => ClaudeCodeDriver::class,
         });
     }
 

@@ -117,6 +117,15 @@ return [
         'openrouter' => env('OPENROUTER_API_KEY'),
     ],
 
+    // Claude Code CLI com o login do plano do claude.ai, para USO PESSOAL em desenvolvimento (D-118).
+    // Desligado por padrão e sempre recusado em produção. Uma chamada por vez para poupar o limite do plano.
+    'claude_code' => [
+        'enabled' => (bool) env('ANE_CLAUDE_CODE_ENABLED', false),
+        'command' => env('ANE_CLAUDE_CODE_BIN', 'claude'),
+        'timeout_s' => (int) env('ANE_CLAUDE_CODE_TIMEOUT_S', 100),
+        'lock_wait_s' => 40,
+    ],
+
     'llm' => [
         'provider' => env('ANE_LLM_PROVIDER', 'openai'),
         'openai' => [

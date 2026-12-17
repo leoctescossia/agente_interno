@@ -17,7 +17,7 @@ use Illuminate\Console\Command;
  * OPENROUTER_API_KEY). A chave não é copiada para o banco: trocar no .env vale na hora. Idempotente:
  * rodar de novo só sincroniza o catálogo.
  */
-#[Signature('ane:provider:connect {tenant : slug do tenant} {type : openai, anthropic ou openrouter} {--name= : nome da conexão (padrão: nome do provedor)}')]
+#[Signature('ane:provider:connect {tenant : slug do tenant} {type : openai, anthropic, openrouter ou claude_code} {--name= : nome da conexão (padrão: nome do provedor)}')]
 #[Description('Conecta um provedor de modelos com a chave do .env do servidor e sincroniza o catálogo')]
 final class ConnectProvider extends Command
 {
@@ -30,12 +30,17 @@ final class ConnectProvider extends Command
             return self::FAILURE;
         }
         $type = ProviderType::tryFrom((string) $this->argument('type'));
-        if ($type === null || $type->serverKeyEnv() === null) {
-            $this->error('Tipo inválido: use openai, anthropic ou openrouter.');
+        if ($type === null || ($type->serverKeyEnv() === null && ! $type->isLocalCli())) {
+            $this->error('Tipo inválido: use openai, anthropic, openrouter ou claude_code.');
 
             return self::FAILURE;
         }
-        if ($type->serverKey() === null) {
+        if (! $type->isAvailable()) {
+            $this->error('Claude Code (plano pessoal) está desligado: defina ANE_CLAUDE_CODE_ENABLED=true no .env (nunca em produção).');
+
+            return self::FAILURE;
+        }
+        if (! $type->isLocalCli() && $type->serverKey() === null) {
             $this->error("Defina {$type->serverKeyEnv()} no .env do servidor (e rode php artisan config:clear se a configuração estiver em cache).");
 
             return self::FAILURE;
@@ -50,10 +55,11 @@ final class ConnectProvider extends Command
                 return self::FAILURE;
             }
             $connection ??= new ProviderConnection(['name' => $name, 'type' => $type]);
-            $connection->forceFill([
-                'api_key' => null,
-                'settings' => [...($connection->settings ?? []), 'key_source' => ProviderConnection::KEY_FROM_SERVER],
-            ])->save();
+            $settings = $connection->settings ?? [];
+            if (! $type->isLocalCli()) {
+                $settings['key_source'] = ProviderConnection::KEY_FROM_SERVER;
+            }
+            $connection->forceFill(['api_key' => null, 'base_url' => null, 'settings' => $settings])->save();
 
             try {
                 $result = $catalog->sync($connection);
@@ -63,7 +69,8 @@ final class ConnectProvider extends Command
                 return self::FAILURE;
             }
 
-            $this->info("Conexão \"$name\" usando {$type->serverKeyEnv()} do .env. Modelos: {$result['added']} novos, {$result['updated']} atualizados.");
+            $source = $type->isLocalCli() ? 'o login do plano no Claude Code desta máquina' : "{$type->serverKeyEnv()} do .env";
+            $this->info("Conexão \"$name\" usando $source. Modelos: {$result['added']} novos, {$result['updated']} atualizados.");
             $this->line('Habilite no painel (Provedores e modelos) os modelos que os agentes podem usar.');
 
             return self::SUCCESS;

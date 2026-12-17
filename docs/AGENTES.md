@@ -205,3 +205,14 @@ Cada fase termina com testes (Pest), PHPStan nível 8 e Pint passando, como hoje
 | Agentes em ciclo ou decisões ruins | Destinos e etapas restritos ao grafo, limites, detecção de ciclo, agente de contingência na saída de erro |
 | Escopo grande (painel inteiro em React) | Migração em fases entregáveis e testadas; o Filament saiu na fase F |
 | Diferenças entre provedores (ferramentas, raciocínio, saída estruturada) | Capacidades por modelo; recursos ausentes degradam com aviso no editor |
+
+### D-118 — Claude Code com o plano pessoal (17/12/2026)
+
+Tipo de conexão `claude_code`: roda o binário oficial `claude -p` com o login do plano do claude.ai do próprio usuário, para **uso pessoal em desenvolvimento**. Regras de uso da Anthropic: o login de plano é para uso individual; produtos que atendem terceiros devem usar chave de API. Por isso:
+
+- desligado por padrão (`ANE_CLAUDE_CODE_ENABLED=false`), recusado em produção pelo driver, pelo painel e pelo `ane:check-production`;
+- o processo roda num diretório vazio, com `--tools=`, `--setting-sources ""` e `--strict-mcp-config`, e sem nenhuma variável `ANTHROPIC_*` (no `-p` uma chave de API teria prioridade e cobraria por token);
+- uma chamada por vez (trava `ane:claude-code` no cache), para não estourar o limite do plano;
+- ferramentas pelo schema de saída: o modelo responde `{"acao":"ferramenta",...}` ou `{"acao":"responder","resposta":...}`; sem imagens, sem raciocínio ao vivo (o texto aparece de uma vez); custo registrado como 0.
+
+Conectar: `php artisan ane:provider:connect <tenant> claude_code --name="Claude (plano)"`. Risco: o Claude Code anunciou que `--bare` (que ignora o login do plano) vai virar o padrão do `-p`; se isso ocorrer, as chamadas passam a falhar com erro de login.

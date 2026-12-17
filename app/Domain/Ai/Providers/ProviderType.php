@@ -10,6 +10,11 @@ enum ProviderType: string
     case OpenRouter = 'openrouter';
     /** Qualquer serviço com API compatível com a da OpenAI (OpenCode, Ollama, LM Studio, vLLM...). */
     case OpenAiCompatible = 'openai_compatible';
+    /**
+     * Claude Code CLI local com o login do plano do usuário (claude.ai). Só para uso pessoal em
+     * desenvolvimento: desligado por padrão (ANE_CLAUDE_CODE_ENABLED) e proibido em produção.
+     */
+    case ClaudeCode = 'claude_code';
 
     public function label(): string
     {
@@ -18,6 +23,7 @@ enum ProviderType: string
             self::Anthropic => 'Anthropic',
             self::OpenRouter => 'OpenRouter',
             self::OpenAiCompatible => 'Compatível com OpenAI',
+            self::ClaudeCode => 'Claude Code (plano pessoal)',
         };
     }
 
@@ -27,7 +33,7 @@ enum ProviderType: string
             self::OpenAi => 'https://api.openai.com/v1',
             self::Anthropic => null, // o SDK usa o endereço oficial
             self::OpenRouter => 'https://openrouter.ai/api/v1',
-            self::OpenAiCompatible => null,
+            self::OpenAiCompatible, self::ClaudeCode => null,
         };
     }
 
@@ -36,7 +42,6 @@ enum ProviderType: string
         return $this === self::OpenAiCompatible;
     }
 
-    /** Serviços locais (Ollama, LM Studio) costumam funcionar sem chave. */
     /** Variável do .env com a chave do servidor para este tipo, se houver (config ane.provider_keys). */
     public function serverKeyEnv(): ?string
     {
@@ -56,8 +61,26 @@ enum ProviderType: string
         return is_string($key) && $key !== '' ? $key : null;
     }
 
+    /** Serviços locais (Ollama, LM Studio) costumam funcionar sem chave; o Claude Code usa o login do plano. */
     public function requiresApiKey(): bool
     {
-        return $this !== self::OpenAiCompatible;
+        return $this !== self::OpenAiCompatible && $this !== self::ClaudeCode;
+    }
+
+    /** Usa um programa local (sem endereço nem chave). */
+    public function isLocalCli(): bool
+    {
+        return $this === self::ClaudeCode;
+    }
+
+    /** Disponível neste servidor (o Claude Code só com ANE_CLAUDE_CODE_ENABLED e nunca em produção). */
+    public function isAvailable(): bool
+    {
+        return $this !== self::ClaudeCode || self::claudeCodeAllowed();
+    }
+
+    public static function claudeCodeAllowed(): bool
+    {
+        return (bool) config('ane.claude_code.enabled') && ! app()->isProduction();
     }
 }

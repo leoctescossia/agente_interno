@@ -236,3 +236,24 @@ it('ane:provider:connect conecta com a chave do .env, é idempotente e recusa se
         ->and($conn->apiKey())->toBe('sk-or-env-444444')
         ->and($conn->models()->count())->toBe(1);
 });
+
+it('Claude Code (plano pessoal) só aparece e só é criado quando ligado fora de produção', function () {
+    $this->actingAs(Panel::user(Role::Admin));
+    app(DriverRegistry::class)->fake(ProviderType::ClaudeCode, $this->driver);
+    $this->driver->catalog = [new ModelInfo('sonnet', 'Claude Sonnet (plano)')];
+    $types = fn () => array_column($this->get($this->base.'/provedores')->assertOk()->viewData('page')['props']['types'], 'value');
+
+    config(['ane.claude_code.enabled' => false]);
+    expect($types())->not->toContain('claude_code');
+    $this->post($this->base.'/provedores', ['name' => 'Plano', 'type' => 'claude_code'])->assertSessionHasErrors('type');
+
+    config(['ane.claude_code.enabled' => true]);
+    expect($types())->toContain('claude_code');
+    $this->post($this->base.'/provedores', ['name' => 'Plano', 'type' => 'claude_code', 'api_key' => 'ignorada', 'base_url' => 'http://x'])
+        ->assertRedirect()->assertSessionHasNoErrors();
+    $conn = ProviderConnection::query()->sole();
+    expect($conn->type)->toBe(ProviderType::ClaudeCode)
+        ->and($conn->api_key)->toBeNull()
+        ->and($conn->base_url)->toBeNull()
+        ->and($conn->models()->pluck('model')->all())->toBe(['sonnet']);
+});

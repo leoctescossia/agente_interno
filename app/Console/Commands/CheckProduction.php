@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Console\SchedulerHeartbeat;
 use App\Domain\Ai\Agents\Models\Agent;
 use App\Domain\Ai\Providers\Models\ProviderConnection;
+use App\Domain\Ai\Providers\ProviderType;
 use App\Domain\Ai\Workflows\Models\Workflow;
 use App\Domain\Llm\Models\ModelPrice;
 use App\Domain\Tenancy\Models\Tenant;
@@ -38,6 +39,7 @@ final class CheckProduction extends Command
         $this->infrastructure($migrator);
         $this->storage();
         $this->llm();
+        $this->claudeCode();
         $this->panelAssets();
         $this->realtime();
         $this->tenants();
@@ -133,6 +135,14 @@ final class CheckProduction extends Command
         $withoutPrice = array_values(array_filter($models, fn (string $m) => ! ModelPrice::query()->where('model', $m)
             ->where('valid_from', '<=', now())->where(fn ($q) => $q->whereNull('valid_to')->orWhere('valid_to', '>', now()))->exists()));
         $this->check($withoutPrice === [], 'preço dos modelos (ane:llm:price)', 'custos ficam nulos para: '.implode(', ', $withoutPrice), warnOnly: true);
+    }
+
+    /** Claude Code com o plano do claude.ai é só para uso pessoal em desenvolvimento (D-118). */
+    private function claudeCode(): void
+    {
+        $this->check(! config('ane.claude_code.enabled'), 'ANE_CLAUDE_CODE_ENABLED=false', 'o login do plano do claude.ai não pode atender um serviço: use chave de API');
+        $connections = app(TenantContext::class)->runAsSystem(fn () => ProviderConnection::query()->where('type', ProviderType::ClaudeCode)->count());
+        $this->check($connections === 0, 'sem conexões "Claude Code (plano pessoal)"', "$connections conexão(ões): troque os agentes para um provedor com chave de API e remova-as");
     }
 
     private function panelAssets(): void
