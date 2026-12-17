@@ -97,6 +97,9 @@ Testes HTTP com asserções do Inertia (`assertInertia`) em `/painel/{slug}`; `t
 | Health com fila atrasada e scheduler parado; Reverb informativo (`tempo_real`), sem degradar | `Api/AuthAndHealthTest` |
 | Máscara de dados pessoais nos logs e no Sentry | `Unit/Logging/MaskPiiProcessorTest` |
 | Conexão com a chave do servidor (`.env`): nada no banco, troca na hora, volta para chave própria; driver envia a chave do `.env`; `ane:provider:connect` | `Ai/ProvidersPanelTest` |
+| Claude Code com o plano pessoal: `claude -p` isolado, sem chave de API, ferramentas pelo schema, desligado em produção | `Ai/ClaudeCodeDriverTest` |
+| Preços de referência da OpenAI/Anthropic, correlação de nomes e catálogo do OpenRouter; Claude Code custa zero | `Ai/ProvidersPanelTest` |
+| Supervisão: revisão do turno, bronca no contexto dos próximos turnos, correção ao cliente (enviada, desligada, atrasada), ferramentas, fora do fluxo, painel | `Ai/SupervisionTest` |
 | `ane:check-production` (falhas, configuração completa, disco que devolve conteúdo diferente, tempo real, tenant pronto para responder) | `CheckProductionTest` |
 | Cabeçalhos de segurança, acesso ao Horizon, proxies confiáveis | `HardeningTest` |
 

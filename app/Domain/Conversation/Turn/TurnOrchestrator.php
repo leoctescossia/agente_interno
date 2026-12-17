@@ -16,6 +16,7 @@ use App\Domain\Media\Models\MediaAnalysis;
 use App\Domain\Memory\StateRepository;
 use App\Domain\Support\ConversationLock;
 use App\Domain\Tenancy\TenantContext;
+use App\Jobs\SuperviseTurnJob;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\DB;
@@ -259,6 +260,12 @@ final class TurnOrchestrator
         $conversation->cost_total_micros = (int) LlmCall::query()->where('conversation_id', $conversation->id)->sum('cost_micros');
         $conversation->save();
         $turn->decision = [...$result->toArray(), ...($result->audit['decision'] ?? [])];
+        // Agentes de supervisão revisam o turno depois do commit (D-120).
+        $executionId = $result->audit['decision']['execution_id'] ?? null;
+        if (is_string($executionId) && ! $turn->dry_run) {
+            $tenantId = $turn->tenant_id;
+            DB::afterCommit(fn () => SuperviseTurnJob::dispatch($tenantId, $executionId));
+        }
         $turn->interpretation = $result->audit['interpretation'] ?? null;
         $turn->parameters_snapshot = $result->audit['parameters'] ?? null;
         $turn->save();

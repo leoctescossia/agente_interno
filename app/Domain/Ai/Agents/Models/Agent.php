@@ -18,6 +18,7 @@ use Illuminate\Support\Carbon;
  * @property string $key
  * @property string $name
  * @property string $role
+ * @property string $kind atendimento | supervisao
  * @property string $avatar_shape
  * @property string $avatar_color
  * @property bool $favorite
@@ -47,16 +48,24 @@ class Agent extends DomainModel
 
     public const MODE_MANUAL = 'manual';
 
+    /** Atende clientes dentro dos fluxos. */
+    public const KIND_SERVICE = 'atendimento';
+
+    /** Supervisor, gerente etc.: revisa o trabalho dos agentes de atendimento (D-120). Não entra em fluxos. */
+    public const KIND_SUPERVISION = 'supervisao';
+
+    public const KINDS = [self::KIND_SERVICE, self::KIND_SUPERVISION];
+
     /** Campos do rascunho que entram numa versão (e que a tela compara com a publicada). */
     public const VERSIONED = ['name', 'role', 'instructions', 'prompt_mode', 'prompt', 'provider_model_id', 'fallback_model_id',
         'effort', 'show_reasoning', 'max_output_tokens', 'tools', 'settings'];
 
-    protected $fillable = ['tenant_id', 'key', 'name', 'role', 'avatar_shape', 'avatar_color', 'favorite', 'instructions', 'prompt_mode', 'prompt',
+    protected $fillable = ['tenant_id', 'key', 'kind', 'name', 'role', 'avatar_shape', 'avatar_color', 'favorite', 'instructions', 'prompt_mode', 'prompt',
         'provider_model_id', 'fallback_model_id', 'effort', 'show_reasoning', 'max_output_tokens', 'tools', 'settings', 'prompt_outdated'];
 
     protected $attributes = ['tools' => '[]', 'settings' => '{}', 'instructions' => '', 'prompt' => '', 'role' => '',
         'prompt_mode' => self::MODE_GENERATED, 'show_reasoning' => true, 'max_output_tokens' => 4096, 'favorite' => false,
-        'avatar_shape' => 'gota', 'avatar_color' => '#4fbfa8', 'prompt_outdated' => false];
+        'avatar_shape' => 'gota', 'avatar_color' => '#4fbfa8', 'prompt_outdated' => false, 'kind' => self::KIND_SERVICE];
 
     protected function casts(): array
     {
@@ -75,6 +84,28 @@ class Agent extends DomainModel
     public function scopeActive(Builder $query): void
     {
         $query->whereNull('archived_at');
+    }
+
+    public function isSupervisor(): bool
+    {
+        return $this->kind === self::KIND_SUPERVISION;
+    }
+
+    /**
+     * Configuração de supervisão (settings do rascunho ou da versão publicada).
+     *
+     * @param  array<string, mixed>  $settings
+     * @return array{supervisiona: list<string>, amostragem: int, corrigir_cliente: bool}
+     */
+    public static function supervisionSettings(array $settings): array
+    {
+        $ids = $settings['supervisiona'] ?? [];
+
+        return [
+            'supervisiona' => is_array($ids) ? array_values(array_filter($ids, 'is_string')) : [],
+            'amostragem' => max(1, min(100, (int) ($settings['amostragem'] ?? 100))),
+            'corrigir_cliente' => (bool) ($settings['corrigir_cliente'] ?? true),
+        ];
     }
 
     /** @return BelongsTo<ProviderModel, $this> */

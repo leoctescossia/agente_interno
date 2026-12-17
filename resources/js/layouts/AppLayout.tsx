@@ -2,6 +2,7 @@ import { Head, Link, router, usePage } from '@inertiajs/react';
 import * as Dropdown from '@radix-ui/react-dropdown-menu';
 import {
     Activity,
+    BadgeCheck,
     BookOpen,
     Bot,
     ChevronsUpDown,
@@ -36,6 +37,7 @@ const NAV: { title: string; items: NavItem[] }[] = [
             { label: 'Agentes', icon: Bot, path: 'agentes' },
             { label: 'Fluxos', icon: Workflow, path: 'fluxos' },
             { label: 'Execuções', icon: Activity, path: 'execucoes' },
+            { label: 'Supervisão', icon: BadgeCheck, path: 'supervisao' },
             { label: 'Simulador', icon: FlaskConical, path: 'simulador' },
         ],
     },

@@ -97,7 +97,7 @@ final class WorkflowController
                 'createdAt' => $v->created_at->toIso8601String(),
                 'current' => $v->id === $model->published_version_id,
             ])->values(),
-            'agents' => Agent::query()->active()->with('model')->orderBy('name')->get()->map(fn (Agent $a) => [
+            'agents' => Agent::query()->active()->where('kind', Agent::KIND_SERVICE)->with('model')->orderBy('name')->get()->map(fn (Agent $a) => [
                 'id' => $a->id,
                 'key' => $a->key,
                 'name' => $a->name,

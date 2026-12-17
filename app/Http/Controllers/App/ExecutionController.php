@@ -6,6 +6,7 @@ use App\Domain\Ai\Agents\Models\Agent;
 use App\Domain\Ai\Runtime\Models\Execution;
 use App\Domain\Ai\Runtime\Models\ExecutionEvent;
 use App\Domain\Ai\Runtime\Models\ExecutionStep;
+use App\Domain\Ai\Supervision\Models\SupervisionReview;
 use App\Domain\Ai\Workflows\Models\Workflow;
 use App\Domain\Ai\Workflows\Models\WorkflowVersion;
 use App\Domain\Conversation\Enums\TurnStatus;
@@ -171,6 +172,8 @@ final class ExecutionController
                 'error' => $s->error,
                 'startedAt' => $s->started_at->toIso8601String(),
             ])->values(),
+            'reviews' => SupervisionReview::query()->where('execution_id', $e->id)->with(['supervisor', 'feedbacks.agent'])->orderBy('created_at')->get()
+                ->map(fn (SupervisionReview $r) => SupervisionController::present($r))->values(),
             'events' => ExecutionEvent::query()->where('execution_id', $e->id)->orderBy('seq')->get()->map(fn (ExecutionEvent $ev) => [
                 'seq' => $ev->seq,
                 'type' => $ev->type,

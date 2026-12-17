@@ -107,6 +107,8 @@ final class GraphValidator
                     $agent = is_string($agentId) ? $agents->get($agentId) : null;
                     if ($agent === null) {
                         $add($node['id'], 'Escolha um agente (ativo) para este nó.');
+                    } elseif ($agent->isSupervisor()) {
+                        $add($node['id'], "{$agent->name} é um agente de supervisão: ele revisa os atendimentos de fora do fluxo e não entra como nó.");
                     } elseif ($agent->published_version_id === null) {
                         $add($node['id'], "O agente {$agent->name} ainda não foi publicado.");
                     }

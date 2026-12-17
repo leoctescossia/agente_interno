@@ -11,6 +11,7 @@ use App\Http\Controllers\App\KnowledgeController;
 use App\Http\Controllers\App\PanelController;
 use App\Http\Controllers\App\ProviderController;
 use App\Http\Controllers\App\SimulatorController;
+use App\Http\Controllers\App\SupervisionController;
 use App\Http\Controllers\App\TwoFactorController;
 use App\Http\Controllers\App\UserController;
 use App\Http\Controllers\App\WorkflowController;
@@ -56,6 +57,9 @@ Route::middleware(HandleInertiaRequests::class)->group(function (): void {
             Route::post('/agentes/{agent}/publicar', [AgentController::class, 'publish'])->name('panel.agents.publish');
             Route::post('/agentes/{agent}/versoes/{version}/restaurar', [AgentController::class, 'restore'])->name('panel.agents.restore');
             Route::post('/agentes/{agent}/testar', [AgentController::class, 'test'])->middleware('throttle:30,1')->name('panel.agents.test');
+            Route::post('/agentes/{agent}/retornos/{feedback}/alternar', [AgentController::class, 'toggleFeedback'])->name('panel.agents.feedback.toggle');
+
+            Route::get('/supervisao', [SupervisionController::class, 'index'])->name('panel.supervision');
 
             Route::get('/fluxos', [WorkflowController::class, 'index'])->name('panel.workflows');
             Route::post('/fluxos', [WorkflowController::class, 'store'])->name('panel.workflows.store');

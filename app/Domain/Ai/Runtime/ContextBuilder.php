@@ -25,6 +25,14 @@ final class ContextBuilder
         $out[] = '- Agente responsável pela conversa: '.($responsible !== null ? ($run->agentByKey($responsible)?->name() ?? $responsible) : 'nenhum ainda');
         $out[] = "- Você é: {$agent->name()} (`{$agent->key()}`)";
 
+        if ($agent->guidance !== []) {
+            $out[] = '';
+            $out[] = '# Orientações da supervisão (siga nestes e nos próximos atendimentos)';
+            foreach ($agent->guidance as $item) {
+                $out[] = "- {$item['de']} ({$item['tipo']}): {$item['texto']}";
+            }
+        }
+
         if ($graph->fields() !== []) {
             $out[] = '';
             $out[] = '# Dados do cliente';

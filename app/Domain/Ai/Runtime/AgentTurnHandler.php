@@ -6,6 +6,7 @@ use App\Domain\Ai\Agents\Models\Agent;
 use App\Domain\Ai\Agents\Models\AgentVersion;
 use App\Domain\Ai\Providers\Models\ProviderModel;
 use App\Domain\Ai\Runtime\Models\Execution;
+use App\Domain\Ai\Supervision\Models\AgentFeedback;
 use App\Domain\Ai\Workflows\Graph;
 use App\Domain\Ai\Workflows\Models\WorkflowVersion;
 use App\Domain\Ai\Workflows\WorkflowRepository;
@@ -139,6 +140,15 @@ final class AgentTurnHandler implements TurnHandler
         $models = ProviderModel::query()->with('connection')->where('enabled', true)
             ->whereIn('id', $versions->pluck('provider_model_id')->merge($versions->pluck('fallback_model_id'))->filter())->get()->keyBy('id');
 
+        $guidance = [];
+        $feedbacks = AgentFeedback::query()->whereIn('agent_id', $agents->keys())->where('active', true)
+            ->whereIn('kind', AgentFeedback::GUIDING)->with('fromAgent')->orderByDesc('created_at')->get();
+        foreach ($feedbacks as $feedback) {
+            if (count($guidance[$feedback->agent_id] ?? []) < AgentFeedback::IN_CONTEXT) {
+                $guidance[$feedback->agent_id][] = ['de' => $feedback->fromAgent->name, 'tipo' => $feedback->kind, 'texto' => $feedback->text];
+            }
+        }
+
         foreach ($graph->nodesOfType('agente') as $node) {
             $agent = $agents->get((string) ($node['data']['agent_id'] ?? ''));
             $version = $agent !== null ? $versions->get((string) $agent->published_version_id) : null;
@@ -146,7 +156,8 @@ final class AgentTurnHandler implements TurnHandler
             if ($agent === null || $version === null || $model === null) {
                 continue; // o nó falha com erro de configuração quando for alcançado
             }
-            $loaded[$agent->id] = new LoadedAgent($agent, $version, $model, $version->fallback_model_id !== null ? $models->get($version->fallback_model_id) : null, $node['id']);
+            $loaded[$agent->id] = new LoadedAgent($agent, $version, $model, $version->fallback_model_id !== null ? $models->get($version->fallback_model_id) : null, $node['id'],
+                array_reverse($guidance[$agent->id] ?? []));
         }
 
         return $loaded;

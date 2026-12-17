@@ -50,6 +50,9 @@ final class AgentService
         if ($agent->fallback_model_id !== null && ! (ProviderModel::query()->find($agent->fallback_model_id)->enabled ?? false)) {
             $errors['fallback_model_id'] = 'O modelo de contingência não está habilitado.';
         }
+        if ($agent->isSupervisor() && Agent::supervisionSettings($agent->settings)['supervisiona'] === []) {
+            $errors['supervision'] = 'Escolha ao menos um agente de atendimento para este supervisor supervisionar.';
+        }
         if (trim($agent->prompt) === '') {
             $errors['prompt'] = $agent->prompt_mode === Agent::MODE_GENERATED
                 ? 'Gere o prompt a partir das instruções (ou escreva-o) antes de publicar.'

@@ -29,7 +29,7 @@ final class PromptGenerator
     {
         $context = $this->context($agent, $extraContext);
         $result = $this->gateway->chat($generator, new ChatRequest(
-            system: (string) file_get_contents(resource_path('prompts/agentes.gerador_prompt.md')),
+            system: (string) file_get_contents(resource_path($agent->isSupervisor() ? 'prompts/agentes.gerador_prompt_supervisor.md' : 'prompts/agentes.gerador_prompt.md')),
             messages: [ChatMessage::user($this->brief($agent, $context))],
             effort: $generator->caps()->effort ? 'medium' : null,
             showReasoning: false,
@@ -72,7 +72,7 @@ final class PromptGenerator
     /** @param array<string, mixed> $context */
     private function brief(Agent $agent, array $context): string
     {
-        $lines = ['# Agente', "Nome: {$agent->name}"];
+        $lines = ['# Agente', "Nome: {$agent->name}", 'Tipo: '.($agent->isSupervisor() ? 'supervisão (revisa o trabalho dos agentes de atendimento)' : 'atendimento')];
         if ($agent->role !== '') {
             $lines[] = "Papel: {$agent->role}";
         }

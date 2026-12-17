@@ -11,6 +11,7 @@ use App\Domain\Ai\Agents\PromptGenerator;
 use App\Domain\Ai\Chat\ChatRequest;
 use App\Domain\Ai\Providers\Capabilities;
 use App\Domain\Ai\Providers\Models\ProviderModel;
+use App\Domain\Ai\Supervision\Models\AgentFeedback;
 use App\Domain\Ai\Workflows\WorkflowRepository;
 use App\Domain\Llm\LlmException;
 use App\Domain\Panel\AuditLogger;
@@ -43,7 +44,7 @@ final class AgentController
 
     public function index(Request $request, ?string $agent = null): Response
     {
-        $list = Agent::query()->active()->with('model.connection')->orderByDesc('favorite')->orderBy('name')->get();
+        $list = Agent::query()->active()->with(['model.connection', 'publishedVersion'])->orderByDesc('favorite')->orderBy('name')->get();
         $selected = $agent !== null ? $list->firstWhere('id', $agent) : null;
         if ($agent !== null && $selected === null) {
             abort(404);
@@ -61,6 +62,7 @@ final class AgentController
             'agents' => $list->map(fn (Agent $a) => [
                 'id' => $a->id,
                 'key' => $a->key,
+                'kind' => $a->kind,
                 'name' => $a->name,
                 'role' => $a->role,
                 'shape' => $a->avatar_shape,
@@ -98,8 +100,15 @@ final class AgentController
             'avatar_color' => ['required', 'regex:/^#[0-9a-fA-F]{6}$/'],
             'provider_model_id' => ['nullable', $this->enabledModelRule()],
             'instructions' => ['nullable', 'string', 'max:20000'],
+            'kind' => ['nullable', Rule::in(Agent::KINDS)],
         ]);
-        $agent = $this->agents->create([...$data, 'role' => $data['role'] ?? '', 'instructions' => $data['instructions'] ?? '']);
+        $kind = $data['kind'] ?? Agent::KIND_SERVICE;
+        $agent = $this->agents->create([...$data, 'kind' => $kind, 'role' => $data['role'] ?? '', 'instructions' => $data['instructions'] ?? '',
+            // Supervisor nasce supervisionando todos os agentes de atendimento, conferindo a base e podendo corrigir o cliente.
+            ...($kind === Agent::KIND_SUPERVISION ? [
+                'settings' => ['supervisiona' => Agent::query()->active()->where('kind', Agent::KIND_SERVICE)->pluck('id')->all(), 'amostragem' => 100, 'corrigir_cliente' => true],
+                'tools' => ['base_conhecimento'],
+            ] : [])]);
         $this->audit->log('create_agent', $agent, after: ['name' => $agent->name, 'key' => $agent->key]);
 
         return redirect($this->url($agent))->with('status', 'Agente criado. Gere o prompt a partir das instruções e publique.');
@@ -124,8 +133,18 @@ final class AgentController
             'show_reasoning' => ['sometimes', 'boolean'],
             'max_output_tokens' => ['sometimes', 'integer', 'min:256', 'max:128000'],
             'tools' => ['sometimes', 'array'],
-            'tools.*' => ['string', Rule::in(AgentTools::keys())],
+            'tools.*' => ['string', Rule::in($model->isSupervisor() ? AgentTools::SUPERVISION : AgentTools::keys())],
+            'supervision' => ['sometimes', 'array'],
+            'supervision.supervisiona' => ['array'],
+            'supervision.supervisiona.*' => ['string', Rule::exists('agents', 'id')->where('tenant_id', $this->tenants->id())->where('kind', Agent::KIND_SERVICE)->whereNull('archived_at')],
+            'supervision.amostragem' => ['integer', 'min:1', 'max:100'],
+            'supervision.corrigir_cliente' => ['boolean'],
         ]);
+        if (isset($data['supervision'])) {
+            abort_unless($model->isSupervisor(), 422);
+            $data['settings'] = [...$model->settings, ...Agent::supervisionSettings([...Agent::supervisionSettings($model->settings), ...$data['supervision']])];
+            unset($data['supervision']);
+        }
         foreach (['role', 'instructions', 'prompt'] as $text) {
             if (array_key_exists($text, $data)) {
                 $data[$text] = (string) ($data[$text] ?? '');
@@ -171,7 +190,8 @@ final class AgentController
         }
 
         try {
-            $prompt = $generator->generate($model, $generatorModel, AuditLogger::actor($this->user($request)), $workflows->agentContext($model));
+            $context = $model->isSupervisor() ? $this->supervisionContext($model) : $workflows->agentContext($model);
+            $prompt = $generator->generate($model, $generatorModel, AuditLogger::actor($this->user($request)), $context);
         } catch (LlmException $e) {
             return back()->with('error', 'Não foi possível gerar o prompt: '.$e->getMessage());
         }
@@ -242,10 +262,25 @@ final class AgentController
     private function detail(Agent $agent): array
     {
         $versions = AgentVersion::query()->where('agent_id', $agent->id)->with('model')->orderByDesc('version')->get();
+        $feedbacks = AgentFeedback::query()
+            ->where($agent->isSupervisor() ? 'from_agent_id' : 'agent_id', $agent->id)
+            ->with(['fromAgent', 'agent', 'review'])->orderByDesc('created_at')->limit(40)->get();
 
         return [
             'id' => $agent->id,
             'key' => $agent->key,
+            'kind' => $agent->kind,
+            'supervision' => $agent->isSupervisor() ? Agent::supervisionSettings($agent->settings) : null,
+            'feedbacks' => $feedbacks->map(fn (AgentFeedback $f) => [
+                'id' => $f->id,
+                'kind' => $f->kind,
+                'text' => $f->text,
+                'active' => $f->active,
+                'from' => $f->fromAgent->name,
+                'to' => $f->agent->name,
+                'executionId' => $f->review?->execution_id,
+                'createdAt' => $f->created_at->toIso8601String(),
+            ])->values(),
             'name' => $agent->name,
             'role' => $agent->role,
             'shape' => $agent->avatar_shape,
@@ -272,6 +307,34 @@ final class AgentController
                 'modelLabel' => $v->model->label,
                 'current' => $v->id === $agent->published_version_id,
             ])->values(),
+        ];
+    }
+
+    /** Liga/desliga um retorno da supervisão (desligado não entra mais no contexto do agente). */
+    public function toggleFeedback(Request $request, string $agent, string $feedback): RedirectResponse
+    {
+        $this->ensureAdmin($request);
+        $model = $this->find($agent);
+        $item = AgentFeedback::query()->where(fn ($q) => $q->where('agent_id', $model->id)->orWhere('from_agent_id', $model->id))->findOrFail($feedback);
+        $item->forceFill(['active' => ! $item->active, 'archived_by' => $item->active ? AuditLogger::actor($this->user($request)) : null])->save();
+        $this->audit->log($item->active ? 'restore_agent_feedback' : 'archive_agent_feedback', $model, after: ['feedback' => $item->id]);
+
+        return back()->with('status', $item->active ? 'Retorno reativado.' : 'Retorno arquivado: não entra mais no contexto do agente.');
+    }
+
+    /**
+     * Contexto do gerador de prompt de um supervisor: os agentes que ele supervisiona.
+     *
+     * @return array<string, mixed>
+     */
+    private function supervisionContext(Agent $agent): array
+    {
+        $ids = Agent::supervisionSettings($agent->settings)['supervisiona'];
+
+        return [
+            'agentes_supervisionados' => Agent::query()->active()->whereIn('id', $ids)->orderBy('name')->get()
+                ->map(fn (Agent $a) => ['nome' => $a->name, 'papel' => $a->role, 'instrucoes' => mb_substr($a->instructions, 0, 2000)])->values()->all(),
+            'pode_corrigir_o_cliente' => Agent::supervisionSettings($agent->settings)['corrigir_cliente'],
         ];
     }
 

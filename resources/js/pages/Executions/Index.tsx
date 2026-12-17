@@ -22,6 +22,7 @@ import { AgentAvatar, type AgentShape } from '@/components/AgentAvatar';
 import { toRfEdges, toRfNodes } from '@/components/flow/convert';
 import { type NodeRunState, nodeTypes } from '@/components/flow/FlowNode';
 import { Badge, Button, IconButton, Segmented, Select } from '@/components/ui';
+import { type Review, SupervisionReviewCard } from '@/components/SupervisionReview';
 import { AppLayout } from '@/layouts/AppLayout';
 import { cn } from '@/lib/cn';
 import { dateTime, ms, tokens, usd } from '@/lib/format';
@@ -83,6 +84,7 @@ interface Detail extends Omit<Summary, 'steps'> {
     incoming: { id: string; text: string; at: string | null }[];
     steps: Step[];
     events: EventItem[];
+    reviews: Review[];
 }
 
 interface Props {
@@ -287,6 +289,14 @@ function ExecutionView({ detail, agents, canRerun, base }: { detail: Detail; age
                     ))}
                     <Timeline events={events} steps={steps} live={live} byKey={byKey} byId={byId} focus={focus} onFocus={(id) => { setFocus(id); setTab('passo'); }} running={status === 'running'} />
                     {status !== 'running' ? <Final detail={detail} /> : null}
+                    {detail.reviews.length > 0 ? (
+                        <section className="space-y-4 border-t border-dashed border-line pt-4">
+                            <h3 className="text-xs font-medium text-faint uppercase">Supervisão deste atendimento</h3>
+                            {detail.reviews.map((r) => (
+                                <SupervisionReviewCard key={r.id} review={r} showExecution={false} />
+                            ))}
+                        </section>
+                    ) : null}
                     <div ref={bottom} />
                 </div>
             </section>

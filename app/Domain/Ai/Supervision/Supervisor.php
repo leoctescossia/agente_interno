@@ -1,0 +1,333 @@
+<?php
+
+namespace App\Domain\Ai\Supervision;
+
+use App\Domain\Ai\Agents\Models\Agent;
+use App\Domain\Ai\Agents\Models\AgentVersion;
+use App\Domain\Ai\Chat\ChatCallContext;
+use App\Domain\Ai\Chat\ChatGateway;
+use App\Domain\Ai\Chat\ChatMessage;
+use App\Domain\Ai\Chat\ChatRequest;
+use App\Domain\Ai\Chat\ChatTool;
+use App\Domain\Ai\Providers\Models\ProviderModel;
+use App\Domain\Ai\Runtime\Models\Execution;
+use App\Domain\Ai\Runtime\Models\ExecutionStep;
+use App\Domain\Ai\Supervision\Models\AgentFeedback;
+use App\Domain\Ai\Supervision\Models\SupervisionReview;
+use App\Domain\Ai\Workflows\Models\WorkflowVersion;
+use App\Domain\Ai\Workflows\WorkflowRepository;
+use App\Domain\Conversation\Models\Conversation;
+use App\Domain\Conversation\Models\Message;
+use App\Domain\Conversation\Models\Turn;
+use App\Domain\Delivery\Models\Delivery;
+use App\Domain\Delivery\OutboxWriter;
+use App\Domain\Knowledge\Tools\KnowledgeSearchTool;
+use App\Domain\Knowledge\Tools\ToolContext;
+use App\Domain\Knowledge\Tools\ToolRunner;
+use App\Domain\Llm\LlmException;
+use App\Domain\Memory\StateRepository;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * Um agente de supervisão revisa um turno (D-120): lê a conversa, o que cada agente supervisionado
+ * fez e as ferramentas que usou; avalia, deixa retornos (bronca, sugestão, elogio) para os agentes
+ * e, quando uma informação errada chegou ao cliente, pode mandar a correção.
+ */
+final class Supervisor
+{
+    private const MAX_TOOL_ROUNDS = 3;
+
+    private const FORMAT_RETRIES = 1;
+
+    public function __construct(
+        private readonly ChatGateway $gateway,
+        private readonly ToolRunner $tools,
+        private readonly WorkflowRepository $workflows,
+        private readonly OutboxWriter $outbox,
+        private readonly StateRepository $states,
+    ) {}
+
+    /**
+     * Agentes supervisionados que trabalharam nesta execução, por chave.
+     *
+     * @param  list<string>  $supervisedIds
+     * @return array<string, AgentVersion>
+     */
+    public static function supervisedIn(Execution $execution, array $supervisedIds): array
+    {
+        $versionIds = ExecutionStep::query()->where('execution_id', $execution->id)->whereIn('agent_id', $supervisedIds)
+            ->whereNotNull('agent_version_id')->pluck('agent_version_id')->unique()->all();
+        $agents = Agent::query()->whereIn('id', $supervisedIds)->get()->keyBy('id');
+        $out = [];
+        foreach (AgentVersion::query()->whereIn('id', $versionIds)->get() as $version) {
+            $agent = $agents->get($version->agent_id);
+            if ($agent !== null) {
+                $out[$agent->key] = $version;
+            }
+        }
+
+        return $out;
+    }
+
+    public function review(Agent $supervisor, Execution $execution): ?SupervisionReview
+    {
+        $version = $supervisor->publishedVersion;
+        if ($version === null || SupervisionReview::query()->where('supervisor_id', $supervisor->id)->where('execution_id', $execution->id)->exists()) {
+            return null;
+        }
+        $settings = Agent::supervisionSettings($version->settings);
+        $supervised = self::supervisedIn($execution, $settings['supervisiona']);
+        $turn = Turn::query()->find($execution->turn_id);
+        if ($supervised === [] || $turn === null) {
+            return null;
+        }
+        $base = [
+            'supervisor_id' => $supervisor->id, 'supervisor_version_id' => $version->id, 'conversation_id' => $execution->conversation_id,
+            'turn_id' => $turn->id, 'execution_id' => $execution->id,
+        ];
+
+        $model = ProviderModel::query()->with('connection')->where('enabled', true)->find($version->provider_model_id)
+            ?? ($version->fallback_model_id !== null ? ProviderModel::query()->with('connection')->where('enabled', true)->find($version->fallback_model_id) : null);
+        if ($model === null) {
+            return SupervisionReview::create([...$base, 'status' => SupervisionReview::FAILED, 'error' => 'O modelo do supervisor não está habilitado.']);
+        }
+
+        try {
+            [$output, $result] = $this->ask($supervisor, $version, $model, $execution, $turn, $supervised);
+        } catch (LlmException $e) {
+            return SupervisionReview::create([...$base, 'status' => SupervisionReview::FAILED, 'model_label' => $model->label, 'error' => mb_substr($e->getMessage(), 0, 2000)]);
+        }
+
+        return DB::transaction(function () use ($base, $output, $result, $model, $supervisor, $supervised, $settings, $turn): SupervisionReview {
+            $correction = $output['avaliacao'] !== 'ok' ? $output['correcao_cliente'] : [];
+            $review = SupervisionReview::create([
+                ...$base,
+                'status' => SupervisionReview::OK,
+                'verdict' => $output['avaliacao'],
+                'score' => $output['nota'],
+                'summary' => $output['resumo'],
+                'correction' => $correction !== [] ? $correction : null,
+                'correction_status' => SupervisionReview::CORRECTION_NONE,
+                'model_label' => $model->label,
+                'cost_micros' => $result['cost'],
+                'latency_ms' => $result['latency'],
+            ]);
+            foreach ($output['retornos'] as $feedback) {
+                $target = $supervised[$feedback['agente']] ?? null;
+                if ($target === null) {
+                    continue;
+                }
+                AgentFeedback::create([
+                    'agent_id' => $target->agent_id, 'from_agent_id' => $supervisor->id, 'review_id' => $review->id,
+                    'kind' => $feedback['tipo'], 'text' => $feedback['texto'],
+                    'active' => in_array($feedback['tipo'], AgentFeedback::GUIDING, true),
+                ]);
+            }
+            if ($correction !== []) {
+                $review->correction_status = $settings['corrigir_cliente'] ? $this->sendCorrection($turn, $correction) : SupervisionReview::CORRECTION_DISABLED;
+                $review->save();
+            }
+
+            return $review;
+        });
+    }
+
+    /**
+     * @param  array<string, AgentVersion>  $supervised
+     * @return array{0: array{avaliacao: string, nota: int, resumo: string, retornos: list<array{agente: string, tipo: string, texto: string}>, correcao_cliente: list<string>}, 1: array{cost: int, latency: int}}
+     *
+     * @throws LlmException
+     */
+    private function ask(Agent $supervisor, AgentVersion $version, ProviderModel $model, Execution $execution, Turn $turn, array $supervised): array
+    {
+        $tools = $model->caps()->tools ? $this->toolset($version, $execution, $turn) : [];
+        $request = new ChatRequest(
+            system: trim($version->prompt)."\n\n".SupervisionContract::instructions(),
+            messages: [ChatMessage::user($this->brief($supervisor, $execution, $turn, $supervised))],
+            tools: array_values(array_map(fn (array $t) => $t['tool'], $tools)),
+            outputSchema: SupervisionContract::schema(array_keys($supervised)),
+            schemaName: 'revisao_supervisor',
+            effort: ! $model->caps()->effort ? null : match ($version->effort) {
+                'low' => 'low', 'high' => 'high', 'xhigh' => 'xhigh', 'max' => 'max', default => 'medium',
+            },
+            showReasoning: false,
+            maxOutputTokens: $version->max_output_tokens,
+            cacheKey: 'supervisor:'.$version->id,
+        );
+        $context = new ChatCallContext('supervisao:'.$supervisor->key, 'supervisao', $execution->conversation_id, $turn->id);
+        $cost = $latency = 0;
+        $rounds = self::MAX_TOOL_ROUNDS;
+        $retries = self::FORMAT_RETRIES;
+
+        while (true) {
+            $result = $this->gateway->chat($model, $request, $context);
+            $cost += (int) $result->costMicros;
+            $latency += $result->latencyMs;
+
+            if ($result->toolCalls !== [] && $rounds-- > 0) {
+                $messages = [...$request->messages, $result->asMessage()];
+                foreach ($result->toolCalls as $call) {
+                    $handler = $tools[$call->name]['run'] ?? null;
+                    $out = $handler !== null ? $handler($call->arguments) : ['erro' => 'ferramenta indisponível'];
+                    $messages[] = ChatMessage::toolResult($call->id, (string) json_encode($out, JSON_UNESCAPED_UNICODE), isset($out['erro']));
+                }
+                $request = $request->withMessages($messages);
+
+                continue;
+            }
+
+            $parsed = SupervisionContract::parse($result->json(), array_keys($supervised));
+            if (is_array($parsed)) {
+                return [$parsed, ['cost' => $cost, 'latency' => $latency]];
+            }
+            if ($retries-- <= 0) {
+                throw new LlmException("O supervisor não seguiu o formato: $parsed", retryable: false, invalidOutput: true);
+            }
+            $request = $request->withMessages([...$request->messages, $result->asMessage(),
+                ChatMessage::user("Sua resposta não seguiu o formato: $parsed Responda de novo, só com o objeto JSON.")]);
+        }
+    }
+
+    /**
+     * Ferramentas do supervisor: por ora, a base de conhecimento (para conferir a informação certa).
+     *
+     * @return array<string, array{tool: ChatTool, run: \Closure(array<string, mixed>): array<string, mixed>}>
+     */
+    private function toolset(AgentVersion $version, Execution $execution, Turn $turn): array
+    {
+        if (! in_array('base_conhecimento', $version->tools, true)) {
+            return [];
+        }
+        $workflow = WorkflowVersion::query()->find($execution->workflow_version_id);
+        if ($workflow === null) {
+            return [];
+        }
+        $params = $this->workflows->parameters($workflow);
+        $context = new ToolContext($params, $execution->conversation_id, $turn->id);
+
+        return ['base_conhecimento' => [
+            'tool' => new ChatTool('base_conhecimento', 'Busca trechos aprovados da base de conhecimento da empresa, para conferir se o agente informou certo.', [
+                'type' => 'object', 'additionalProperties' => false, 'required' => ['consulta'],
+                'properties' => ['consulta' => ['type' => 'string', 'description' => 'O que conferir, em poucas palavras.']],
+            ]),
+            'run' => function (array $input) use ($params, $context): array {
+                $categories = $params->get('conhecimento.categorias');
+                $result = $this->tools->run(KnowledgeSearchTool::NAME, [
+                    'consulta' => mb_substr((string) ($input['consulta'] ?? ''), 0, 1000),
+                    'categorias' => is_array($categories) ? array_values($categories) : null,
+                ], $context);
+
+                return $result->ok ? $result->output : ['erro' => $result->error];
+            },
+        ]];
+    }
+
+    /** @param array<string, AgentVersion> $supervised */
+    private function brief(Agent $supervisor, Execution $execution, Turn $turn, array $supervised): string
+    {
+        $out = ['# Agentes que você supervisiona e que trabalharam neste turno'];
+        foreach ($supervised as $key => $agent) {
+            $out[] = "## {$agent->name} (`$key`)";
+            if ($agent->role !== '') {
+                $out[] = "Papel: {$agent->role}";
+            }
+            if (trim($agent->instructions) !== '') {
+                $out[] = 'Instruções que ele recebeu: '.mb_substr(trim($agent->instructions), 0, 3000);
+            }
+        }
+
+        $conversation = Conversation::query()->find($execution->conversation_id);
+        if ($conversation !== null) {
+            $state = $this->states->load($conversation);
+            $out[] = '';
+            $out[] = '# Situação';
+            $out[] = '- Etapa do cliente depois do turno: '.($execution->etapa ?? $state->etapa() ?? 'não classificada');
+        }
+
+        $messages = Message::query()->where('conversation_id', $execution->conversation_id)
+            ->where('created_at', '<=', $turn->finished_at ?? now())
+            ->orderByDesc('created_at')->orderByDesc('seq')->orderByDesc('part')->limit(30)->get()->reverse();
+        $out[] = '';
+        $out[] = '# Conversa (as mensagens marcadas com ► são deste turno)';
+        foreach ($messages as $m) {
+            $mark = $m->turn_id === $turn->id ? '► ' : '';
+            $who = $m->direction === Message::DIRECTION_OUT ? 'Atendimento' : 'Cliente';
+            $out[] = "$mark$who: ".mb_substr((string) $m->content, 0, 2000);
+        }
+
+        $out[] = '';
+        $out[] = '# O que os agentes fizeram neste turno';
+        $names = AgentVersion::query()->whereIn('id', ExecutionStep::query()->where('execution_id', $execution->id)->pluck('agent_version_id')->filter())
+            ->pluck('name', 'id');
+        foreach (ExecutionStep::query()->where('execution_id', $execution->id)->whereNotNull('agent_id')->orderBy('seq')->get() as $step) {
+            $name = $names[$step->agent_version_id] ?? '?';
+            $out[] = "## Passo {$step->seq}: $name".($step->kind !== 'no' ? " ({$step->kind})" : '').($step->status !== 'ok' ? ' — FALHOU' : '');
+            if ($step->kind === 'consulta' && is_array($step->input)) {
+                $out[] = 'Pergunta recebida: '.mb_substr((string) ($step->input['pergunta'] ?? ''), 0, 1500);
+            }
+            foreach ($step->tool_calls ?? [] as $call) {
+                $out[] = '- Usou `'.($call['ferramenta'] ?? '?').'` com '.json_encode($call['entrada'] ?? [], JSON_UNESCAPED_UNICODE)
+                    .' → '.mb_substr((string) json_encode($call['saida'] ?? null, JSON_UNESCAPED_UNICODE), 0, 2500);
+            }
+            if ($step->output !== null) {
+                $out[] = 'Saída: '.mb_substr((string) json_encode($step->output, JSON_UNESCAPED_UNICODE), 0, 4000);
+            }
+            if ($step->error !== null) {
+                $out[] = 'Erro: '.mb_substr($step->error, 0, 500);
+            }
+        }
+
+        $previous = AgentFeedback::query()->where('from_agent_id', $supervisor->id)->where('active', true)
+            ->whereIn('agent_id', array_map(fn (AgentVersion $v) => $v->agent_id, $supervised))
+            ->with('agent')->orderByDesc('created_at')->limit(10)->get();
+        if ($previous->isNotEmpty()) {
+            $out[] = '';
+            $out[] = '# Retornos seus que ainda valem (não repita o que já foi dito; cobre se o agente insistir no erro)';
+            foreach ($previous as $feedback) {
+                $out[] = "- Para {$feedback->agent->name} ({$feedback->kind}): {$feedback->text}";
+            }
+        }
+
+        return implode("\n", $out);
+    }
+
+    /**
+     * Envia ao cliente a correção, como continuação do atendimento. Se a conversa já seguiu (outro
+     * turno começou), não envia: a mensagem chegaria fora de contexto.
+     *
+     * @param  list<string>  $messages
+     */
+    private function sendCorrection(Turn $turn, array $messages): string
+    {
+        $conversation = Conversation::query()->whereKey($turn->conversation_id)->lockForUpdate()->firstOrFail();
+        $newer = Turn::query()->where('conversation_id', $conversation->id)->where('dry_run', false)->whereKeyNot($turn->id)
+            ->where('created_at', '>', $turn->created_at)->exists();
+        if ($newer) {
+            return SupervisionReview::CORRECTION_LATE;
+        }
+        $now = now();
+        foreach ($messages as $i => $text) {
+            Message::create([
+                'conversation_id' => $conversation->id,
+                'part' => $i + 1,
+                'direction' => Message::DIRECTION_OUT,
+                'role' => 'ane',
+                'content' => $text,
+                'received_at' => $now,
+                'shadow' => $turn->shadow,
+            ]);
+        }
+        $conversation->last_outbound_at = $now;
+        $conversation->save();
+        $state = $this->states->load($conversation);
+        $this->outbox->write($conversation, Delivery::EVENT_RESPONSE_READY, [
+            'in_reply_to' => [],
+            'messages' => array_map(fn (string $text, int $i) => ['seq' => $i + 1, 'type' => 'text', 'text' => $text, 'delay_ms' => 0], $messages, array_keys($messages)),
+            'actions' => [],
+            'state' => ['etapa' => $state->etapa(), 'status' => $conversation->status->value],
+            'origin' => 'supervisao',
+        ], null, $turn->shadow);
+
+        return SupervisionReview::CORRECTION_SENT;
+    }
+}

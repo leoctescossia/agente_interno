@@ -27,6 +27,9 @@ final class AgentTools
         ],
     ];
 
+    /** Ferramentas que fazem sentido para um agente de supervisão (D-120). */
+    public const SUPERVISION = ['base_conhecimento'];
+
     /** @return list<string> */
     public static function keys(): array
     {
