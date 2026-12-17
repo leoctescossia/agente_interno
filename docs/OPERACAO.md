@@ -32,7 +32,9 @@ podman compose -f compose.prod.yaml up -d
 podman compose -f compose.prod.yaml exec app php artisan ane:user:create voce@empresa.com "Seu Nome" --role=admin --pii
 ```
 
-Depois, no painel (`https://<domínio>/entrar`): cadastre um provedor em **Provedores e modelos** (habilite os modelos e confira os preços), crie e publique os agentes, monte o fluxo e **publique e ative**. O `ane:check-production` avisa, por tenant, o que falta para responder.
+Provedores com a chave no `.env` (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`): `podman compose -f compose.prod.yaml exec app php artisan ane:provider:connect <tenant> openai` (idem `anthropic`, `openrouter`). A chave fica só no `.env`; para trocá-la, edite o `.env` e recrie os containers.
+
+Depois, no painel (`https://<domínio>/entrar`): cadastre um provedor em **Provedores e modelos** (ou confira os ligados pelo comando) (habilite os modelos e confira os preços), crie e publique os agentes, monte o fluxo e **publique e ative**. O `ane:check-production` avisa, por tenant, o que falta para responder.
 
 Banco ou Redis gerenciados: remova os serviços `postgres`/`redis` do `compose.prod.yaml` e aponte `DB_HOST`/`REDIS_HOST`. Com PgBouncer, use o modo **sessão** (o lock de contingência usa advisory lock de sessão, D-29).
 

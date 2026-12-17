@@ -48,6 +48,7 @@ final class ProviderController
                 'baseUrl' => $c->base_url,
                 'effectiveBaseUrl' => $c->baseUrl(),
                 'maskedKey' => $c->maskedKey(),
+                'serverKey' => $c->usesServerKey(),
                 'status' => $c->status,
                 'lastCheckedAt' => $c->last_checked_at?->toIso8601String(),
                 'lastError' => $c->last_error,
@@ -59,6 +60,8 @@ final class ProviderController
                 'defaultBaseUrl' => $t->defaultBaseUrl(),
                 'requiresBaseUrl' => $t->requiresBaseUrl(),
                 'requiresApiKey' => $t->requiresApiKey(),
+                'serverKeyEnv' => $t->serverKeyEnv(),
+                'serverKeyConfigured' => $t->serverKey() !== null,
             ], ProviderType::cases()),
             'capabilityLabels' => Capabilities::LABELS,
         ]);
@@ -67,6 +70,7 @@ final class ProviderController
     public function store(Request $request): RedirectResponse
     {
         $data = $this->validateConnection($request, null);
+        unset($data['settings_server_key_changed']);
         $connection = ProviderConnection::create($data);
         $this->audit->log('create_provider', $connection, after: ['name' => $connection->name, 'type' => $connection->type->value, 'base_url' => $connection->base_url]);
 
@@ -77,12 +81,14 @@ final class ProviderController
     {
         $model = ProviderConnection::query()->findOrFail($connection);
         $data = $this->validateConnection($request, $model);
-        if (($data['api_key'] ?? '') === '') {
+        if (($data['api_key'] ?? '') === '' && ! $data['settings_server_key_changed']) {
             unset($data['api_key']); // em branco = mantém a chave atual
         }
+        unset($data['settings_server_key_changed']);
         $before = ['name' => $model->name, 'base_url' => $model->base_url];
         $model->fill($data)->save();
-        $this->audit->log('update_provider', $model, $before, ['name' => $model->name, 'base_url' => $model->base_url, 'api_key_changed' => isset($data['api_key'])]);
+        $this->audit->log('update_provider', $model, $before, ['name' => $model->name, 'base_url' => $model->base_url,
+            'api_key_changed' => array_key_exists('api_key', $data), 'server_key' => $model->usesServerKey()]);
 
         return $this->syncAndRedirect($model, 'Conexão atualizada.');
     }
@@ -221,13 +227,37 @@ final class ProviderController
             'name' => ['required', 'string', 'max:80', Rule::unique('provider_connections', 'name')->where('tenant_id', $this->tenants->id())->ignore($existing?->id)],
             'type' => $existing === null ? ['required', Rule::enum(ProviderType::class)] : ['prohibited'],
             'base_url' => [$type !== null && $type->requiresBaseUrl() ? 'required' : 'nullable', 'string', 'max:300', 'url:http,https'],
-            'api_key' => [$existing === null && $type !== null && $type->requiresApiKey() ? 'required' : 'nullable', 'string', 'max:500'],
+            'server_key' => ['sometimes', 'boolean'],
+            'api_key' => [
+                $existing === null && $type !== null && $type->requiresApiKey() && ! $request->boolean('server_key') ? 'required' : 'nullable',
+                'string', 'max:500',
+            ],
         ]);
-        if (isset($data['base_url'])) {
-            $data['base_url'] = rtrim((string) $data['base_url'], '/');
-        }
         if ($type === null) {
             throw ValidationException::withMessages(['type' => 'Tipo inválido.']);
+        }
+        $serverKey = $request->boolean('server_key', $existing?->usesServerKey() ?? false);
+        if ($serverKey && $type->serverKeyEnv() === null) {
+            throw ValidationException::withMessages(['server_key' => 'Este tipo de provedor não tem chave no .env do servidor.']);
+        }
+        if ($serverKey && $type->serverKey() === null) {
+            throw ValidationException::withMessages(['server_key' => "Defina {$type->serverKeyEnv()} no .env do servidor antes."]);
+        }
+        unset($data['server_key']);
+        $settings = $existing !== null ? $existing->settings : [];
+        if ($serverKey) {
+            $settings['key_source'] = ProviderConnection::KEY_FROM_SERVER;
+            $data['api_key'] = null; // a chave do servidor não é copiada para o banco
+        } else {
+            unset($settings['key_source']);
+        }
+        $data['settings'] = $settings;
+        $data['settings_server_key_changed'] = $serverKey !== ($existing?->usesServerKey() ?? false);
+        if (! $serverKey && $existing?->usesServerKey() && ($data['api_key'] ?? '') === '' && $type->requiresApiKey()) {
+            throw ValidationException::withMessages(['api_key' => 'Informe a chave para deixar de usar a do servidor.']);
+        }
+        if (isset($data['base_url'])) {
+            $data['base_url'] = rtrim((string) $data['base_url'], '/');
         }
 
         return $data;

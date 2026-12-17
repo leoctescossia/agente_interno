@@ -37,6 +37,25 @@ enum ProviderType: string
     }
 
     /** Serviços locais (Ollama, LM Studio) costumam funcionar sem chave. */
+    /** Variável do .env com a chave do servidor para este tipo, se houver (config ane.provider_keys). */
+    public function serverKeyEnv(): ?string
+    {
+        return match ($this) {
+            self::OpenAi => 'OPENAI_API_KEY',
+            self::Anthropic => 'ANTHROPIC_API_KEY',
+            self::OpenRouter => 'OPENROUTER_API_KEY',
+            default => null,
+        };
+    }
+
+    /** Chave do servidor para este tipo (vazia = não configurada). */
+    public function serverKey(): ?string
+    {
+        $key = config('ane.provider_keys.'.$this->value);
+
+        return is_string($key) && $key !== '' ? $key : null;
+    }
+
     public function requiresApiKey(): bool
     {
         return $this !== self::OpenAiCompatible;

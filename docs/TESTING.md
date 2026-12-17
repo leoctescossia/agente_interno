@@ -96,6 +96,7 @@ Testes HTTP com asserções do Inertia (`assertInertia`) em `/painel/{slug}`; `t
 | Mídia no S3 real (SeaweedFS do compose): ingestão, análise, arquivo sem EXIF, pré-visualização; `ane:media:move-disk` local → S3 (idempotente) e expurgo no S3 | `Storage/S3MediaTest` — só com `ANE_TEST_S3_ENDPOINT=http://127.0.0.1:58333` e `podman compose up -d s3` |
 | Health com fila atrasada e scheduler parado; Reverb informativo (`tempo_real`), sem degradar | `Api/AuthAndHealthTest` |
 | Máscara de dados pessoais nos logs e no Sentry | `Unit/Logging/MaskPiiProcessorTest` |
+| Conexão com a chave do servidor (`.env`): nada no banco, troca na hora, volta para chave própria; driver envia a chave do `.env`; `ane:provider:connect` | `Ai/ProvidersPanelTest` |
 | `ane:check-production` (falhas, configuração completa, disco que devolve conteúdo diferente, tempo real, tenant pronto para responder) | `CheckProductionTest` |
 | Cabeçalhos de segurança, acesso ao Horizon, proxies confiáveis | `HardeningTest` |
 

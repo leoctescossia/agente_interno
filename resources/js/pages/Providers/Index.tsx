@@ -33,6 +33,7 @@ interface Connection {
     baseUrl: string | null;
     effectiveBaseUrl: string | null;
     maskedKey: string | null;
+    serverKey: boolean;
     status: 'unchecked' | 'ok' | 'error';
     lastCheckedAt: string | null;
     lastError: string | null;
@@ -45,6 +46,8 @@ interface TypeOption {
     defaultBaseUrl: string | null;
     requiresBaseUrl: boolean;
     requiresApiKey: boolean;
+    serverKeyEnv: string | null;
+    serverKeyConfigured: boolean;
 }
 
 interface Props {
@@ -193,7 +196,11 @@ function ConnectionDetail({
                     <p className="mt-0.5 text-sm text-muted">
                         {connection.typeLabel}
                         {connection.effectiveBaseUrl ? ` · ${connection.effectiveBaseUrl}` : ''}
-                        {connection.maskedKey ? ` · chave ${connection.maskedKey}` : ' · sem chave'}
+                        {connection.serverKey
+                            ? ` · chave do servidor (.env)${connection.maskedKey ? ` ${connection.maskedKey}` : ': não definida'}`
+                            : connection.maskedKey
+                              ? ` · chave ${connection.maskedKey}`
+                              : ' · sem chave'}
                     </p>
                     <p className="mt-0.5 text-xs text-faint">Última verificação: {dateTime(connection.lastCheckedAt)}</p>
                     {connection.lastError ? <p className="mt-2 rounded-xl bg-danger/10 px-3 py-2 text-[13px] text-danger">{connection.lastError}</p> : null}
@@ -310,6 +317,7 @@ function ConnectionDialog({ open, onClose, connection, types, base }: { open: bo
         type: connection?.type ?? 'openai',
         base_url: connection?.baseUrl ?? '',
         api_key: '',
+        server_key: connection?.serverKey ?? false,
     });
     const type = types.find((t) => t.value === form.data.type) ?? types[0];
     const editingExisting = connection !== null;
@@ -320,7 +328,7 @@ function ConnectionDialog({ open, onClose, connection, types, base }: { open: bo
     if (key !== lastKey) {
         setLastKey(key);
         if (key !== null) {
-            form.setData({ name: connection?.name ?? '', type: connection?.type ?? 'openai', base_url: connection?.baseUrl ?? '', api_key: '' });
+            form.setData({ name: connection?.name ?? '', type: connection?.type ?? 'openai', base_url: connection?.baseUrl ?? '', api_key: '', server_key: connection?.serverKey ?? false });
             form.clearErrors();
         }
     }
@@ -362,13 +370,31 @@ function ConnectionDialog({ open, onClose, connection, types, base }: { open: bo
                 <Field label={type.requiresBaseUrl ? 'Endereço da API' : 'Endereço da API (opcional)'} error={form.errors.base_url} hint={type.defaultBaseUrl ? `Padrão: ${type.defaultBaseUrl}` : 'Ex.: http://localhost:11434/v1'}>
                     <Input value={form.data.base_url} placeholder={type.defaultBaseUrl ?? 'https://...'} onChange={(e) => form.setData('base_url', e.target.value)} />
                 </Field>
-                <Field
-                    label={type.requiresApiKey && !editingExisting ? 'Chave de API' : 'Chave de API (opcional)'}
-                    error={form.errors.api_key}
-                    hint={editingExisting ? 'Deixe em branco para manter a chave atual.' : undefined}
-                >
-                    <Input type="password" autoComplete="off" value={form.data.api_key} onChange={(e) => form.setData('api_key', e.target.value)} />
-                </Field>
+                {type.serverKeyEnv ? (
+                    <div>
+                        <Switch
+                            checked={form.data.server_key}
+                            disabled={!type.serverKeyConfigured && !form.data.server_key}
+                            onChange={(v) => form.setData('server_key', v)}
+                            label={`Usar a chave do servidor (${type.serverKeyEnv} no .env)`}
+                        />
+                        <p className={cn('mt-1 text-xs', form.errors.server_key ? 'text-danger' : 'text-muted')}>
+                            {form.errors.server_key ??
+                                (type.serverKeyConfigured
+                                    ? 'A chave não é copiada para o banco: trocar no .env vale na hora. Vale para todas as empresas deste servidor.'
+                                    : `${type.serverKeyEnv} não está definida no .env deste servidor.`)}
+                        </p>
+                    </div>
+                ) : null}
+                {!form.data.server_key ? (
+                    <Field
+                        label={type.requiresApiKey && !(editingExisting && !connection.serverKey) ? 'Chave de API' : 'Chave de API (opcional)'}
+                        error={form.errors.api_key}
+                        hint={editingExisting && !connection.serverKey ? 'Deixe em branco para manter a chave atual.' : undefined}
+                    >
+                        <Input type="password" autoComplete="off" value={form.data.api_key} onChange={(e) => form.setData('api_key', e.target.value)} />
+                    </Field>
+                ) : null}
                 <div className="flex justify-end gap-2 pt-2">
                     <Button type="button" variant="ghost" onClick={onClose}>
                         Cancelar

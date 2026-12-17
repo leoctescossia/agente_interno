@@ -15,7 +15,9 @@ use App\Domain\Llm\Models\LlmCall;
 use App\Domain\Panel\Models\AuditLog;
 use App\Domain\Panel\Role;
 use App\Domain\Tenancy\TenantContext;
+use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\Support\FakeChatDriver;
 use Tests\Support\Panel;
@@ -170,4 +172,67 @@ it('não vê nem altera conexão de outro tenant', function () {
 
     $this->put($this->base.'/provedores/'.$foreign->id, ['name' => 'invadido'])->assertNotFound();
     $this->delete($this->base.'/provedores/'.$foreign->id)->assertNotFound();
+});
+
+it('conexão com a chave do servidor (.env): não grava a chave no banco, usa a do .env na hora e pode voltar para chave própria', function () {
+    $this->actingAs(Panel::user(Role::Admin));
+    $this->driver->catalog = [new ModelInfo('claude-x', 'Claude X')];
+
+    config(['ane.provider_keys.anthropic' => null]);
+    $this->post($this->base.'/provedores', ['name' => 'Anthropic', 'type' => 'anthropic', 'server_key' => true])->assertSessionHasErrors('server_key');
+    $this->post($this->base.'/provedores', ['name' => 'Local', 'type' => 'openai_compatible', 'base_url' => 'http://localhost:11434/v1', 'server_key' => true])
+        ->assertSessionHasErrors('server_key');
+
+    config(['ane.provider_keys.anthropic' => 'sk-ant-do-env-111111']);
+    $this->get($this->base.'/provedores')->assertInertia(fn (Assert $page) => $page
+        ->where('types.1.serverKeyEnv', 'ANTHROPIC_API_KEY')->where('types.1.serverKeyConfigured', true));
+    $this->post($this->base.'/provedores', ['name' => 'Anthropic', 'type' => 'anthropic', 'server_key' => true])->assertSessionHas('status');
+
+    $conn = ProviderConnection::query()->sole();
+    expect($conn->usesServerKey())->toBeTrue()
+        ->and(DB::table('provider_connections')->value('api_key'))->toBeNull()
+        ->and($conn->apiKey())->toBe('sk-ant-do-env-111111')
+        ->and($conn->models()->count())->toBe(1);
+    $this->get($this->base.'/provedores')->assertInertia(fn (Assert $page) => $page->where('connections.0.serverKey', true)->where('connections.0.maskedKey', 'sk-a••••1111'));
+
+    // Trocar no .env vale na hora.
+    config(['ane.provider_keys.anthropic' => 'sk-ant-trocada-222222']);
+    expect($conn->fresh()->apiKey())->toBe('sk-ant-trocada-222222');
+
+    // Voltar para chave própria exige informar a chave.
+    $this->put($this->base.'/provedores/'.$conn->id, ['name' => 'Anthropic', 'server_key' => false])->assertSessionHasErrors('api_key');
+    $this->put($this->base.'/provedores/'.$conn->id, ['name' => 'Anthropic', 'server_key' => false, 'api_key' => 'sk-ant-propria'])->assertSessionHas('status');
+    expect($conn->fresh()->usesServerKey())->toBeFalse()->and($conn->fresh()->apiKey())->toBe('sk-ant-propria');
+
+    // E de novo para a do servidor: a chave própria sai do banco.
+    $this->put($this->base.'/provedores/'.$conn->id, ['name' => 'Anthropic', 'server_key' => true])->assertSessionHas('status');
+    expect(DB::table('provider_connections')->value('api_key'))->toBeNull();
+});
+
+it('o driver da OpenAI envia a chave do servidor', function () {
+    config(['ane.provider_keys.openai' => 'sk-openai-do-env-333']);
+    Http::fake(['api.openai.com/v1/models' => Http::response(['data' => [['id' => 'gpt-x', 'object' => 'model']]])]);
+    $conn = ProviderConnection::create(['name' => 'OpenAI', 'type' => ProviderType::OpenAi, 'settings' => ['key_source' => ProviderConnection::KEY_FROM_SERVER]]);
+
+    app(ModelCatalog::class)->sync($conn);
+
+    Http::assertSent(fn (Request $r) => $r->hasHeader('Authorization', 'Bearer sk-openai-do-env-333'));
+});
+
+it('ane:provider:connect conecta com a chave do .env, é idempotente e recusa sem a chave', function () {
+    $this->driver->catalog = [new ModelInfo('anthropic/x', 'X')];
+    config(['ane.provider_keys.openrouter' => null]);
+    $this->artisan('ane:provider:connect', ['tenant' => $this->tenant->slug, 'type' => 'openrouter'])
+        ->expectsOutputToContain('Defina OPENROUTER_API_KEY')->assertFailed();
+    $this->artisan('ane:provider:connect', ['tenant' => $this->tenant->slug, 'type' => 'openai_compatible'])->assertFailed();
+
+    config(['ane.provider_keys.openrouter' => 'sk-or-env-444444']);
+    $this->artisan('ane:provider:connect', ['tenant' => $this->tenant->slug, 'type' => 'openrouter'])->assertSuccessful();
+    $this->artisan('ane:provider:connect', ['tenant' => $this->tenant->slug, 'type' => 'openrouter'])->assertSuccessful();
+
+    $conn = ProviderConnection::query()->sole();
+    expect($conn->name)->toBe('OpenRouter')
+        ->and($conn->usesServerKey())->toBeTrue()
+        ->and($conn->apiKey())->toBe('sk-or-env-444444')
+        ->and($conn->models()->count())->toBe(1);
 });

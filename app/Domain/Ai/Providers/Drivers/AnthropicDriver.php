@@ -283,6 +283,6 @@ final class AnthropicDriver implements ChatDriver
 
         $baseUrl = $connection->baseUrl();
 
-        return new Client(apiKey: (string) $connection->api_key, baseUrl: $baseUrl, requestOptions: $options);
+        return new Client(apiKey: (string) $connection->apiKey(), baseUrl: $baseUrl, requestOptions: $options);
     }
 }

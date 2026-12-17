@@ -108,6 +108,15 @@ return [
         'max_retries' => 2, // 429/5xx/conexão antes do primeiro byte
     ],
 
+    // Chaves de provedor guardadas no .env do servidor. Uma conexão do painel pode usá-las em vez de
+    // guardar a própria chave (opção "chave do servidor"): trocar a chave é só editar o .env. Valem para
+    // todos os tenants, por isso só admin cria conexões.
+    'provider_keys' => [
+        'openai' => env('OPENAI_API_KEY'),
+        'anthropic' => env('ANTHROPIC_API_KEY'),
+        'openrouter' => env('OPENROUTER_API_KEY'),
+    ],
+
     'llm' => [
         'provider' => env('ANE_LLM_PROVIDER', 'openai'),
         'openai' => [

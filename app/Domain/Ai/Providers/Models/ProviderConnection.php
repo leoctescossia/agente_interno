@@ -32,6 +32,9 @@ class ProviderConnection extends DomainModel
 
     public const STATUS_ERROR = 'error';
 
+    /** settings.key_source: a chave vem do .env do servidor (ane.provider_keys) e não fica no banco. */
+    public const KEY_FROM_SERVER = 'server';
+
     protected $fillable = ['tenant_id', 'name', 'type', 'base_url', 'api_key', 'settings', 'status', 'last_checked_at', 'last_error'];
 
     protected $hidden = ['api_key'];
@@ -61,10 +64,21 @@ class ProviderConnection extends DomainModel
         return $url !== null ? rtrim($url, '/') : null;
     }
 
+    public function usesServerKey(): bool
+    {
+        return ($this->settings['key_source'] ?? null) === self::KEY_FROM_SERVER;
+    }
+
+    /** Chave usada nas chamadas: a do .env do servidor ou a guardada (cifrada) na conexão. */
+    public function apiKey(): ?string
+    {
+        return $this->usesServerKey() ? $this->type->serverKey() : $this->api_key;
+    }
+
     /** Chave mascarada para exibição. */
     public function maskedKey(): ?string
     {
-        $key = $this->api_key;
+        $key = $this->apiKey();
         if ($key === null || $key === '') {
             return null;
         }

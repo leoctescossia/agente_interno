@@ -32,7 +32,7 @@ final class OpenAiCompatibleDriver implements ChatDriver
         $payload = $this->payload($model, $request, $caps, $openRouter, $provider);
 
         $response = $this->sendWithRetry(
-            fn () => $this->client($connection->api_key, (string) $connection->baseUrl(), $this->headers($connection), stream: true)->post('/chat/completions', $payload),
+            fn () => $this->client($connection->apiKey(), (string) $connection->baseUrl(), $this->headers($connection), stream: true)->post('/chat/completions', $payload),
             $connection->type->label(),
         );
 
@@ -221,7 +221,7 @@ final class OpenAiCompatibleDriver implements ChatDriver
     public function models(ProviderConnection $connection): array
     {
         $response = $this->sendWithRetry(
-            fn () => $this->client($connection->api_key, (string) $connection->baseUrl(), $this->headers($connection))->get('/models'),
+            fn () => $this->client($connection->apiKey(), (string) $connection->baseUrl(), $this->headers($connection))->get('/models'),
             $connection->type->label(),
         );
 
