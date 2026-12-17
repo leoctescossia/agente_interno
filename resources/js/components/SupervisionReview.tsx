@@ -23,7 +23,9 @@ export interface Review {
     correction: string[] | null;
     correctionStatus: 'nenhuma' | 'enviada' | 'desligada' | 'atrasada';
     error: string | null;
-    executionId: string;
+    executionId: string | null;
+    /** Revisão de uma conversa de teste (modo local): o agente testado. */
+    testAgentId: string | null;
     modelLabel: string | null;
     costMicros: number | null;
     latencyMs: number | null;
@@ -73,9 +75,14 @@ export function SupervisionReviewCard({ review, showExecution = true }: { review
                             {review.costMicros !== null ? ` · ${usd(review.costMicros)}` : ''}
                         </span>
                     ) : null}
-                    {showExecution ? (
+                    {showExecution && review.executionId ? (
                         <Link href={`/painel/${tenant!.slug}/execucoes/${review.executionId}`} className="text-accent hover:underline">
                             ver atendimento
+                        </Link>
+                    ) : null}
+                    {showExecution && review.testAgentId ? (
+                        <Link href={`/painel/${tenant!.slug}/agentes/${review.testAgentId}`} className="text-accent hover:underline">
+                            conversa de teste
                         </Link>
                     ) : null}
                 </header>

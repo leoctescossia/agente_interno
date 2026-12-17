@@ -44,6 +44,8 @@ final class AuditLogger
 
     public const USER = 'user';
 
+    public const SETTINGS = 'settings';
+
     public function __construct(private readonly TenantContext $tenants) {}
 
     public function log(string $action, ?Model $subject = null, mixed $before = null, mixed $after = null, ?string $reason = null, ?User $user = null): AuditLog

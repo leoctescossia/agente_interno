@@ -67,6 +67,19 @@ final class SuperviseTurnJob implements ShouldQueue
     public static function supervisorsFor(Execution $execution): array
     {
         $worked = ExecutionStep::query()->where('execution_id', $execution->id)->whereNotNull('agent_id')->distinct()->pluck('agent_id')->all();
+
+        return self::supervisorsOf(array_values(array_map('strval', $worked)), sample: true);
+    }
+
+    /**
+     * Supervisores publicados (nível supervisor) que supervisionam algum destes agentes; com
+     * `sample`, sorteados pela amostragem de cada um.
+     *
+     * @param  list<string>  $worked
+     * @return list<Agent>
+     */
+    public static function supervisorsOf(array $worked, bool $sample): array
+    {
         if ($worked === []) {
             return [];
         }
@@ -81,7 +94,7 @@ final class SuperviseTurnJob implements ShouldQueue
             if (array_intersect($settings['supervisiona'], $worked) === []) {
                 continue;
             }
-            if ($settings['amostragem'] < 100 && random_int(1, 100) > $settings['amostragem']) {
+            if ($sample && $settings['amostragem'] < 100 && random_int(1, 100) > $settings['amostragem']) {
                 continue;
             }
             $out[] = $agent;

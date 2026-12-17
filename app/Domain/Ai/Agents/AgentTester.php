@@ -9,6 +9,7 @@ use App\Domain\Ai\Chat\ChatMessage;
 use App\Domain\Ai\Chat\ChatRequest;
 use App\Domain\Ai\Chat\ChatResult;
 use App\Domain\Ai\Providers\Models\ProviderModel;
+use App\Domain\Ai\Supervision\Models\AgentFeedback;
 use App\Domain\Llm\LlmException;
 use Illuminate\Validation\ValidationException;
 
@@ -34,6 +35,13 @@ final class AgentTester
         $prompt = trim($agent->prompt) !== '' ? $agent->prompt : "Você é {$agent->name}. {$agent->role}\n\n{$agent->instructions}";
 
         $messages = $this->messages($history, $model->caps()->vision);
+        // As orientações ativas da supervisão entram como no atendimento real.
+        $guidance = AgentFeedback::query()->where('agent_id', $agent->id)->where('active', true)->whereIn('kind', AgentFeedback::GUIDING)
+            ->with('fromAgent')->orderByDesc('created_at')->limit(AgentFeedback::IN_CONTEXT)->get()->reverse()
+            ->map(fn (AgentFeedback $f) => "- {$f->fromAgent->name} ({$f->kind}): {$f->text}")->implode("\n");
+        if ($guidance !== '') {
+            $prompt .= "\n\n# Orientações da supervisão (siga nestes e nos próximos atendimentos)\n$guidance";
+        }
 
         return $this->gateway->chat($model, new ChatRequest(
             system: $prompt."\n\n(Modo de teste no painel: responda como responderia ao cliente. Ferramentas e outros agentes ainda não estão disponíveis aqui.)",

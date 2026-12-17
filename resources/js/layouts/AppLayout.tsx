@@ -16,6 +16,7 @@ import {
     ScrollText,
     Search,
     Send,
+    Settings,
     ShieldCheck,
     Users,
     Workflow,
@@ -62,6 +63,7 @@ const NAV: { title: string; items: NavItem[] }[] = [
             { label: 'Custos', icon: Coins, path: 'custos' },
             { label: 'Usuários', icon: Users, adminOnly: true, path: 'usuarios' },
             { label: 'Auditoria', icon: ScrollText, adminOnly: true, path: 'auditoria' },
+            { label: 'Configurações', icon: Settings, adminOnly: true, path: 'configuracoes' },
         ],
     },
 ];

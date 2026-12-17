@@ -69,6 +69,7 @@ final class SupervisionController
             'correctionStatus' => $r->correction_status,
             'error' => $r->error,
             'executionId' => $r->execution_id,
+            'testAgentId' => $r->test_agent_id,
             'modelLabel' => $r->model_label,
             'costMicros' => $r->cost_micros,
             'latencyMs' => $r->latency_ms,

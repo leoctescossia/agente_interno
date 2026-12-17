@@ -117,6 +117,10 @@ return [
         'openrouter' => env('OPENROUTER_API_KEY'),
     ],
 
+    // Modo local (desenvolvimento): libera opções de teste das Configurações, como a supervisão das
+    // conversas de teste do agente (D-127). Nunca vale em produção.
+    'local_mode' => env('APP_ENV') === 'local',
+
     // Claude Code CLI com o login do plano do claude.ai, para USO PESSOAL em desenvolvimento (D-118).
     // Desligado por padrão e sempre recusado em produção. Uma chamada por vez para poupar o limite do plano.
     'claude_code' => [

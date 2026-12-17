@@ -15,6 +15,8 @@ use App\Domain\Ai\Management\Models\ManagementReport;
 use App\Domain\Ai\Providers\Capabilities;
 use App\Domain\Ai\Providers\Models\ProviderModel;
 use App\Domain\Ai\Supervision\Models\AgentFeedback;
+use App\Domain\Ai\Supervision\Models\SupervisionReview;
+use App\Domain\Ai\Supervision\TestSupervision;
 use App\Domain\Ai\Workflows\WorkflowRepository;
 use App\Domain\Llm\LlmException;
 use App\Domain\Panel\AuditLogger;
@@ -22,12 +24,15 @@ use App\Domain\Panel\LineDiff;
 use App\Domain\Tenancy\Models\Tenant;
 use App\Domain\Tenancy\TenantContext;
 use App\Jobs\ManagerRunJob;
+use App\Jobs\SuperviseTestChatJob;
+use App\Jobs\SuperviseTurnJob;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response as HttpResponse;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Exists;
 use Illuminate\Validation\ValidationException;
@@ -284,7 +289,7 @@ final class AgentController
             : new AgentTestChat(['agent_id' => $model->id, 'user_id' => $user->id,
                 'title' => mb_substr(trim(preg_replace('/\s+/', ' ', $text !== '' ? $text : (string) $file->getClientOriginalName()) ?? ''), 0, 80), 'messages' => []]);
 
-        $message = ['role' => 'user', 'text' => $text, 'at' => now()->toIso8601String()];
+        $message = ['id' => (string) Str::uuid7(), 'role' => 'user', 'text' => $text, 'at' => now()->toIso8601String()];
         if ($file !== null) {
             if (! $chat->exists) {
                 $chat->save();
@@ -296,16 +301,23 @@ final class AgentController
 
         try {
             $result = $tester->reply($model, $chat->history());
-            $reply = ['role' => 'assistant', 'text' => $result->text !== '' ? $result->text : '(resposta vazia)', 'reasoning' => $result->reasoning !== '' ? $result->reasoning : null,
+            $reply = ['id' => (string) Str::uuid7(), 'role' => 'assistant', 'text' => $result->text !== '' ? $result->text : '(resposta vazia)', 'reasoning' => $result->reasoning !== '' ? $result->reasoning : null,
                 'latencyMs' => $result->latencyMs, 'costMicros' => $result->costMicros, 'model' => $result->model, 'at' => now()->toIso8601String()];
             $chat->cost_micros += (int) $result->costMicros;
         } catch (LlmException $e) {
-            $reply = ['role' => 'assistant', 'text' => $e->getMessage(), 'error' => true, 'at' => now()->toIso8601String()];
+            $reply = ['id' => (string) Str::uuid7(), 'role' => 'assistant', 'text' => $e->getMessage(), 'error' => true, 'at' => now()->toIso8601String()];
         }
         $chat->messages = array_slice([...$messages, $reply], -AgentTestChat::MAX_MESSAGES);
         $chat->save();
 
-        return response()->json(['chat' => self::testChat($chat), 'messages' => $chat->messages], ($reply['error'] ?? false) ? 502 : 200);
+        // Modo local com a opção ligada: a resposta passa pela supervisão como um turno real (D-127).
+        $supervised = ! ($reply['error'] ?? false) && TestSupervision::enabled($this->tenant()) && SuperviseTurnJob::supervisorsOf([$model->id], sample: false) !== [];
+        if ($supervised) {
+            SuperviseTestChatJob::dispatch($this->tenant()->id, $chat->id, (string) $reply['id']);
+        }
+
+        return response()->json(['chat' => self::testChat($chat), 'messages' => $chat->messages, 'reviews' => [], 'supervision' => $supervised],
+            ($reply['error'] ?? false) ? 502 : 200);
     }
 
     /** Miniatura de uma página de um anexo da conversa de teste (JPEG já sem metadados). */
@@ -327,8 +339,11 @@ final class AgentController
         $query = AgentTestChat::query()->where('agent_id', $model->id)->where('user_id', $this->user($request)->id);
         if ($chat !== null) {
             $found = $query->findOrFail($chat);
+            $reviews = SupervisionReview::query()->where('test_chat_id', $found->id)->with(['supervisor', 'feedbacks.agent'])->orderBy('created_at')->get()
+                ->map(fn (SupervisionReview $r) => [...SupervisionController::present($r), 'messageId' => $r->test_message_id])->values();
 
-            return response()->json(['chat' => self::testChat($found), 'messages' => $found->messages]);
+            return response()->json(['chat' => self::testChat($found), 'messages' => $found->messages, 'reviews' => $reviews,
+                'supervision' => TestSupervision::enabled($this->tenant()) && SuperviseTurnJob::supervisorsOf([$model->id], sample: false) !== []]);
         }
 
         return response()->json(['chats' => $query->orderByDesc('updated_at')->limit(30)->get()->map(fn (AgentTestChat $c) => self::testChat($c))->values()]);

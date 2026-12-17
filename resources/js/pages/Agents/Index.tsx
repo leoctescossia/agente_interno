@@ -1,9 +1,10 @@
 import { Link, router, useForm, usePage } from '@inertiajs/react';
-import { AlertTriangle, ArrowUp, Brain, ChevronDown, FileText, History, Paperclip, Plus, RotateCcw, Send, Sparkles, Star, Trash2, Wrench, X } from 'lucide-react';
+import { AlertTriangle, ArrowUp, BadgeCheck, Brain, ChevronDown, FileText, History, Paperclip, Plus, RotateCcw, Send, Sparkles, Star, Trash2, Wrench, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AGENT_COLORS, AGENT_SHAPES, AgentAvatar, type AgentShape } from '@/components/AgentAvatar';
 import { Dialog } from '@/components/Dialog';
 import { Switch } from '@/components/Switch';
+import { type Review, SupervisionReviewCard } from '@/components/SupervisionReview';
 import { Badge, Button, Field, IconButton, Input, Segmented, Select, Textarea } from '@/components/ui';
 import { AppLayout } from '@/layouts/AppLayout';
 import { cn } from '@/lib/cn';
@@ -397,6 +398,9 @@ function PublishBox({ agent, url }: { agent: AgentDetail; url: string }) {
 }
 
 interface ChatEntry {
+    id?: string;
+    origin?: 'supervisao';
+    from?: string;
     role: 'user' | 'assistant';
     text: string;
     reasoning?: string | null;
@@ -446,6 +450,9 @@ function TestChat({ agent, url }: { agent: AgentDetail; url: string }) {
     const [draft, setDraft] = useState('');
     const [busy, setBusy] = useState(false);
     const [file, setFile] = useState<File | null>(null);
+    const [reviews, setReviews] = useState<(Review & { messageId: string | null })[]>([]);
+    // Respostas enviadas à supervisão cuja revisão ainda não chegou (consulta a cada 3 s, até 3 min).
+    const [pending, setPending] = useState<{ messageId: string; until: number } | null>(null);
     const fileRef = useRef<HTMLInputElement>(null);
     const endRef = useRef<HTMLDivElement>(null);
 
@@ -458,11 +465,27 @@ function TestChat({ agent, url }: { agent: AgentDetail; url: string }) {
     };
     const open = async (id: string | null) => {
         setChatId(id);
-        setEntries([]);
-        if (id === null) return;
-        const { ok, data } = await sendJson<{ messages: ChatEntry[] }>('GET', `${url}/testes/${id}`);
-        if (ok) setEntries(data.messages);
+        if (id !== chatId) {
+            setEntries([]);
+            setReviews([]);
+        }
+        if (id === null) return null;
+        const { ok, data } = await sendJson<{ messages: ChatEntry[]; reviews: (Review & { messageId: string | null })[] }>('GET', `${url}/testes/${id}`);
+        if (ok) {
+            setEntries(data.messages);
+            setReviews(data.reviews);
+        }
+        return ok ? data : null;
     };
+    useEffect(() => {
+        if (!pending || !chatId) return;
+        const timer = window.setInterval(async () => {
+            const data = await open(chatId);
+            if ((data && data.reviews.some((r) => r.messageId === pending.messageId)) || Date.now() > pending.until) setPending(null);
+        }, 3000);
+        return () => window.clearInterval(timer);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [pending, chatId]);
     useEffect(() => {
         // Abre a conversa mais recente ao entrar na aba.
         void loadList().then((list) => (list[0] ? open(list[0].id) : undefined));
@@ -481,11 +504,16 @@ function TestChat({ agent, url }: { agent: AgentDetail; url: string }) {
         setFile(null);
         if (fileRef.current) fileRef.current.value = '';
         setBusy(true);
-        const { data } = await postForm<{ chat?: TestChatRef; messages?: ChatEntry[]; message?: string; errors?: Record<string, string[]> }>(`${url}/testar`, body);
+        const { data } = await postForm<{ chat?: TestChatRef; messages?: ChatEntry[]; supervision?: boolean; message?: string; errors?: Record<string, string[]> }>(
+            `${url}/testar`,
+            body,
+        );
         setBusy(false);
         if (data.chat && data.messages) {
             setChatId(data.chat.id);
             setEntries(data.messages);
+            const last = data.messages[data.messages.length - 1];
+            if (data.supervision && last?.id && !last.error) setPending({ messageId: last.id, until: Date.now() + 180_000 });
             void loadList();
             return;
         }
@@ -534,13 +562,35 @@ function TestChat({ agent, url }: { agent: AgentDetail; url: string }) {
                             {e.text ? <div className="max-w-[75%] rounded-3xl bg-bubble-me px-4 py-2.5 text-sm whitespace-pre-wrap text-bubble-me-fg">{e.text}</div> : null}
                         </div>
                     ) : (
-                        <div key={i} className="flex max-w-[80%] flex-col items-start gap-1">
+                        <div key={i} className="flex flex-col items-start gap-1">
+                            {e.origin === 'supervisao' ? (
+                                <span className="flex items-center gap-1 px-2 text-[11px] text-faint">
+                                    <BadgeCheck className="size-3" /> correção enviada por {e.from ?? 'supervisão'}
+                                </span>
+                            ) : null}
                             {e.reasoning ? <Reasoning text={e.reasoning} /> : null}
-                            <div className={cn('rounded-3xl px-4 py-2.5 text-sm whitespace-pre-wrap', e.error ? 'bg-danger/10 text-danger' : 'bg-bubble')}>
+                            <div
+                                className={cn(
+                                    'max-w-[80%] rounded-3xl px-4 py-2.5 text-sm whitespace-pre-wrap',
+                                    e.error ? 'bg-danger/10 text-danger' : e.origin === 'supervisao' ? 'border border-success/40 bg-success/5' : 'bg-bubble',
+                                )}
+                            >
                                 {e.error ? <AlertTriangle className="mr-1.5 inline size-4" /> : null}
                                 {e.text}
                             </div>
                             {e.latencyMs !== undefined ? <span className="px-2 text-[11px] text-faint">{`${ms(e.latencyMs)} · ${usd(e.costMicros ?? null)}`}</span> : null}
+                            {reviews
+                                .filter((r) => e.id && r.messageId === e.id)
+                                .map((r) => (
+                                    <div key={r.id} className="mt-1 w-full max-w-[90%] rounded-3xl border border-dashed border-line px-4 py-3">
+                                        <SupervisionReviewCard review={r} showExecution={false} />
+                                    </div>
+                                ))}
+                            {pending && e.id === pending.messageId ? (
+                                <span className="flex items-center gap-1.5 px-2 text-[11px] text-muted">
+                                    <BadgeCheck className="size-3 animate-pulse" /> A supervisão está revisando esta resposta…
+                                </span>
+                            ) : null}
                         </div>
                     ),
                 )}

@@ -12,6 +12,7 @@ use App\Http\Controllers\App\KnowledgeController;
 use App\Http\Controllers\App\ManagementController;
 use App\Http\Controllers\App\PanelController;
 use App\Http\Controllers\App\ProviderController;
+use App\Http\Controllers\App\SettingsController;
 use App\Http\Controllers\App\SimulatorController;
 use App\Http\Controllers\App\SupervisionController;
 use App\Http\Controllers\App\TwoFactorController;
@@ -114,6 +115,8 @@ Route::middleware(HandleInertiaRequests::class)->group(function (): void {
                 Route::post('/usuarios', [UserController::class, 'store'])->name('panel.users.store');
                 Route::put('/usuarios/{user}', [UserController::class, 'update'])->whereNumber('user')->name('panel.users.update');
                 Route::get('/auditoria', [AuditController::class, 'index'])->name('panel.audit');
+                Route::get('/configuracoes', [SettingsController::class, 'index'])->name('panel.settings');
+                Route::put('/configuracoes', [SettingsController::class, 'update'])->name('panel.settings.update');
                 Route::get('/provedores', [ProviderController::class, 'index'])->name('panel.providers');
                 Route::post('/provedores', [ProviderController::class, 'store'])->name('panel.providers.store');
                 Route::put('/provedores/{connection}', [ProviderController::class, 'update'])->name('panel.providers.update');

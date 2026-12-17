@@ -17,9 +17,12 @@ use Illuminate\Support\Carbon;
  * @property string $tenant_id
  * @property string $supervisor_id
  * @property string $supervisor_version_id
- * @property string $conversation_id
- * @property string $turn_id
- * @property string $execution_id
+ * @property string|null $conversation_id
+ * @property string|null $turn_id
+ * @property string|null $execution_id
+ * @property string|null $test_chat_id conversa de teste revisada (modo local, D-127)
+ * @property string|null $test_agent_id
+ * @property string|null $test_message_id
  * @property string $status
  * @property string|null $verdict
  * @property int|null $score
@@ -32,7 +35,7 @@ use Illuminate\Support\Carbon;
  * @property string|null $error
  * @property Carbon $created_at
  * @property-read Agent $supervisor
- * @property-read Execution $execution
+ * @property-read Execution|null $execution
  */
 class SupervisionReview extends DomainModel
 {
@@ -56,7 +59,7 @@ class SupervisionReview extends DomainModel
     /** A conversa já seguiu (novo turno) quando a revisão terminou: a correção não foi enviada. */
     public const CORRECTION_LATE = 'atrasada';
 
-    protected $fillable = ['tenant_id', 'supervisor_id', 'supervisor_version_id', 'conversation_id', 'turn_id', 'execution_id', 'status', 'verdict',
+    protected $fillable = ['tenant_id', 'supervisor_id', 'supervisor_version_id', 'conversation_id', 'turn_id', 'execution_id', 'test_chat_id', 'test_agent_id', 'test_message_id', 'status', 'verdict',
         'score', 'summary', 'correction', 'correction_status', 'model_label', 'cost_micros', 'latency_ms', 'error'];
 
     protected function casts(): array

@@ -285,3 +285,14 @@ Pedido do usuário: anexar arquivos na conversa de teste do agente.
 - **Ao modelo:** os 3 anexos mais recentes vão como imagem, se o modelo lê imagens (capacidade "Imagens"). Todo anexo leva uma etiqueta ("[Anexo do cliente: …]") e, no PDF, o texto extraído. Um modelo sem leitura de imagem recebe só a etiqueta e o texto do PDF. O Claude Code não recebe imagens.
 - **Guarda:** no disco de mídia, em `{tenant}/testes-agente/{conversa}/`. A tela mostra miniaturas pela rota `testes/{conversa}/anexos/{mensagem}/{página}` (só da própria pessoa). Apagar a conversa apaga os arquivos.
 - Isso testa o agente lendo o arquivo direto. O extrator do nó Mídia (documentos e campos) continua sendo testado pelo **Simulador**, que passa pelo fluxo ativo.
+
+### D-127 — Supervisão nas conversas de teste, no modo local (17/12/2026)
+
+Pedido do usuário: uma opção nas configurações para as conversas da aba Conversa do agente passarem por todo o processo de supervisão, no modo local.
+
+- **Tela Configurações** (só admin), seção "Modo local": a chave "Supervisão nas conversas de teste" fica guardada no tenant (`settings.testes.supervisao`) e na auditoria (`settings`). Só vale com `APP_ENV=local` (`ane.local_mode`) e nunca em produção. Fora do modo local, a chave aparece desligada e não pode ser ligada.
+- **Ligada:** depois de cada resposta da aba Conversa, o `SuperviseTestChatJob` (fila `long`) chama os supervisores que supervisionam aquele agente, **sem amostragem**. Cada um faz a revisão completa: nota, avaliação, retornos, correção e gatilho do gerente (`afterReview`).
+- **Revisão:** `supervision_reviews` ganhou `test_chat_id`, `test_agent_id` e `test_message_id`, e conversa, turno e execução passaram a ser opcionais. O supervisor recebe a conversa de teste, com o turno marcado e a observação de que é o rascunho, sem fluxo e sem ferramentas.
+- **Correção:** com permissão de falar com o cliente, a correção entra na própria conversa de teste, logo após a resposta revisada. Se a pessoa já mandou outra mensagem, fica como "atrasada", igual num atendimento real.
+- **Retornos são reais:** as broncas e sugestões valem para o agente também nos atendimentos de clientes. A aba Conversa passou a pôr as orientações ativas da supervisão no prompt, como o atendimento real.
+- **Na tela:** a revisão aparece embaixo da resposta, e a tela consulta a cada 3 s até ela chegar (no máximo 3 min). Na tela de Supervisão, ela tem o link "conversa de teste". No relatório do gerente, vem marcada como "(conversa de teste)".

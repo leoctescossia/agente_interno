@@ -337,7 +337,7 @@ final class Manager
             $out[] = '(nenhuma no período)';
         }
         foreach ($reviews as $review) {
-            $line = "- [{$review->created_at->format('d/m H:i')}] {$review->supervisor->name}: ".($review->status === SupervisionReview::FAILED ? 'FALHOU' : "{$review->verdict}, nota {$review->score}").' — '.$review->summary;
+            $line = "- [{$review->created_at->format('d/m H:i')}]".($review->test_chat_id !== null ? ' (conversa de teste)' : '')." {$review->supervisor->name}: ".($review->status === SupervisionReview::FAILED ? 'FALHOU' : "{$review->verdict}, nota {$review->score}").' — '.$review->summary;
             foreach ($review->feedbacks as $f) {
                 $line .= "\n  · para {$f->agent->name} ({$f->kind}): {$f->text}";
             }
