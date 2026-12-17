@@ -105,6 +105,7 @@ Testes HTTP com asserções do Inertia (`assertInertia`) em `/painel/{slug}`; `t
 | Conversas de teste do agente gravadas por pessoa, histórico, falha sem voltar ao modelo | `Ai/AgentsPanelTest` |
 | Documento personalizado no nó Mídia (classificação, extração, obrigatórios, validação do fluxo) | `Media/MediaPipelineTest` |
 | Assistente do painel: edita rascunho, confirmação publica, evento volta ao modelo, fluxo novo e ativação, erros de ferramenta e do modelo, só admin, conversas por pessoa | `Ai/AssistantTest` |
+| Anexos na conversa de teste: imagem e PDF viram imagem para modelo com visão, texto do PDF junto, miniatura, recusa de outro formato, apagar limpa os arquivos, modelo sem visão recebe só a etiqueta | `Ai/AgentsPanelTest` |
 | `ane:check-production` (falhas, configuração completa, disco que devolve conteúdo diferente, tempo real, tenant pronto para responder) | `CheckProductionTest` |
 | Cabeçalhos de segurança, acesso ao Horizon, proxies confiáveis | `HardeningTest` |
 

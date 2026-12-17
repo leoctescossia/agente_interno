@@ -18,10 +18,10 @@ use Illuminate\Validation\ValidationException;
  */
 final class AgentTester
 {
-    public function __construct(private readonly ChatGateway $gateway) {}
+    public function __construct(private readonly ChatGateway $gateway, private readonly TestAttachments $attachments) {}
 
     /**
-     * @param  list<array{role: 'user'|'assistant', text: string}>  $history  a última é do usuário
+     * @param  list<array{role: 'user'|'assistant', text: string, attachment?: array<string, mixed>}>  $history  a última é do usuário
      *
      * @throws LlmException|ValidationException
      */
@@ -33,10 +33,7 @@ final class AgentTester
         }
         $prompt = trim($agent->prompt) !== '' ? $agent->prompt : "Você é {$agent->name}. {$agent->role}\n\n{$agent->instructions}";
 
-        $messages = array_map(
-            fn (array $m) => $m['role'] === 'user' ? ChatMessage::user($m['text']) : ChatMessage::assistant($m['text']),
-            $history,
-        );
+        $messages = $this->messages($history, $model->caps()->vision);
 
         return $this->gateway->chat($model, new ChatRequest(
             system: $prompt."\n\n(Modo de teste no painel: responda como responderia ao cliente. Ferramentas e outros agentes ainda não estão disponíveis aqui.)",
@@ -45,5 +42,52 @@ final class AgentTester
             showReasoning: $agent->show_reasoning,
             maxOutputTokens: $agent->max_output_tokens,
         ), new ChatCallContext('teste_agente', 'painel'));
+    }
+
+    /**
+     * Anexos: os mais recentes vão como imagem (se o modelo lê imagens); todos levam a etiqueta e,
+     * no PDF, o texto extraído, para o modelo saber o que recebeu.
+     *
+     * @param  list<array{role: 'user'|'assistant', text: string, attachment?: array<string, mixed>}>  $history
+     * @return list<ChatMessage>
+     */
+    private function messages(array $history, bool $vision): array
+    {
+        $withFiles = array_keys(array_filter($history, fn (array $m) => isset($m['attachment'])));
+        $recent = array_slice($withFiles, -TestAttachments::IMAGES_IN_HISTORY);
+
+        $out = [];
+        foreach ($history as $i => $m) {
+            if ($m['role'] === 'assistant') {
+                $out[] = ChatMessage::assistant($m['text']);
+
+                continue;
+            }
+            $attachment = $m['attachment'] ?? null;
+            if ($attachment === null) {
+                $out[] = ChatMessage::user($m['text']);
+
+                continue;
+            }
+            $sendImages = $vision && in_array($i, $recent, true);
+            $isPdf = ($attachment['kind'] ?? '') === 'pdf';
+            $label = $isPdf
+                ? sprintf('[Anexo do cliente: %s, PDF com %d página(s)%s]', $attachment['name'] ?? 'arquivo', (int) ($attachment['totalPages'] ?? 1),
+                    $sendImages ? sprintf(', as %d primeiras vão como imagem', (int) ($attachment['pages'] ?? 1)) : '')
+                : sprintf('[Anexo do cliente: imagem %s]', $attachment['name'] ?? '');
+            if (! $sendImages) {
+                $label .= $vision ? ' (imagem de uma mensagem antiga: não reenviada)' : ' (o modelo deste agente não lê imagens)';
+            }
+            $parts = [$label];
+            if ($isPdf && ($text = $this->attachments->text($attachment)) !== '') {
+                $parts[] = "Texto extraído do PDF:\n$text";
+            }
+            if (trim($m['text']) !== '') {
+                $parts[] = $m['text'];
+            }
+            $out[] = ChatMessage::user(implode("\n\n", $parts), $sendImages ? $this->attachments->images($attachment) : []);
+        }
+
+        return $out;
     }
 }

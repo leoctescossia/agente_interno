@@ -13,10 +13,13 @@ use App\Domain\Llm\Models\LlmCall;
 use App\Domain\Panel\Models\AuditLog;
 use App\Domain\Panel\Role;
 use App\Domain\Tenancy\TenantContext;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\Support\AgentFlow;
 use Tests\Support\FakeChatDriver;
 use Tests\Support\Panel;
+use Tests\Support\SyntheticMedia;
 
 beforeEach(function () {
     $this->withoutVite();
@@ -148,6 +151,52 @@ it('teste em chat usa o rascunho e devolve raciocínio e custo', function () {
     $this->actingAs($other)->getJson("{$this->base}/{$agent->id}/testes")->assertJsonCount(0, 'chats');
     $this->actingAs($this->admin)->deleteJson("{$this->base}/{$agent->id}/testes/{$chatId}")->assertOk();
     $this->actingAs($this->admin)->postJson("{$this->base}/{$agent->id}/testar", ['text' => ''])->assertStatus(422);
+});
+
+it('conversa de teste aceita imagem e PDF: vão como imagem ao modelo que lê imagens', function () {
+    Storage::fake((string) config('ane.media.disk'));
+    $this->model->update(['capabilities' => ['tools' => true, 'vision' => true]]);
+    $agent = makeAgent(['provider_model_id' => $this->model->id]);
+    $url = "{$this->base}/{$agent->id}";
+
+    // Imagem sem texto: abre a conversa com o nome do arquivo e chega ao modelo como imagem.
+    $this->driver->push(FakeChatDriver::text('Recebi a foto do documento.'));
+    $photo = UploadedFile::fake()->createWithContent('rg.png', SyntheticMedia::png(SyntheticMedia::card()));
+    $res = $this->actingAs($this->admin)->post("$url/testar", ['file' => $photo], ['Accept' => 'application/json'])
+        ->assertOk()->assertJsonPath('chat.title', 'rg.png')->assertJsonPath('messages.0.attachment.kind', 'imagem');
+    $chatId = $res->json('chat.id');
+    $first = $this->driver->requests[0]['request']->messages[0];
+    expect($first->images)->toHaveCount(1)
+        ->and($first->images[0]['data_uri'])->toStartWith('data:image/jpeg;base64,')
+        ->and($first->text)->toContain('[Anexo do cliente: imagem rg.png]');
+    $this->actingAs($this->admin)->get("$url/testes/$chatId/anexos/0/0")->assertOk()->assertHeader('Content-Type', 'image/jpeg');
+    $this->actingAs($this->admin)->get("$url/testes/$chatId/anexos/0/9")->assertNotFound();
+
+    // PDF com texto: páginas como imagem e a camada de texto junto.
+    $this->driver->push(FakeChatDriver::text('A conta vence dia 10.'));
+    $pdf = UploadedFile::fake()->createWithContent('conta.pdf', SyntheticMedia::textPdf([['CONTA DE ENERGIA VENCIMENTO 10/01'], ['SEGUNDA PAGINA']]));
+    $this->actingAs($this->admin)->post("$url/testar", ['chat_id' => $chatId, 'text' => 'quando vence?', 'file' => $pdf], ['Accept' => 'application/json'])
+        ->assertOk()->assertJsonPath('messages.2.attachment.kind', 'pdf')->assertJsonPath('messages.2.attachment.totalPages', 2);
+    $last = $this->driver->requests[1]['request']->messages[2];
+    expect($last->images)->toHaveCount(2)
+        ->and($last->text)->toContain('PDF com 2 página(s)')->toContain('CONTA DE ENERGIA')->toContain('quando vence?');
+
+    // Arquivo que não é imagem nem PDF é recusado; apagar a conversa apaga os arquivos.
+    $this->actingAs($this->admin)->post("$url/testar", ['chat_id' => $chatId, 'file' => UploadedFile::fake()->createWithContent('x.txt', 'oi')], ['Accept' => 'application/json'])
+        ->assertStatus(422)->assertJsonValidationErrors('file');
+    $this->actingAs($this->admin)->deleteJson("$url/testes/$chatId")->assertOk();
+    expect(Storage::disk((string) config('ane.media.disk'))->allFiles())->toBe([]);
+});
+
+it('modelo sem leitura de imagem recebe só a etiqueta do anexo', function () {
+    Storage::fake((string) config('ane.media.disk'));
+    $agent = makeAgent(['provider_model_id' => $this->model->id]);
+    $this->driver->push(FakeChatDriver::text('ok'));
+    $photo = UploadedFile::fake()->createWithContent('foto.jpg', SyntheticMedia::jpeg(SyntheticMedia::card()));
+    $this->actingAs($this->admin)->post("{$this->base}/{$agent->id}/testar", ['text' => 'segue', 'file' => $photo], ['Accept' => 'application/json'])->assertOk();
+
+    $sent = $this->driver->requests[0]['request']->messages[0];
+    expect($sent->images)->toBe([])->and($sent->text)->toContain('não lê imagens')->toContain('segue');
 });
 
 it('operador vê e testa, mas não edita; arquivar tira da lista', function () {

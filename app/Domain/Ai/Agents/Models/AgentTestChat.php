@@ -45,14 +45,18 @@ class AgentTestChat extends DomainModel
     /**
      * Histórico enviado ao modelo: sem as mensagens de erro, das mais recentes (até 40).
      *
-     * @return list<array{role: 'user'|'assistant', text: string}>
+     * @return list<array{role: 'user'|'assistant', text: string, attachment?: array<string, mixed>}>
      */
     public function history(): array
     {
         $out = [];
         foreach ($this->messages as $m) {
             if (! ($m['error'] ?? false) && in_array($m['role'] ?? null, ['user', 'assistant'], true)) {
-                $out[] = ['role' => $m['role'] === 'user' ? 'user' : 'assistant', 'text' => (string) ($m['text'] ?? '')];
+                $entry = ['role' => $m['role'] === 'user' ? 'user' : 'assistant', 'text' => (string) ($m['text'] ?? '')];
+                if ($entry['role'] === 'user' && is_array($m['attachment'] ?? null)) {
+                    $entry['attachment'] = $m['attachment'];
+                }
+                $out[] = $entry;
             }
         }
 

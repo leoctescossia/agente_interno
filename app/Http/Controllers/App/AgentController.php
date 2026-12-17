@@ -9,6 +9,7 @@ use App\Domain\Ai\Agents\Models\Agent;
 use App\Domain\Ai\Agents\Models\AgentTestChat;
 use App\Domain\Ai\Agents\Models\AgentVersion;
 use App\Domain\Ai\Agents\PromptGenerator;
+use App\Domain\Ai\Agents\TestAttachments;
 use App\Domain\Ai\Chat\ChatRequest;
 use App\Domain\Ai\Management\Models\ManagementReport;
 use App\Domain\Ai\Providers\Capabilities;
@@ -25,6 +26,8 @@ use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response as HttpResponse;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Exists;
 use Illuminate\Validation\ValidationException;
@@ -260,19 +263,35 @@ final class AgentController
      * Uma mensagem na conversa de teste (D-122): a conversa fica gravada para a pessoa voltar a ela.
      * Sem `chat_id`, começa uma conversa nova.
      */
-    public function test(Request $request, string $agent, AgentTester $tester): JsonResponse
+    public function test(Request $request, string $agent, AgentTester $tester, TestAttachments $attachments): JsonResponse
     {
         $model = $this->find($agent);
         $user = $this->user($request);
         abort_unless($user->canOperate(), 403);
         $data = $request->validate([
             'chat_id' => ['nullable', 'string'],
-            'text' => ['required', 'string', 'max:8000'],
+            'text' => ['nullable', 'string', 'max:8000'],
+            'file' => ['nullable', 'file', 'max:'.(int) ceil((int) config('ane.media.max_upload_bytes') / 1024)],
         ]);
+        $text = trim((string) ($data['text'] ?? ''));
+        $file = $request->file('file');
+        $file = $file instanceof UploadedFile ? $file : null;
+        if ($text === '' && $file === null) {
+            throw ValidationException::withMessages(['text' => 'Escreva uma mensagem ou anexe um arquivo.']);
+        }
         $chat = isset($data['chat_id'])
             ? AgentTestChat::query()->where('agent_id', $model->id)->where('user_id', $user->id)->findOrFail((string) $data['chat_id'])
-            : new AgentTestChat(['agent_id' => $model->id, 'user_id' => $user->id, 'title' => mb_substr(trim(preg_replace('/\s+/', ' ', $data['text']) ?? ''), 0, 80), 'messages' => []]);
-        $messages = [...$chat->messages, ['role' => 'user', 'text' => $data['text'], 'at' => now()->toIso8601String()]];
+            : new AgentTestChat(['agent_id' => $model->id, 'user_id' => $user->id,
+                'title' => mb_substr(trim(preg_replace('/\s+/', ' ', $text !== '' ? $text : (string) $file->getClientOriginalName()) ?? ''), 0, 80), 'messages' => []]);
+
+        $message = ['role' => 'user', 'text' => $text, 'at' => now()->toIso8601String()];
+        if ($file !== null) {
+            if (! $chat->exists) {
+                $chat->save();
+            }
+            $message['attachment'] = $attachments->store($file, $chat);
+        }
+        $messages = [...$chat->messages, $message];
         $chat->messages = $messages;
 
         try {
@@ -289,6 +308,18 @@ final class AgentController
         return response()->json(['chat' => self::testChat($chat), 'messages' => $chat->messages], ($reply['error'] ?? false) ? 502 : 200);
     }
 
+    /** Miniatura de uma página de um anexo da conversa de teste (JPEG já sem metadados). */
+    public function testAttachment(Request $request, string $agent, string $chat, int $message, int $page, TestAttachments $attachments): HttpResponse
+    {
+        $model = $this->find($agent);
+        $found = AgentTestChat::query()->where('agent_id', $model->id)->where('user_id', $this->user($request)->id)->findOrFail($chat);
+        $attachment = $found->messages[$message]['attachment'] ?? null;
+        $bytes = is_array($attachment) ? $attachments->page($attachment, $page) : null;
+        abort_if($bytes === null, 404);
+
+        return response($bytes, 200, ['Content-Type' => 'image/jpeg', 'Cache-Control' => 'private, max-age=3600', 'X-Content-Type-Options' => 'nosniff']);
+    }
+
     /** Conversas de teste da pessoa com este agente (lista) ou uma delas (com as mensagens). */
     public function testChats(Request $request, string $agent, ?string $chat = null): JsonResponse
     {
@@ -303,10 +334,12 @@ final class AgentController
         return response()->json(['chats' => $query->orderByDesc('updated_at')->limit(30)->get()->map(fn (AgentTestChat $c) => self::testChat($c))->values()]);
     }
 
-    public function deleteTestChat(Request $request, string $agent, string $chat): JsonResponse
+    public function deleteTestChat(Request $request, string $agent, string $chat, TestAttachments $attachments): JsonResponse
     {
         $model = $this->find($agent);
-        AgentTestChat::query()->where('agent_id', $model->id)->where('user_id', $this->user($request)->id)->findOrFail($chat)->delete();
+        $found = AgentTestChat::query()->where('agent_id', $model->id)->where('user_id', $this->user($request)->id)->findOrFail($chat);
+        $attachments->purge($found);
+        $found->delete();
 
         return response()->json(['ok' => true]);
     }

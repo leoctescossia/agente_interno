@@ -14,3 +14,16 @@ export async function sendJson<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DE
 export function postJson<T>(url: string, body: unknown): Promise<{ ok: boolean; status: number; data: T }> {
     return sendJson<T>('POST', url, body);
 }
+
+/** Envio multipart (arquivo + campos) com o token CSRF; resposta em JSON. */
+export async function postForm<T>(url: string, form: FormData): Promise<{ ok: boolean; status: number; data: T }> {
+    const token = decodeURIComponent(document.cookie.split('; ').find((c) => c.startsWith('XSRF-TOKEN='))?.split('=')[1] ?? '');
+    const response = await fetch(url, {
+        method: 'POST',
+        headers: { Accept: 'application/json', 'X-XSRF-TOKEN': token, 'X-Requested-With': 'XMLHttpRequest' },
+        credentials: 'same-origin',
+        body: form,
+    });
+    const data = (await response.json().catch(() => ({}))) as T;
+    return { ok: response.ok, status: response.status, data };
+}

@@ -275,3 +275,13 @@ Pedido do usuário: um chat no sistema, ligado ao plano do Claude, para dar inst
 - **Regra de aprovação mantida:** o assistente muda só rascunhos (agentes e fluxos, inclusive o rascunho do fluxo ativo). Publicar agente, publicar fluxo e publicar e ativar fluxo viram um cartão no chat com **Confirmar** e **Descartar**. Na mensagem seguinte, o modelo recebe a decisão como evento.
 - **Execução** (`AssistantRunJob`): em segundo plano, até 20 rodadas de ferramenta por mensagem. Cada passo é gravado (`assistant_messages`) e a tela consulta o estado a cada 1,5 s. Uma conversa trabalha numa mensagem por vez.
 - **Fila `long`** (conexão `redis-long`, `retry_after` de 2000 s, supervisor do Horizon com timeout de 1800 s) para o assistente e os gerentes. Na `default`, `retry_after` de 200 s faria um job longo rodar duas vezes.
+
+### D-126 — Anexos na aba Conversa do agente (17/12/2026)
+
+Pedido do usuário: anexar arquivos na conversa de teste do agente.
+
+- **Formatos:** imagem (JPG, PNG, WEBP, HEIC) ou PDF, um por mensagem, com o mesmo limite de upload da mídia. O texto da mensagem fica opcional quando há anexo.
+- **Conversão** (`TestAttachments`): o arquivo vira JPEG sem metadados (lado maior de 1600 px). Do PDF, as 5 primeiras páginas viram imagem a 120 dpi e a camada de texto vai junto, até 30 mil caracteres.
+- **Ao modelo:** os 3 anexos mais recentes vão como imagem, se o modelo lê imagens (capacidade "Imagens"). Todo anexo leva uma etiqueta ("[Anexo do cliente: …]") e, no PDF, o texto extraído. Um modelo sem leitura de imagem recebe só a etiqueta e o texto do PDF. O Claude Code não recebe imagens.
+- **Guarda:** no disco de mídia, em `{tenant}/testes-agente/{conversa}/`. A tela mostra miniaturas pela rota `testes/{conversa}/anexos/{mensagem}/{página}` (só da própria pessoa). Apagar a conversa apaga os arquivos.
+- Isso testa o agente lendo o arquivo direto. O extrator do nó Mídia (documentos e campos) continua sendo testado pelo **Simulador**, que passa pelo fluxo ativo.

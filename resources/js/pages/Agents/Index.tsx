@@ -1,5 +1,5 @@
 import { Link, router, useForm, usePage } from '@inertiajs/react';
-import { AlertTriangle, ArrowUp, Brain, ChevronDown, History, Plus, RotateCcw, Send, Sparkles, Star, Trash2, Wrench } from 'lucide-react';
+import { AlertTriangle, ArrowUp, Brain, ChevronDown, FileText, History, Paperclip, Plus, RotateCcw, Send, Sparkles, Star, Trash2, Wrench, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AGENT_COLORS, AGENT_SHAPES, AgentAvatar, type AgentShape } from '@/components/AgentAvatar';
 import { Dialog } from '@/components/Dialog';
@@ -8,7 +8,7 @@ import { Badge, Button, Field, IconButton, Input, Segmented, Select, Textarea } 
 import { AppLayout } from '@/layouts/AppLayout';
 import { cn } from '@/lib/cn';
 import { dateTime, ms, usd } from '@/lib/format';
-import { postJson, sendJson } from '@/lib/http';
+import { postForm, sendJson } from '@/lib/http';
 
 type AgentKind = 'atendimento' | 'supervisao';
 
@@ -403,6 +403,7 @@ interface ChatEntry {
     latencyMs?: number;
     costMicros?: number | null;
     error?: boolean;
+    attachment?: { name: string; kind: 'imagem' | 'pdf'; pages: number; totalPages: number } | null;
 }
 
 interface TestChatRef {
@@ -414,12 +415,38 @@ interface TestChatRef {
 }
 
 /** Conversa de teste com o rascunho do agente; fica gravada por pessoa (D-122). */
+function TestAttachmentView({ attachment, src }: { attachment: NonNullable<ChatEntry['attachment']>; src: string | null }) {
+    const pages = src ? Array.from({ length: attachment.pages }, (_, p) => p) : [];
+    return (
+        <div className="flex max-w-[75%] flex-col items-end gap-1">
+            {pages.length > 0 ? (
+                <div className="flex flex-wrap justify-end gap-1.5">
+                    {pages.map((p) => (
+                        <a key={p} href={`${src}/${p}`} target="_blank" rel="noreferrer">
+                            <img src={`${src}/${p}`} alt={`${attachment.name} — página ${p + 1}`} className="h-32 w-auto rounded-2xl border border-line object-cover" />
+                        </a>
+                    ))}
+                </div>
+            ) : null}
+            <span className="inline-flex items-center gap-1 px-2 text-[11px] text-faint">
+                {attachment.kind === 'pdf' ? <FileText className="size-3" /> : <Paperclip className="size-3" />}
+                {attachment.name}
+                {attachment.kind === 'pdf' && attachment.totalPages > 0
+                    ? ` · ${attachment.totalPages} pág.${attachment.totalPages > attachment.pages ? ` (só as ${attachment.pages} primeiras vão como imagem)` : ''}`
+                    : ''}
+            </span>
+        </div>
+    );
+}
+
 function TestChat({ agent, url }: { agent: AgentDetail; url: string }) {
     const [entries, setEntries] = useState<ChatEntry[]>([]);
     const [chatId, setChatId] = useState<string | null>(null);
     const [chats, setChats] = useState<TestChatRef[]>([]);
     const [draft, setDraft] = useState('');
     const [busy, setBusy] = useState(false);
+    const [file, setFile] = useState<File | null>(null);
+    const fileRef = useRef<HTMLInputElement>(null);
     const endRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => endRef.current?.scrollIntoView({ behavior: 'smooth' }), [entries, busy]);
@@ -444,14 +471,17 @@ function TestChat({ agent, url }: { agent: AgentDetail; url: string }) {
 
     const send = async () => {
         const text = draft.trim();
-        if (!text || busy) return;
-        setEntries((cur) => [...cur, { role: 'user', text }]);
+        if ((!text && !file) || busy) return;
+        const body = new FormData();
+        if (chatId) body.append('chat_id', chatId);
+        body.append('text', text);
+        if (file) body.append('file', file);
+        setEntries((cur) => [...cur, { role: 'user', text, attachment: file ? { name: file.name, kind: file.type === 'application/pdf' ? 'pdf' : 'imagem', pages: 0, totalPages: 0 } : null }]);
         setDraft('');
+        setFile(null);
+        if (fileRef.current) fileRef.current.value = '';
         setBusy(true);
-        const { data } = await postJson<{ chat?: TestChatRef; messages?: ChatEntry[]; message?: string; errors?: Record<string, string[]> }>(`${url}/testar`, {
-            chat_id: chatId,
-            text,
-        });
+        const { data } = await postForm<{ chat?: TestChatRef; messages?: ChatEntry[]; message?: string; errors?: Record<string, string[]> }>(`${url}/testar`, body);
         setBusy(false);
         if (data.chat && data.messages) {
             setChatId(data.chat.id);
@@ -499,8 +529,9 @@ function TestChat({ agent, url }: { agent: AgentDetail; url: string }) {
                 ) : null}
                 {entries.map((e, i) =>
                     e.role === 'user' ? (
-                        <div key={i} className="flex justify-end">
-                            <div className="max-w-[75%] rounded-3xl bg-bubble-me px-4 py-2.5 text-sm whitespace-pre-wrap text-bubble-me-fg">{e.text}</div>
+                        <div key={i} className="flex flex-col items-end gap-1">
+                            {e.attachment ? <TestAttachmentView attachment={e.attachment} src={chatId && e.attachment.pages > 0 ? `${url}/testes/${chatId}/anexos/${i}` : null} /> : null}
+                            {e.text ? <div className="max-w-[75%] rounded-3xl bg-bubble-me px-4 py-2.5 text-sm whitespace-pre-wrap text-bubble-me-fg">{e.text}</div> : null}
                         </div>
                     ) : (
                         <div key={i} className="flex max-w-[80%] flex-col items-start gap-1">
@@ -532,7 +563,33 @@ function TestChat({ agent, url }: { agent: AgentDetail; url: string }) {
                     void send();
                 }}
             >
-                <div className="flex items-end gap-2 rounded-[28px] border border-line bg-surface p-1.5 pl-4 shadow-soft">
+                {file ? (
+                    <div className="mb-2 inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1 text-xs">
+                        {file.type === 'application/pdf' ? <FileText className="size-3.5" /> : <Paperclip className="size-3.5" />}
+                        <span className="max-w-60 truncate">{file.name}</span>
+                        <button
+                            type="button"
+                            aria-label="Remover anexo"
+                            onClick={() => {
+                                setFile(null);
+                                if (fileRef.current) fileRef.current.value = '';
+                            }}
+                        >
+                            <X className="size-3.5" />
+                        </button>
+                    </div>
+                ) : null}
+                <div className="flex items-end gap-2 rounded-[28px] border border-line bg-surface p-1.5 pl-1.5 shadow-soft">
+                    <input ref={fileRef} type="file" hidden accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif,application/pdf" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+                    <button
+                        type="button"
+                        aria-label="Anexar imagem ou PDF"
+                        title="Anexar imagem ou PDF"
+                        onClick={() => fileRef.current?.click()}
+                        className="flex size-9 shrink-0 items-center justify-center rounded-full text-muted transition hover:bg-surface-2 hover:text-fg"
+                    >
+                        <Paperclip className="size-4" />
+                    </button>
                     <textarea
                         rows={1}
                         value={draft}
@@ -548,7 +605,7 @@ function TestChat({ agent, url }: { agent: AgentDetail; url: string }) {
                     />
                     <button
                         type="submit"
-                        disabled={!draft.trim() || busy}
+                        disabled={(!draft.trim() && !file) || busy}
                         aria-label="Enviar"
                         className="flex size-9 items-center justify-center rounded-full bg-bubble-me text-bubble-me-fg transition disabled:opacity-30"
                     >
