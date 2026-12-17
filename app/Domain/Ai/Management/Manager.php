@@ -32,12 +32,16 @@ final class Manager
 {
     private const MAX_TOOL_ROUNDS = 3;
 
+    /** Com `editar_fluxos`, o gerente lê e salva fluxos em várias rodadas (D-124). */
+    private const MAX_TOOL_ROUNDS_EDITING = 12;
+
     private const MAX_REVIEWS = 30;
 
     public function __construct(
         private readonly ChatGateway $gateway,
         private readonly ToolRunner $tools,
         private readonly WorkflowRepository $workflows,
+        private readonly ManagerFlowTools $flowTools,
     ) {}
 
     /** Período analisado por gatilho. */
@@ -63,7 +67,8 @@ final class Manager
             ->with(['publishedVersion', 'model'])->orderBy('name')->get()->keyBy('id');
     }
 
-    public function run(Agent $manager, string $trigger, ?string $focusAgentId = null, ?Carbon $now = null): ?ManagementReport
+    /** @param string|null $request pedido da pessoa responsável (relatório manual) */
+    public function run(Agent $manager, string $trigger, ?string $focusAgentId = null, ?Carbon $now = null, ?string $request = null): ?ManagementReport
     {
         $version = $manager->publishedVersion;
         if ($version === null) {
@@ -89,9 +94,12 @@ final class Manager
         }
         $params = $this->workflows->parameters($this->workflows->activeVersion());
         $stats = $this->stats($supervisors, $agents, $start, $now);
+        if ($request !== null && trim($request) !== '') {
+            $stats['pedido'] = mb_substr(trim($request), 0, 4000);
+        }
 
         try {
-            [$output, $cost, $latency] = $this->ask($manager, $version, $model, $settings, $supervisors, $agents, $refs, $params->values, $stats, $start, $now, $focusAgentId);
+            [$output, $cost, $latency] = $this->ask($manager, $version, $model, $settings, $supervisors, $agents, $refs, $params->values, $stats, $start, $now, $focusAgentId, $stats['pedido'] ?? null);
         } catch (LlmException $e) {
             return ManagementReport::create([...$base, 'status' => 'falhou', 'model_label' => $model->label, 'error' => mb_substr($e->getMessage(), 0, 2000)]);
         }
@@ -111,7 +119,7 @@ final class Manager
             }
 
             foreach ($output['propostas'] as $item) {
-                $proposal = ProposalFactory::make($item, $settings['permissoes'], $agents->keyBy('key'), $refs, $params->values);
+                $proposal = ProposalFactory::make($item, $settings['permissoes'], $agents->keyBy('key'), $refs, $params->values, $manager->id);
                 if (is_string($proposal)) {
                     $discarded[] = ['titulo' => $item['titulo'] ?? '', 'motivo' => $proposal];
 
@@ -148,13 +156,14 @@ final class Manager
      * @throws LlmException
      */
     private function ask(Agent $manager, AgentVersion $version, ProviderModel $model, array $settings, Collection $supervisors, Collection $agents,
-        array $refs, array $params, array $stats, Carbon $start, Carbon $now, ?string $focusAgentId): array
+        array $refs, array $params, array $stats, Carbon $start, Carbon $now, ?string $focusAgentId, ?string $ask = null): array
     {
-        $tools = $model->caps()->tools ? $this->toolset($version, $params) : [];
+        $editing = in_array('editar_fluxos', $settings['permissoes'], true);
+        $tools = $model->caps()->tools ? $this->toolset($manager, $version, $editing) : [];
         $supervisorKeys = array_values(array_map(fn (Agent $s) => $s->key, $supervisors->all()));
         $request = new ChatRequest(
             system: trim($version->prompt)."\n\n".ManagementContract::instructions($settings['permissoes']),
-            messages: [ChatMessage::user($this->brief($manager, $settings, $supervisors, $agents, $refs, $params, $stats, $start, $now, $focusAgentId))],
+            messages: [ChatMessage::user($this->brief($manager, $settings, $supervisors, $agents, $refs, $params, $stats, $start, $now, $focusAgentId, $ask))],
             tools: array_values(array_map(fn (array $t) => $t['tool'], $tools)),
             outputSchema: ManagementContract::schema($settings['permissoes'], $supervisorKeys),
             schemaName: 'relatorio_gerente',
@@ -167,7 +176,7 @@ final class Manager
         );
         $context = new ChatCallContext('gestao:'.$manager->key, 'gestao');
         $cost = $latency = 0;
-        $rounds = self::MAX_TOOL_ROUNDS;
+        $rounds = $editing ? self::MAX_TOOL_ROUNDS_EDITING : self::MAX_TOOL_ROUNDS;
         $retries = 1;
 
         while (true) {
@@ -199,19 +208,38 @@ final class Manager
         }
     }
 
-    /**
-     * @param  array<string, mixed>  $params
-     * @return array<string, array{tool: ChatTool, run: \Closure(array<string, mixed>): array<string, mixed>}>
-     */
-    private function toolset(AgentVersion $version, array $params): array
+    /** @return array<string, array{tool: ChatTool, run: \Closure(array<string, mixed>): array<string, mixed>}> */
+    private function toolset(Agent $manager, AgentVersion $version, bool $editing): array
     {
+        $tools = [];
+        if ($editing) {
+            $tools['ver_fluxo'] = [
+                'tool' => new ChatTool('ver_fluxo', 'Lista os fluxos e devolve o JSON completo de um deles (o ativo, se `fluxo_id` vier vazio), com os problemas que impedem publicar.', [
+                    'type' => 'object', 'additionalProperties' => false, 'required' => ['fluxo_id'],
+                    'properties' => ['fluxo_id' => ['type' => ['string', 'null'], 'description' => 'id do fluxo; null = o ativo']],
+                ]),
+                'run' => fn (array $input): array => $this->flowTools->view($manager, is_string($input['fluxo_id'] ?? null) ? $input['fluxo_id'] : null),
+            ];
+            $tools['salvar_fluxo'] = [
+                'tool' => new ChatTool('salvar_fluxo', 'Cria um fluxo seu (fluxo_id null) ou substitui o rascunho de um fluxo seu que não está ativo. Devolve os problemas que impedem publicar.', [
+                    'type' => 'object', 'additionalProperties' => false, 'required' => ['fluxo_id', 'nome', 'grafo'],
+                    'properties' => [
+                        'fluxo_id' => ['type' => ['string', 'null'], 'description' => 'id de um fluxo seu; null cria um novo'],
+                        'nome' => ['type' => 'string'],
+                        'grafo' => ['type' => 'string', 'description' => 'JSON do fluxo completo: {nodes, edges, stages, fields, params}, no mesmo formato de ver_fluxo'],
+                    ],
+                ]),
+                'run' => fn (array $input): array => $this->flowTools->save($manager, is_string($input['fluxo_id'] ?? null) ? $input['fluxo_id'] : null,
+                    (string) ($input['nome'] ?? ''), is_array($input['grafo'] ?? null) ? (string) json_encode($input['grafo']) : (string) ($input['grafo'] ?? '')),
+            ];
+        }
         if (! in_array('base_conhecimento', $version->tools, true)) {
-            return [];
+            return $tools;
         }
         $snapshot = $this->workflows->parameters($this->workflows->activeVersion());
         $context = new ToolContext($snapshot);
 
-        return ['base_conhecimento' => [
+        return [...$tools, 'base_conhecimento' => [
             'tool' => new ChatTool('base_conhecimento', 'Busca trechos aprovados da base de conhecimento, para ver o que já existe antes de propor um item novo.', [
                 'type' => 'object', 'additionalProperties' => false, 'required' => ['consulta'],
                 'properties' => ['consulta' => ['type' => 'string', 'description' => 'O que procurar, em poucas palavras.']],
@@ -259,9 +287,26 @@ final class Manager
      * @param  array<string, mixed>  $stats
      */
     private function brief(Agent $manager, array $settings, Collection $supervisors, Collection $agents, array $refs, array $params, array $stats,
-        Carbon $start, Carbon $now, ?string $focusAgentId): string
+        Carbon $start, Carbon $now, ?string $focusAgentId, ?string $ask = null): string
     {
         $out = ['# Período', "De {$start->format('d/m/Y H:i')} a {$now->format('d/m/Y H:i')}."];
+        if ($ask !== null) {
+            $out[] = '';
+            $out[] = '# Pedido da pessoa responsável (atenda nesta análise)';
+            $out[] = $ask;
+        }
+        if (in_array('editar_fluxos', $settings['permissoes'], true)) {
+            $out[] = '';
+            $out[] = '# Você pode criar e editar fluxos';
+            $out[] = 'Use `ver_fluxo` para ler o fluxo ativo (ele é o modelo do formato) e `salvar_fluxo` para criar ou editar os SEUS fluxos. O ativo e os das pessoas são só leitura:'
+                .' para mudar o ativo, salve uma cópia editada e proponha `ativar_fluxo`. Salve, leia os problemas devolvidos e corrija até não sobrar nenhum.';
+            $out[] = 'Nós: gatilho (um só, início), agente (data.agent_id), condicao (regras), midia, conhecimento, transformar, validador, resposta (obrigatório, envia ao cliente).'
+                .' Conexões (`edges`): type fluxo (segue), transferencia (agente passa a vez), consulta (agente consulta outro).';
+            $out[] = 'Agentes de atendimento disponíveis para os nós:';
+            foreach (Agent::query()->active()->where('kind', Agent::KIND_SERVICE)->orderBy('name')->get() as $a) {
+                $out[] = "- {$a->name} (`{$a->key}`): agent_id {$a->id}".($a->published_version_id === null ? ' (não publicado)' : '');
+            }
+        }
         $focus = $focusAgentId !== null ? $agents->get($focusAgentId) : null;
         if ($focus !== null) {
             $out[] = '';

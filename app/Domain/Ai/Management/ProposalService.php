@@ -61,6 +61,7 @@ final class ProposalService
                 }),
                 ManagementProposal::KNOWLEDGE => $this->applyKnowledge($proposal, $actor, $edits),
                 ManagementProposal::PARAMETER => $this->applyParameter($proposal, $actor, $notes),
+                ManagementProposal::ACTIVATE_FLOW => $this->applyActivation($proposal, $actor, $notes),
                 default => [ManagementProposal::ACCEPTED, ['mensagem' => 'Aceita: faça a mudança no editor de fluxos.']],
             };
             $proposal->forceFill(['status' => $status, 'result' => $result, 'decided_by' => $actor, 'decided_at' => now(),
@@ -120,6 +121,31 @@ final class ProposalService
 
         return [ManagementProposal::APPLIED, ['mensagem' => "Item cadastrado na base (v{$version->version}). Aprove em Base de conhecimento quando a indexação terminar.",
             'document_id' => $version->document_id]];
+    }
+
+    /**
+     * Publica e ativa o fluxo do gerente, se nada mudou desde a proposta: nem o fluxo dele, nem o
+     * fluxo ativo (senão ativar descartaria uma mudança feita depois por uma pessoa).
+     *
+     * @return array{0: string, 1: array<string, mixed>}
+     */
+    private function applyActivation(ManagementProposal $proposal, string $actor, string $notes): array
+    {
+        $flow = Workflow::query()->whereNull('archived_at')->lockForUpdate()->whereKey((string) $proposal->payload['workflow_id'])->first();
+        if ($flow === null) {
+            return [ManagementProposal::STALE, ['mensagem' => 'O fluxo proposto foi arquivado.']];
+        }
+        if (ProposalFactory::graphSha($flow->graph) !== $proposal->payload['graph_sha']) {
+            return [ManagementProposal::STALE, ['mensagem' => "O rascunho de {$flow->name} mudou depois da proposta. Revise no editor ou espere uma nova proposta."]];
+        }
+        $active = Workflow::query()->where('active', true)->first();
+        if ($active?->id !== ($proposal->before['workflow_id'] ?? null) || $active?->published_version_id !== ($proposal->before['version_id'] ?? null)) {
+            return [ManagementProposal::STALE, ['mensagem' => 'O fluxo ativo mudou depois da proposta: ativar agora descartaria essa mudança.']];
+        }
+        $version = $this->workflows->publish($flow, $actor, $notes);
+        $this->workflows->activate($flow->fresh() ?? $flow);
+
+        return [ManagementProposal::APPLIED, ['mensagem' => "{$flow->name} publicado na {$version->label()} e ativo: atende os clientes a partir de agora.", 'workflow_id' => $flow->id]];
     }
 
     /** @return array{0: string, 1: array<string, mixed>} */

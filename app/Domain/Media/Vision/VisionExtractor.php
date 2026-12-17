@@ -22,12 +22,13 @@ final class VisionExtractor
     /**
      * @param  list<string>  $jpegs  páginas/imagens do mesmo documento
      * @param  list<string>|null  $only  campos pedidos (null = todos do schema)
+     * @param  array{nome: string, campos: array<string, array{descricao: string, tipo: string}>}|null  $custom  tipo cadastrado no nó Mídia (D-123)
      * @return array{campos: array<string, array{valor: string|null, confianca: float, legivel: bool}>, schema_version: int}
      */
-    public function extract(string $type, array $jpegs, ?array $only, LlmCallContext $context, ?string $focus = null): array
+    public function extract(string $type, array $jpegs, ?array $only, LlmCallContext $context, ?string $focus = null, ?array $custom = null): array
     {
-        $schema = $this->schemas->get($type);
-        $available = $schema->definition['campos'];
+        $schema = $custom === null ? $this->schemas->get($type) : null;
+        $available = $custom['campos'] ?? $schema->definition['campos'] ?? [];
         $fields = $only === null ? array_keys($available) : array_values(array_intersect(array_keys($available), $only));
 
         $descriptions = implode("\n", array_map(fn ($f) => "- $f: {$available[$f]['descricao']}", $fields));
@@ -38,7 +39,7 @@ final class VisionExtractor
             purpose: 'midia.extracao',
             messages: [
                 ['role' => 'system', 'text' => $prompt->content],
-                ['role' => 'system', 'text' => "Documento: $type\nCampos a transcrever:\n$descriptions"],
+                ['role' => 'system', 'text' => 'Documento: '.($custom !== null ? "{$custom['nome']} ($type)" : $type)."\nCampos a transcrever:\n$descriptions"],
                 ['role' => 'user', 'text' => $focus ?? 'Transcreva os campos das imagens anexadas.'],
             ],
             schema: self::schema($fields),
@@ -59,7 +60,7 @@ final class VisionExtractor
             ];
         }
 
-        return ['campos' => $out, 'schema_version' => $schema->version];
+        return ['campos' => $out, 'schema_version' => $schema !== null ? $schema->version : 0];
     }
 
     /**

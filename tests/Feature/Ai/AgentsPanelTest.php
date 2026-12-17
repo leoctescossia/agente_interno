@@ -119,17 +119,35 @@ it('teste em chat usa o rascunho e devolve raciocínio e custo', function () {
     $agent = makeAgent(['provider_model_id' => $this->model->id, 'prompt' => 'Você é a Recepção.', 'effort' => 'low']);
     $this->driver->push(FakeChatDriver::text('Olá! Como posso ajudar?', reasoning: 'cumprimentar'));
 
-    $this->actingAs($this->admin)->postJson("{$this->base}/{$agent->id}/testar", ['messages' => [['role' => 'user', 'text' => 'oi']]])
+    $chatId = $this->actingAs($this->admin)->postJson("{$this->base}/{$agent->id}/testar", ['text' => 'oi'])
         ->assertOk()
-        ->assertJson(['text' => 'Olá! Como posso ajudar?', 'reasoning' => 'cumprimentar']);
+        ->assertJsonPath('messages.1.text', 'Olá! Como posso ajudar?')
+        ->assertJsonPath('messages.1.reasoning', 'cumprimentar')
+        ->assertJsonPath('chat.title', 'oi')
+        ->json('chat.id');
 
     $sent = $this->driver->requests[0]['request'];
     expect($sent->system)->toStartWith('Você é a Recepção.')
         ->and($sent->effort)->toBe('low')
         ->and(LlmCall::query()->sole()->purpose)->toBe('teste_agente');
 
-    $this->actingAs($this->admin)->postJson("{$this->base}/{$agent->id}/testar", ['messages' => [['role' => 'assistant', 'text' => 'oi']]])
-        ->assertStatus(422);
+    // A conversa fica gravada: a próxima mensagem leva o histórico, e ela volta pela lista.
+    $this->driver->push(FakeChatDriver::text('São 30 dias.'));
+    $this->actingAs($this->admin)->postJson("{$this->base}/{$agent->id}/testar", ['chat_id' => $chatId, 'text' => 'e o prazo?'])->assertOk()->assertJsonCount(4, 'messages');
+    expect($this->driver->requests[1]['request']->messages)->toHaveCount(3);
+    $this->actingAs($this->admin)->getJson("{$this->base}/{$agent->id}/testes")->assertOk()->assertJsonCount(1, 'chats')->assertJsonPath('chats.0.count', 4);
+    $this->actingAs($this->admin)->getJson("{$this->base}/{$agent->id}/testes/{$chatId}")->assertOk()->assertJsonPath('messages.3.text', 'São 30 dias.');
+
+    // Falha do modelo fica na conversa, mas não volta como histórico.
+    $this->driver->push(new LlmException('limite atingido', retryable: false));
+    $this->actingAs($this->admin)->postJson("{$this->base}/{$agent->id}/testar", ['chat_id' => $chatId, 'text' => 'oi?'])->assertStatus(502)->assertJsonPath('messages.5.error', true);
+
+    // Conversas são de cada pessoa.
+    $other = Panel::user(Role::Operador, tenant: $this->tenant);
+    $this->actingAs($other)->getJson("{$this->base}/{$agent->id}/testes/{$chatId}")->assertNotFound();
+    $this->actingAs($other)->getJson("{$this->base}/{$agent->id}/testes")->assertJsonCount(0, 'chats');
+    $this->actingAs($this->admin)->deleteJson("{$this->base}/{$agent->id}/testes/{$chatId}")->assertOk();
+    $this->actingAs($this->admin)->postJson("{$this->base}/{$agent->id}/testar", ['text' => ''])->assertStatus(422);
 });
 
 it('operador vê e testa, mas não edita; arquivar tira da lista', function () {

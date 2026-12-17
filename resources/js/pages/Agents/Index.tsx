@@ -8,7 +8,7 @@ import { Badge, Button, Field, IconButton, Input, Segmented, Select, Textarea } 
 import { AppLayout } from '@/layouts/AppLayout';
 import { cn } from '@/lib/cn';
 import { dateTime, ms, usd } from '@/lib/format';
-import { postJson } from '@/lib/http';
+import { postJson, sendJson } from '@/lib/http';
 
 type AgentKind = 'atendimento' | 'supervisao';
 
@@ -64,7 +64,34 @@ const PERMISSIONS: { key: string; label: string; description: string }[] = [
     { key: 'conhecimento', label: 'Propor itens na base', description: 'Escrever o que faltou ou estava errado na base de conhecimento.' },
     { key: 'parametro', label: 'Ajustar parâmetros', description: 'Limites do turno, histórico, tamanho das respostas, busca na base.' },
     { key: 'fluxo', label: 'Sugerir mudanças no fluxo', description: 'Passagens de vez, condições, novos agentes (você faz no editor).' },
+    { key: 'editar_fluxos', label: 'Criar e editar fluxos', description: 'Monta fluxos próprios à vontade; pôr um deles para atender clientes espera sua aprovação.' },
 ];
+
+/** Pede ao gerente uma análise agora, com um pedido opcional (ex.: "crie um fluxo de pós-venda"). */
+function ManagerReportButton({ url, name }: { url: string; name: string }) {
+    const [open, setOpen] = useState(false);
+    const [request, setRequest] = useState('');
+    return (
+        <>
+            <Button variant="secondary" size="sm" className="mt-2 w-full" onClick={() => setOpen(true)}>
+                Gerar relatório agora
+            </Button>
+            <Dialog open={open} onOpenChange={setOpen} title={`Pedir a ${name}`} description="Ele analisa os últimos 7 dias. Se quiser, peça algo específico.">
+                <Textarea
+                    rows={4}
+                    value={request}
+                    placeholder="Opcional. Ex.: monte um fluxo de pós-venda com a Clara e o Especialista; ou: por que as broncas da Clara aumentaram?"
+                    onChange={(e) => setRequest(e.target.value)}
+                />
+                <div className="mt-4 flex justify-end">
+                    <Button onClick={() => router.post(`${url}/relatorio`, { pedido: request }, { preserveScroll: true, onSuccess: () => (setOpen(false), setRequest('')) })}>
+                        Pedir análise
+                    </Button>
+                </div>
+            </Dialog>
+        </>
+    );
+}
 
 interface AgentDetail {
     id: string;
@@ -292,11 +319,7 @@ function AgentWorkspace(props: Props & { agent: AgentDetail; base: string; tab: 
                                     ? `Relatório ${agent.supervision.relatorio}${agent.supervision.repeticao > 0 ? ` · analisa quando um agente leva ${agent.supervision.repeticao} broncas em 7 dias` : ''}`
                                     : `${agent.supervision.amostragem}% dos turnos · ${agent.supervision.corrigir_cliente ? 'pode corrigir o cliente' : 'não fala com o cliente'}`}
                             </dd>
-                            {agent.supervision.nivel === 'gerente' && canEdit && agent.publishedVersion ? (
-                                <Button variant="secondary" size="sm" className="mt-2 w-full" onClick={() => router.post(`${url}/relatorio`, {}, { preserveScroll: true })}>
-                                    Gerar relatório agora
-                                </Button>
-                            ) : null}
+                            {agent.supervision.nivel === 'gerente' && canEdit && agent.publishedVersion ? <ManagerReportButton url={url} name={agent.name} /> : null}
                         </div>
                     ) : null}
                     <div>
@@ -376,49 +399,97 @@ function PublishBox({ agent, url }: { agent: AgentDetail; url: string }) {
 interface ChatEntry {
     role: 'user' | 'assistant';
     text: string;
-    reasoning?: string;
-    meta?: string;
+    reasoning?: string | null;
+    latencyMs?: number;
+    costMicros?: number | null;
     error?: boolean;
 }
 
+interface TestChatRef {
+    id: string;
+    title: string;
+    count: number;
+    costMicros: number;
+    updatedAt: string;
+}
+
+/** Conversa de teste com o rascunho do agente; fica gravada por pessoa (D-122). */
 function TestChat({ agent, url }: { agent: AgentDetail; url: string }) {
     const [entries, setEntries] = useState<ChatEntry[]>([]);
+    const [chatId, setChatId] = useState<string | null>(null);
+    const [chats, setChats] = useState<TestChatRef[]>([]);
     const [draft, setDraft] = useState('');
     const [busy, setBusy] = useState(false);
     const endRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => endRef.current?.scrollIntoView({ behavior: 'smooth' }), [entries, busy]);
 
+    const loadList = async () => {
+        const { ok, data } = await sendJson<{ chats: TestChatRef[] }>('GET', `${url}/testes`);
+        if (ok) setChats(data.chats);
+        return ok ? data.chats : [];
+    };
+    const open = async (id: string | null) => {
+        setChatId(id);
+        setEntries([]);
+        if (id === null) return;
+        const { ok, data } = await sendJson<{ messages: ChatEntry[] }>('GET', `${url}/testes/${id}`);
+        if (ok) setEntries(data.messages);
+    };
+    useEffect(() => {
+        // Abre a conversa mais recente ao entrar na aba.
+        void loadList().then((list) => (list[0] ? open(list[0].id) : undefined));
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [agent.id]);
+
     const send = async () => {
         const text = draft.trim();
         if (!text || busy) return;
-        const history = [...entries.filter((e) => !e.error), { role: 'user' as const, text }];
-        setEntries([...entries, { role: 'user', text }]);
+        setEntries((cur) => [...cur, { role: 'user', text }]);
         setDraft('');
         setBusy(true);
-        const { ok, data } = await postJson<{
-            text?: string;
-            reasoning?: string;
-            latencyMs?: number;
-            costMicros?: number | null;
-            error?: string;
-            message?: string;
-            errors?: Record<string, string[]>;
-        }>(`${url}/testar`, { messages: history.map(({ role, text }) => ({ role, text })) });
+        const { data } = await postJson<{ chat?: TestChatRef; messages?: ChatEntry[]; message?: string; errors?: Record<string, string[]> }>(`${url}/testar`, {
+            chat_id: chatId,
+            text,
+        });
         setBusy(false);
-        if (!ok) {
-            const message = data.error ?? Object.values(data.errors ?? {})[0]?.[0] ?? data.message ?? 'Falha ao gerar a resposta.';
-            setEntries((cur) => [...cur, { role: 'assistant', text: message, error: true }]);
+        if (data.chat && data.messages) {
+            setChatId(data.chat.id);
+            setEntries(data.messages);
+            void loadList();
             return;
         }
-        setEntries((cur) => [
-            ...cur,
-            { role: 'assistant', text: data.text || '(resposta vazia)', reasoning: data.reasoning, meta: `${ms(data.latencyMs ?? 0)} · ${usd(data.costMicros)}` },
-        ]);
+        const message = Object.values(data.errors ?? {})[0]?.[0] ?? data.message ?? 'Falha ao gerar a resposta.';
+        setEntries((cur) => [...cur, { role: 'assistant', text: message, error: true }]);
+    };
+
+    const remove = async () => {
+        if (!chatId || !window.confirm('Apagar esta conversa de teste?')) return;
+        await sendJson('DELETE', `${url}/testes/${chatId}`);
+        const list = await loadList();
+        await open(list[0]?.id ?? null);
     };
 
     return (
         <div className="flex h-full flex-col">
+            <div className="flex items-center gap-2 border-b border-line px-6 py-2.5">
+                <Select className="h-8 max-w-sm flex-1 text-[13px]" value={chatId ?? ''} onChange={(e) => void open(e.target.value || null)}>
+                    <option value="">Nova conversa</option>
+                    {chats.map((c) => (
+                        <option key={c.id} value={c.id}>
+                            {c.title} · {c.count} msgs · {dateTime(c.updatedAt)}
+                        </option>
+                    ))}
+                </Select>
+                <Button variant="ghost" size="sm" onClick={() => void open(null)} disabled={chatId === null && entries.length === 0}>
+                    <Plus className="size-4" /> Nova
+                </Button>
+                {chatId ? (
+                    <IconButton label="Apagar conversa" onClick={() => void remove()} className="border-0">
+                        <Trash2 className="size-4" />
+                    </IconButton>
+                ) : null}
+            </div>
             <div className="scroll-thin flex-1 space-y-3 overflow-y-auto px-6 py-6">
                 {entries.length === 0 ? (
                     <div className="flex h-full flex-col items-center justify-center text-center">
@@ -438,7 +509,7 @@ function TestChat({ agent, url }: { agent: AgentDetail; url: string }) {
                                 {e.error ? <AlertTriangle className="mr-1.5 inline size-4" /> : null}
                                 {e.text}
                             </div>
-                            {e.meta ? <span className="px-2 text-[11px] text-faint">{e.meta}</span> : null}
+                            {e.latencyMs !== undefined ? <span className="px-2 text-[11px] text-faint">{`${ms(e.latencyMs)} · ${usd(e.costMicros ?? null)}`}</span> : null}
                         </div>
                     ),
                 )}
@@ -475,11 +546,6 @@ function TestChat({ agent, url }: { agent: AgentDetail; url: string }) {
                         placeholder={`Mensagem para ${agent.name}`}
                         className="max-h-40 min-h-9 flex-1 resize-none bg-transparent py-2 text-sm outline-none placeholder:text-faint"
                     />
-                    {entries.length > 0 ? (
-                        <IconButton type="button" label="Limpar conversa" onClick={() => setEntries([])} className="border-0">
-                            <RotateCcw className="size-4" />
-                        </IconButton>
-                    ) : null}
                     <button
                         type="submit"
                         disabled={!draft.trim() || busy}

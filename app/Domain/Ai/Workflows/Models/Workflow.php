@@ -17,6 +17,7 @@ use Illuminate\Support\Carbon;
  * @property array<string, mixed> $graph
  * @property bool $active
  * @property string|null $published_version_id
+ * @property string|null $managed_by_agent_id
  * @property Carbon|null $archived_at
  * @property Carbon $updated_at
  * @property-read WorkflowVersion|null $publishedVersion
@@ -25,7 +26,7 @@ class Workflow extends DomainModel
 {
     use BelongsToTenant;
 
-    protected $fillable = ['tenant_id', 'name', 'description', 'graph'];
+    protected $fillable = ['tenant_id', 'name', 'description', 'graph', 'managed_by_agent_id'];
 
     protected $attributes = ['description' => ''];
 

@@ -1,5 +1,7 @@
 <?php
 
+use App\Domain\Ai\Workflows\Graph;
+use App\Domain\Ai\Workflows\GraphValidator;
 use App\Domain\Conversation\Models\MessageAttachment;
 use App\Domain\Llm\LlmException;
 use App\Domain\Llm\Models\LlmCall;
@@ -10,6 +12,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
+use Tests\Support\AgentFlow;
 use Tests\Support\FakeLlmProvider as Fake;
 use Tests\Support\MediaScenario;
 use Tests\Support\SyntheticMedia as S;
@@ -257,4 +260,41 @@ it('baixa por URL com IP fixado e bloqueia destino interno (SSRF), inclusive via
     $redirect = $this->s->analyze($send('https://files.test/redir'));
     expect($this->s->analyses($redirect)->sole()->signals['detalhe'])->toContain('destino_interno_recusado');
     Http::assertNotSent(fn ($r) => str_contains($r->url(), 'interno.test'));
+});
+
+it('documento cadastrado no nó Mídia: reconhece pela descrição, extrai os campos dele e aponta obrigatório ausente', function () {
+    $s = MediaScenario::make($this, $this->makeClient(), ['personalizados' => [[
+        'chave' => 'comprovante_residencia', 'nome' => 'Comprovante de residência', 'descricao' => 'Conta de água, gás ou telefone com nome e endereço',
+        'campos' => [
+            ['chave' => 'titular_nome', 'descricao' => 'Nome do titular', 'tipo' => 'nome', 'obrigatorio' => true],
+            ['chave' => 'endereco', 'descricao' => 'Endereço completo', 'obrigatorio' => true],
+            ['chave' => 'data_emissao', 'descricao' => 'Data de emissão', 'tipo' => 'data'],
+        ],
+    ]]]);
+    $this->llm->push('midia.classificacao', Fake::classification('comprovante_residencia', 0.93));
+    $this->llm->push('midia.extracao', Fake::extraction(['titular_nome' => ['MARIA DE TESTE', 0.92], 'endereco' => [null, 0.0], 'data_emissao' => ['31/02/2026', 0.9]]));
+    [, $attachment] = $s->upload(S::jpeg(S::card()));
+
+    $analysis = $s->analyses($s->analyze($attachment))->sole();
+
+    expect($analysis->classification)->toBe('comprovante_residencia')
+        ->and($analysis->fields['titular_nome']['valor'])->toBe('MARIA DE TESTE')
+        ->and($analysis->validations['data_emissao']['ok'])->toBeFalse()
+        ->and($analysis->problems)->toContain('incompleto');
+
+    [$classify, $extract] = [$this->llm->requests('midia.classificacao')[0], $this->llm->requests('midia.extracao')[0]];
+    expect($classify->messages[0]['text'])->toContain('comprovante_residencia: Comprovante de residência')
+        ->and($classify->schema['properties']['tipo']['enum'])->toContain('comprovante_residencia')
+        ->and($extract->messages[1]['text'])->toContain('Comprovante de residência')->toContain('endereco: Endereço completo')
+        ->and(array_keys($extract->schema['properties']))->toBe(['titular_nome', 'endereco', 'data_emissao']);
+});
+
+it('o validador do fluxo recusa documento cadastrado inválido', function () {
+    $graph = AgentFlow::defaultGraph([]);
+    $graph['nodes'][] = ['id' => 'm1', 'type' => 'midia', 'position' => ['x' => 0, 'y' => 0], 'data' => ['documentos' => ['personalizados' => [
+        ['chave' => 'fatura_energia', 'nome' => 'X', 'descricao' => 'y', 'campos' => [['chave' => 'a1', 'descricao' => 'b']]],
+        ['chave' => 'boleto', 'nome' => '', 'descricao' => '', 'campos' => []],
+    ]]]];
+    $messages = $this->s->as(fn () => implode(' | ', array_column(app(GraphValidator::class)->problems(Graph::fromArray($graph)), 'message')));
+    expect($messages)->toContain('reservada')->toContain('sem nome')->toContain('1 a 30 campos');
 });

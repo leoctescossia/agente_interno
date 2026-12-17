@@ -3,6 +3,7 @@
 namespace App\Domain\Ai\Workflows;
 
 use App\Domain\Ai\Agents\Models\Agent;
+use App\Domain\Media\Vision\CustomDocumentTypes;
 
 /**
  * Problemas que impedem publicar um fluxo. O editor mostra a lista junto do nó afetado.
@@ -23,6 +24,30 @@ final class GraphValidator
         foreach ($nodes as $node) {
             if (! in_array($node['type'], Graph::NODE_TYPES, true)) {
                 $add($node['id'], "Tipo de nó desconhecido: {$node['type']}.");
+            }
+        }
+
+        // Tipos de documento cadastrados no nó Mídia (D-123).
+        foreach ($graph->nodesOfType('midia') as $node) {
+            $custom = $node['data']['documentos']['personalizados'] ?? [];
+            if (! is_array($custom)) {
+                $add($node['id'], 'Documentos personalizados do nó Mídia precisam ser uma lista.');
+
+                continue;
+            }
+            if (count($custom) > CustomDocumentTypes::MAX_TYPES) {
+                $add($node['id'], 'No máximo '.CustomDocumentTypes::MAX_TYPES.' tipos de documento personalizados.');
+            }
+            $keys = [];
+            foreach ($custom as $i => $item) {
+                $name = is_array($item) && is_string($item['nome'] ?? null) && $item['nome'] !== '' ? $item['nome'] : 'documento '.((int) $i + 1);
+                foreach (is_array($item) ? CustomDocumentTypes::problems($item) : ['formato inválido'] as $problem) {
+                    $add($node['id'], "Mídia, $name: $problem.");
+                }
+                $keys[] = is_array($item) ? ($item['chave'] ?? null) : null;
+            }
+            foreach (array_unique(array_diff_assoc($keys, array_unique($keys))) as $dup) {
+                $add($node['id'], "Mídia: tipo de documento `$dup` repetido.");
             }
         }
 

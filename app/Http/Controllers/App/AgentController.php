@@ -6,6 +6,7 @@ use App\Domain\Ai\Agents\AgentService;
 use App\Domain\Ai\Agents\AgentTester;
 use App\Domain\Ai\Agents\AgentTools;
 use App\Domain\Ai\Agents\Models\Agent;
+use App\Domain\Ai\Agents\Models\AgentTestChat;
 use App\Domain\Ai\Agents\Models\AgentVersion;
 use App\Domain\Ai\Agents\PromptGenerator;
 use App\Domain\Ai\Chat\ChatRequest;
@@ -109,12 +110,17 @@ final class AgentController
         $kind = $data['kind'] ?? Agent::KIND_SERVICE;
         $manager = $kind === Agent::KIND_SUPERVISION && ($data['level'] ?? null) === Agent::LEVEL_MANAGER;
         unset($data['level']);
-        $agent = $this->agents->create([...$data, 'kind' => $kind, 'role' => $data['role'] ?? '', 'instructions' => $data['instructions'] ?? '',
+        // Supervisor e gerente começam com as instruções recomendadas da função (editáveis).
+        $instructions = trim((string) ($data['instructions'] ?? ''));
+        if ($instructions === '' && $kind === Agent::KIND_SUPERVISION) {
+            $instructions = trim((string) file_get_contents(resource_path('prompts/agentes.instrucoes_'.($manager ? 'gerente' : 'supervisor').'.md')));
+        }
+        $agent = $this->agents->create([...$data, 'kind' => $kind, 'role' => $data['role'] ?? '', 'instructions' => $instructions,
             // Supervisor nasce supervisionando todos os agentes de atendimento, conferindo a base e podendo corrigir o cliente.
             // Gerente nasce cuidando de todos os supervisores, com todas as permissões (sempre com aprovação) e relatório diário.
             ...($kind === Agent::KIND_SUPERVISION ? [
                 'settings' => $manager
-                    ? ['nivel' => Agent::LEVEL_MANAGER, 'supervisiona' => $this->supervisorIds(), 'permissoes' => Agent::MANAGER_PERMISSIONS, 'relatorio' => 'diario', 'repeticao' => 3]
+                    ? ['nivel' => Agent::LEVEL_MANAGER, 'supervisiona' => $this->supervisorIds(), 'permissoes' => Agent::DEFAULT_MANAGER_PERMISSIONS, 'relatorio' => 'diario', 'repeticao' => 3]
                     : ['nivel' => Agent::LEVEL_SUPERVISOR, 'supervisiona' => Agent::query()->active()->where('kind', Agent::KIND_SERVICE)->pluck('id')->all(), 'amostragem' => 100, 'corrigir_cliente' => true],
                 'tools' => ['base_conhecimento'],
             ] : [])]);
@@ -250,36 +256,65 @@ final class AgentController
     }
 
     /** Teste rápido em chat (JSON): usa o rascunho. */
+    /**
+     * Uma mensagem na conversa de teste (D-122): a conversa fica gravada para a pessoa voltar a ela.
+     * Sem `chat_id`, começa uma conversa nova.
+     */
     public function test(Request $request, string $agent, AgentTester $tester): JsonResponse
     {
         $model = $this->find($agent);
-        abort_unless($this->user($request)->canOperate(), 403);
+        $user = $this->user($request);
+        abort_unless($user->canOperate(), 403);
         $data = $request->validate([
-            'messages' => ['required', 'array', 'min:1', 'max:40'],
-            'messages.*.role' => ['required', Rule::in(['user', 'assistant'])],
-            'messages.*.text' => ['required', 'string', 'max:8000'],
+            'chat_id' => ['nullable', 'string'],
+            'text' => ['required', 'string', 'max:8000'],
         ]);
-        /** @var list<array{role: 'user'|'assistant', text: string}> $history */
-        $history = array_values($data['messages']);
-        if ($history[count($history) - 1]['role'] !== 'user') {
-            throw ValidationException::withMessages(['messages' => 'A última mensagem precisa ser do usuário.']);
-        }
+        $chat = isset($data['chat_id'])
+            ? AgentTestChat::query()->where('agent_id', $model->id)->where('user_id', $user->id)->findOrFail((string) $data['chat_id'])
+            : new AgentTestChat(['agent_id' => $model->id, 'user_id' => $user->id, 'title' => mb_substr(trim(preg_replace('/\s+/', ' ', $data['text']) ?? ''), 0, 80), 'messages' => []]);
+        $messages = [...$chat->messages, ['role' => 'user', 'text' => $data['text'], 'at' => now()->toIso8601String()]];
+        $chat->messages = $messages;
 
         try {
-            $result = $tester->reply($model, $history);
+            $result = $tester->reply($model, $chat->history());
+            $reply = ['role' => 'assistant', 'text' => $result->text !== '' ? $result->text : '(resposta vazia)', 'reasoning' => $result->reasoning !== '' ? $result->reasoning : null,
+                'latencyMs' => $result->latencyMs, 'costMicros' => $result->costMicros, 'model' => $result->model, 'at' => now()->toIso8601String()];
+            $chat->cost_micros += (int) $result->costMicros;
         } catch (LlmException $e) {
-            return response()->json(['error' => $e->getMessage()], 502);
+            $reply = ['role' => 'assistant', 'text' => $e->getMessage(), 'error' => true, 'at' => now()->toIso8601String()];
+        }
+        $chat->messages = array_slice([...$messages, $reply], -AgentTestChat::MAX_MESSAGES);
+        $chat->save();
+
+        return response()->json(['chat' => self::testChat($chat), 'messages' => $chat->messages], ($reply['error'] ?? false) ? 502 : 200);
+    }
+
+    /** Conversas de teste da pessoa com este agente (lista) ou uma delas (com as mensagens). */
+    public function testChats(Request $request, string $agent, ?string $chat = null): JsonResponse
+    {
+        $model = $this->find($agent);
+        $query = AgentTestChat::query()->where('agent_id', $model->id)->where('user_id', $this->user($request)->id);
+        if ($chat !== null) {
+            $found = $query->findOrFail($chat);
+
+            return response()->json(['chat' => self::testChat($found), 'messages' => $found->messages]);
         }
 
-        return response()->json([
-            'text' => $result->text,
-            'reasoning' => $result->reasoning,
-            'latencyMs' => $result->latencyMs,
-            'costMicros' => $result->costMicros,
-            'inputTokens' => $result->usage->input,
-            'outputTokens' => $result->usage->output,
-            'model' => $result->model,
-        ]);
+        return response()->json(['chats' => $query->orderByDesc('updated_at')->limit(30)->get()->map(fn (AgentTestChat $c) => self::testChat($c))->values()]);
+    }
+
+    public function deleteTestChat(Request $request, string $agent, string $chat): JsonResponse
+    {
+        $model = $this->find($agent);
+        AgentTestChat::query()->where('agent_id', $model->id)->where('user_id', $this->user($request)->id)->findOrFail($chat)->delete();
+
+        return response()->json(['ok' => true]);
+    }
+
+    /** @return array<string, mixed> */
+    private static function testChat(AgentTestChat $chat): array
+    {
+        return ['id' => $chat->id, 'title' => $chat->title, 'count' => count($chat->messages), 'costMicros' => $chat->cost_micros, 'updatedAt' => $chat->updated_at->toIso8601String()];
     }
 
     /** @return array<string, mixed> */
@@ -343,7 +378,8 @@ final class AgentController
             || Agent::supervisionSettings($model->publishedVersion->settings)['nivel'] !== Agent::LEVEL_MANAGER) {
             return back()->with('error', 'Só um gerente publicado escreve relatórios.');
         }
-        ManagerRunJob::dispatch($model->tenant_id, $model->id, ManagementReport::MANUAL);
+        $data = $request->validate(['pedido' => ['nullable', 'string', 'max:4000']]);
+        ManagerRunJob::dispatch($model->tenant_id, $model->id, ManagementReport::MANUAL, null, $data['pedido'] ?? null);
 
         return back()->with('status', "{$model->name} está analisando a operação dos últimos 7 dias. O relatório aparece em Gestão em alguns instantes.");
     }

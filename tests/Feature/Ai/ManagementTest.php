@@ -4,15 +4,19 @@ use App\Domain\Ai\Agents\AgentService;
 use App\Domain\Ai\Agents\Models\Agent;
 use App\Domain\Ai\Chat\ChatResult;
 use App\Domain\Ai\Chat\ChatUsage;
+use App\Domain\Ai\Chat\ToolCall;
 use App\Domain\Ai\Management\ManagementTriggers;
 use App\Domain\Ai\Management\Manager;
 use App\Domain\Ai\Management\Models\ManagementProposal;
 use App\Domain\Ai\Management\Models\ManagementReport;
+use App\Domain\Ai\Management\ProposalFactory;
 use App\Domain\Ai\Management\ProposalService;
 use App\Domain\Ai\Runtime\Models\Execution;
 use App\Domain\Ai\Supervision\Models\AgentFeedback;
 use App\Domain\Ai\Supervision\Models\SupervisionReview;
+use App\Domain\Ai\Workflows\Models\Workflow;
 use App\Domain\Ai\Workflows\WorkflowRepository;
+use App\Domain\Ai\Workflows\WorkflowService;
 use App\Domain\Conversation\Turn\TurnOrchestrator;
 use App\Domain\Knowledge\Models\KnowledgeDocument;
 use App\Domain\Panel\Role;
@@ -23,6 +27,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Validation\ValidationException;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\Support\AgentFlow;
+use Tests\Support\FakeChatDriver;
 use Tests\Support\Panel;
 
 function managerOutput(array $over = []): ChatResult
@@ -214,8 +219,9 @@ it('painel: cria gerente, aprova e recusa propostas, lê relatórios e pede um r
     $this->actingAs(Panel::user(Role::Admin, [], $this->tenant));
     $this->post($base.'/agentes', ['name' => 'Rita', 'kind' => 'supervisao', 'level' => 'gerente', 'avatar_shape' => 'estrela', 'avatar_color' => '#aa3366'])->assertRedirect();
     $rita = Agent::query()->where('name', 'Rita')->sole();
+    expect($rita->instructions)->toContain('cuidar da qualidade da operação');
     expect(Agent::supervisionSettings($rita->settings))->toMatchArray(['nivel' => 'gerente', 'supervisiona' => [$this->marta->id], 'relatorio' => 'diario'])
-        ->and(Agent::supervisionSettings($rita->settings)['permissoes'])->toBe(Agent::MANAGER_PERMISSIONS);
+        ->and(Agent::supervisionSettings($rita->settings)['permissoes'])->toBe(Agent::DEFAULT_MANAGER_PERMISSIONS);
     $this->patch($base.'/agentes/'.$rita->id, ['supervision' => ['supervisiona' => [$this->flow->agents['clara']->id]]])->assertSessionHasErrors('supervision.supervisiona.0');
     $this->patch($base.'/agentes/'.$rita->id, ['supervision' => ['permissoes' => ['prompt'], 'relatorio' => 'semanal', 'repeticao' => 5]])->assertSessionHasNoErrors();
     expect(Agent::supervisionSettings($rita->fresh()->settings))->toMatchArray(['permissoes' => ['prompt'], 'relatorio' => 'semanal', 'repeticao' => 5]);
@@ -241,4 +247,70 @@ it('painel: cria gerente, aprova e recusa propostas, lê relatórios e pede um r
     $knowledge = ManagementProposal::query()->where('kind', 'conhecimento')->sole();
     $this->post($base.'/gestao/propostas/'.$knowledge->id.'/aprovar')->assertForbidden();
     $this->get($base.'/gestao')->assertOk()->assertInertia(fn (Assert $page) => $page->where('canDecide', false));
+});
+
+it('gerente com editar_fluxos: cria uma cópia do fluxo ativo, propõe ativar e a aprovação publica e ativa', function () {
+    ($this->as)(function () {
+        $settings = [...$this->paulo->settings, 'permissoes' => ['prompt', 'editar_fluxos']];
+        $this->paulo->forceFill(['settings' => $settings])->save();
+        app(AgentService::class)->publish($this->paulo->fresh(), 'teste');
+    });
+    $active = $this->flow->workflow;
+    $graph = $active->graph;
+    $graph['nodes'] = array_map(fn ($n) => [...$n, 'position' => ['x' => 0, 'y' => 0]], $graph['nodes']); // sem posições: o sistema arruma
+
+    $this->flow->driver
+        ->push(FakeChatDriver::text('', toolCalls: [new ToolCall('t1', 'ver_fluxo', ['fluxo_id' => null])]))
+        ->push(FakeChatDriver::text('', toolCalls: [
+            new ToolCall('t2', 'salvar_fluxo', ['fluxo_id' => $active->id, 'nome' => 'x', 'grafo' => '{}']),
+            new ToolCall('t3', 'salvar_fluxo', ['fluxo_id' => null, 'nome' => 'Atendimento v2', 'grafo' => json_encode($graph)]),
+        ]))
+        ->push(function ($request) {
+            $saved = collect($request->messages)->filter(fn ($m) => $m->role === 'tool')->map(fn ($m) => json_decode($m->text, true))->firstWhere('salvo', true);
+
+            return managerOutput(['propostas' => [array_merge(array_fill_keys(['agente', 'novo_prompt', 'modelo', 'contingencia', 'documento_titulo', 'documento_categoria',
+                'documento_conteudo', 'parametro', 'valor', 'descricao'], null), ['tipo' => 'ativar_fluxo', 'titulo' => 'Novo fluxo', 'motivo' => 'mais simples', 'fluxo_id' => $saved['fluxo_id']])]]);
+        });
+    $report = ($this->run)(ManagementReport::MANUAL);
+
+    ($this->as)(function () use ($report, $active) {
+        expect($report->status)->toBe('ok');
+        $tools = collect($this->flow->driver->requests[0]['request']->tools)->pluck('name')->all();
+        expect($tools)->toContain('ver_fluxo')->toContain('salvar_fluxo');
+        $results = collect($this->flow->driver->requests[2]['request']->messages)->filter(fn ($m) => $m->role === 'tool')->map(fn ($m) => json_decode($m->text, true))->values();
+        expect($results[1]['erro'])->toContain('só edita os seus')
+            ->and($results[2]['problemas'])->toBe([]);
+
+        $copy = Workflow::query()->where('managed_by_agent_id', $this->paulo->id)->sole();
+        expect($copy->active)->toBeFalse()->and($copy->published_version_id)->toBeNull()
+            ->and(collect($copy->graph['nodes'])->pluck('position.x')->unique()->count())->toBeGreaterThan(1);
+
+        $proposal = ManagementProposal::query()->where('kind', 'ativar_fluxo')->sole();
+        expect($proposal->before['workflow_id'])->toBe($active->id);
+
+        // Rascunho mudou depois da proposta: obsoleta.
+        $graph = $copy->graph;
+        $graph['stages'][0]['label'] = 'Outro nome';
+        app(WorkflowService::class)->saveDraft($copy, $graph);
+        app(ProposalService::class)->approve($proposal, 'painel:ana@x');
+        expect($proposal->fresh()->status)->toBe(ManagementProposal::STALE);
+
+        // Nova proposta sobre o rascunho atual: aprovar publica e ativa.
+        $fresh = ManagementProposal::create([...$proposal->only(['manager_id', 'kind', 'title', 'rationale', 'before']), 'status' => 'pendente',
+            'payload' => [...$proposal->payload, 'graph_sha' => ProposalFactory::graphSha($copy->fresh()->graph)]]);
+        app(ProposalService::class)->approve($fresh, 'painel:ana@x');
+        expect($fresh->fresh()->status)->toBe(ManagementProposal::APPLIED)
+            ->and($copy->fresh()->active)->toBeTrue()->and($active->fresh()->active)->toBeFalse();
+    });
+});
+
+it('sem editar_fluxos o gerente não recebe as ferramentas nem pode propor ativar fluxo', function () {
+    $this->flow->driver->push(managerOutput(['propostas' => [array_merge(array_fill_keys(['agente', 'novo_prompt', 'modelo', 'contingencia', 'documento_titulo',
+        'documento_categoria', 'documento_conteudo', 'parametro', 'valor', 'descricao'], null), ['tipo' => 'ativar_fluxo', 'titulo' => 't', 'motivo' => 'm', 'fluxo_id' => 'x'])]]));
+    $report = ($this->run)();
+    ($this->as)(function () use ($report) {
+        expect(collect($this->flow->driver->requests[0]['request']->tools)->pluck('name')->all())->not->toContain('salvar_fluxo')
+            ->and(ManagementProposal::query()->count())->toBe(0)
+            ->and(collect($report->stats['propostas_descartadas'])->pluck('motivo')->implode(' '))->toContain('não permitido');
+    });
 });

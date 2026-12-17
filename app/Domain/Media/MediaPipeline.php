@@ -16,6 +16,7 @@ use App\Domain\Media\Pdf\PdfToolkit;
 use App\Domain\Media\Quality\ProblemConsolidator;
 use App\Domain\Media\Quality\QualityMetrics;
 use App\Domain\Media\Validation\DocumentValidator;
+use App\Domain\Media\Vision\CustomDocumentTypes;
 use App\Domain\Media\Vision\ExtractionSchemaRepository;
 use App\Domain\Media\Vision\VisionClassifier;
 use App\Domain\Media\Vision\VisionExtractor;
@@ -248,6 +249,7 @@ final class MediaPipeline
     private function analyze(MessageAttachment $attachment, array $units, ParameterSnapshot $params, array $documents, int|float $started): void
     {
         $minConfidence = (float) $params->get('midia.classificacao_confianca_min');
+        $custom = CustomDocumentTypes::from($documents);
         $analyses = [];
 
         foreach ($units as $unit) {
@@ -258,9 +260,9 @@ final class MediaPipeline
 
             if (! isset($analysis->stages['classificacao'])) {
                 $context = new LlmCallContext($attachment->conversation_id, null, $analysis->id);
-                $classification = $this->classifier->classify($unit->low, 'low', $context);
+                $classification = $this->classifier->classify($unit->low, 'low', $context, $custom);
                 if ($classification['confianca'] < $minConfidence) {
-                    $classification = $this->classifier->classify($unit->high(), 'high', $context);
+                    $classification = $this->classifier->classify($unit->high(), 'high', $context, $custom);
                 }
                 $classification = $this->reinforceWithText($classification, $unit->text);
 
@@ -288,19 +290,30 @@ final class MediaPipeline
                 $this->extractDocument('documento_identidade', [$pair], $params, (array) ($documents['identidade'] ?? []));
             }
         }
+        // Tipos cadastrados no nó Mídia: as páginas do mesmo tipo no anexo formam um documento.
+        foreach ($custom as $key => $definition) {
+            $pages = array_filter($analyses, fn ($pair) => $pair[0]->classification === $key);
+            if ($pages !== []) {
+                $this->extractDocument($key, array_values($pages), $params, ['campos_obrigatorios' => $definition['obrigatorios']], $definition);
+            }
+        }
+        $documentTypes = [...self::DOCUMENT_TYPES, ...array_keys($custom)];
 
         foreach ($analyses as [$analysis, $unit]) {
             $classification = $analysis->stages['classificacao'];
-            $config = (array) ($documents[$analysis->classification === 'fatura_energia' ? 'fatura_energia' : 'identidade'] ?? []);
+            $config = isset($custom[(string) $analysis->classification])
+                ? ['campos_obrigatorios' => $custom[(string) $analysis->classification]['obrigatorios']]
+                : (array) ($documents[$analysis->classification === 'fatura_energia' ? 'fatura_energia' : 'identidade'] ?? []);
             $isPrimary = ! isset($analysis->signals['parte_de']);
             $problems = $this->problems->consolidate(
                 $unit->metrics,
                 $classification,
                 $isPrimary ? ($analysis->fields ?? []) : [],
-                $isPrimary && in_array($analysis->classification, self::DOCUMENT_TYPES, true) ? self::stringList($config['campos_obrigatorios'] ?? []) : [],
+                $isPrimary && in_array($analysis->classification, $documentTypes, true) ? self::stringList($config['campos_obrigatorios'] ?? []) : [],
                 $params,
+                array_keys($custom),
             );
-            if ($analysis->classification !== null && ! in_array($analysis->classification, self::DOCUMENT_TYPES, true) && $classification['confianca'] < $minConfidence) {
+            if ($analysis->classification !== null && ! in_array($analysis->classification, $documentTypes, true) && $classification['confianca'] < $minConfidence) {
                 $problems[] = MediaProblem::BAIXA_CONFIANCA;
             }
 
@@ -322,8 +335,9 @@ final class MediaPipeline
     /**
      * @param  list<array{0: MediaAnalysis, 1: MediaUnit}>  $pages
      * @param  array<string, mixed>  $config
+     * @param  array{nome: string, descricao: string, campos: array<string, array{descricao: string, tipo: string}>, obrigatorios: list<string>}|null  $custom
      */
-    private function extractDocument(string $type, array $pages, ParameterSnapshot $params, array $config): void
+    private function extractDocument(string $type, array $pages, ParameterSnapshot $params, array $config, ?array $custom = null): void
     {
         [$primary] = $pages[0];
         foreach (array_slice($pages, 1) as [$other]) {
@@ -336,12 +350,12 @@ final class MediaPipeline
         $context = new LlmCallContext($primary->conversation_id, null, $primary->id);
         $only = isset($config['campos']) ? self::stringList($config['campos']) : null;
         $images = array_map(fn ($pair) => $pair[1]->high(), $pages);
-        $result = $this->extractor->extract($type, $images, $only, $context);
+        $result = $this->extractor->extract($type, $images, $only, $context, null, $custom);
         $fields = $result['campos'];
 
         $text = implode("\n", array_filter(array_map(fn ($pair) => $pair[1]->text, $pages)));
         $usesText = mb_strlen($text) >= (int) config('ane.media.pdf_min_text_chars');
-        $definitions = $this->schemas->get($type)->definition['campos'];
+        $definitions = $custom['campos'] ?? $this->schemas->get($type)->definition['campos'];
         if ($usesText) {
             $fields = $this->validator->crossCheck($fields, $definitions, $text, (float) $params->get('midia.fator_divergencia_texto'));
         }
@@ -358,7 +372,7 @@ final class MediaPipeline
             if ($weak === []) {
                 break;
             }
-            $retry = $this->extractor->extract($type, $images, $weak, $context, 'Releia com atenção SOMENTE estes campos: '.implode(', ', $weak).'.');
+            $retry = $this->extractor->extract($type, $images, $weak, $context, 'Releia com atenção SOMENTE estes campos: '.implode(', ', $weak).'.', $custom);
             $passes++;
             foreach ($retry['campos'] as $name => $field) {
                 if ($usesText) {
@@ -373,7 +387,7 @@ final class MediaPipeline
         $maxAge = $params->get('fatura.idade_max_meses');
         $primary->update([
             'fields' => $fields,
-            'validations' => $this->validator->validate($type, $fields, now(), $maxAge !== null ? (int) $maxAge : null),
+            'validations' => $custom !== null ? $this->validator->validateCustom($fields, $custom['campos']) : $this->validator->validate($type, $fields, now(), $maxAge !== null ? (int) $maxAge : null),
             'text_layer_used' => $usesText,
             'passes' => $passes,
             'stages' => [...$primary->stages, 'extracao' => ['schema_version' => $result['schema_version'], 'passadas' => $passes]],

@@ -24,6 +24,7 @@ final class ManagerRunJob implements ShouldQueue
         public readonly string $managerId,
         public readonly string $trigger,
         public readonly ?string $focusAgentId = null,
+        public readonly ?string $request = null,
     ) {
         $this->onQueue('default');
     }
@@ -38,7 +39,7 @@ final class ManagerRunJob implements ShouldQueue
         $tenants->runAs($tenant, function () use ($manager): void {
             $agent = Agent::query()->active()->with('publishedVersion')->find($this->managerId);
             if ($agent !== null && $agent->publishedVersion !== null && Agent::supervisionSettings($agent->publishedVersion->settings)['nivel'] === Agent::LEVEL_MANAGER) {
-                $manager->run($agent, $this->trigger, $this->focusAgentId);
+                $manager->run($agent, $this->trigger, $this->focusAgentId, null, $this->request);
             }
         });
     }

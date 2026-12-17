@@ -97,7 +97,10 @@ class Agent extends DomainModel
     public const LEVEL_MANAGER = 'gerente';
 
     /** O que um gerente pode propor (sempre com aprovação humana). */
-    public const MANAGER_PERMISSIONS = ['prompt', 'modelo', 'conhecimento', 'parametro', 'fluxo'];
+    public const MANAGER_PERMISSIONS = ['prompt', 'modelo', 'conhecimento', 'parametro', 'fluxo', 'editar_fluxos'];
+
+    /** Permissões de um gerente novo: editar fluxos é liberada à parte (D-124). */
+    public const DEFAULT_MANAGER_PERMISSIONS = ['prompt', 'modelo', 'conhecimento', 'parametro', 'fluxo'];
 
     public const REPORT_PERIODS = ['diario', 'semanal', 'desligado'];
 
@@ -116,7 +119,7 @@ class Agent extends DomainModel
     public static function supervisionSettings(array $settings): array
     {
         $ids = $settings['supervisiona'] ?? [];
-        $permissions = $settings['permissoes'] ?? self::MANAGER_PERMISSIONS;
+        $permissions = $settings['permissoes'] ?? self::DEFAULT_MANAGER_PERMISSIONS;
         $report = $settings['relatorio'] ?? 'diario';
 
         return [

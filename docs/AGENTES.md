@@ -242,3 +242,26 @@ Agentes de supervisão têm um nível nas `settings` versionadas: **supervisor**
 - **Validação** (`ProposalFactory`): tipo dentro das permissões; agente de atendimento sob o gerente; prompt novo diferente; modelo por referência válida; parâmetro na lista fechada `ManagementProposal::PARAMETERS`, numérico e diferente do atual. Proposta pendente igual não se repete. As descartadas ficam no relatório.
 - **Aprovação** (tela Gestão, `ProposalService`, só admin, com auditoria; prompt e item da base podem ser editados antes): prompt e modelo publicam uma nova versão do agente (prompt vira manual); parâmetro publica uma nova versão do fluxo ativo; item da base vira uma versão a aprovar em Base de conhecimento depois da indexação; mudança de fluxo é marcada como aceita para a pessoa fazer no editor. Se o agente foi publicado de novo depois da proposta, ela fica **obsoleta**; se o agente ou o fluxo têm rascunho não publicado, a aprovação é recusada para não publicá-lo junto.
 - O custo da análise entra em Custos (propósito `gestao:<chave>`).
+- Supervisor e gerente criados no painel começam com as instruções recomendadas da função (`resources/prompts/agentes.instrucoes_supervisor.md` e `agentes.instrucoes_gerente.md`), editáveis.
+
+### D-122 — Conversas de teste gravadas (17/12/2026)
+
+A aba Conversa da página do agente guardava as mensagens só na tela (trocar de aba ou recarregar apagava). Agora cada conversa de teste fica em `agent_test_chats`, por agente e por pessoa do painel: a aba abre a mais recente, lista as anteriores e tem "Nova" e "Apagar". O servidor monta o histórico (até 40 mensagens, sem as falhas) e grava a resposta, o raciocínio, o tempo e o custo. Continua sendo teste do rascunho: não passa pelo fluxo nem pela supervisão (para isso, o Simulador).
+
+### D-123 — Documentos personalizados no nó Mídia (17/12/2026)
+
+Decisão do usuário: analisador e extrator no nó Mídia, sem um tipo de agente novo. Além de fatura de energia e identidade, o nó aceita até 10 tipos cadastrados (`documentos.personalizados`: chave, nome, descrição de como reconhecer, até 30 campos com tipo e obrigatório).
+
+- A classificação recebe os tipos cadastrados (descrição no prompt, chave no enum do schema); as páginas do mesmo tipo num anexo viram um documento e são extraídas juntas, com os campos do cadastro.
+- Segunda passada, cruzamento com o texto do PDF e "incompleto" valem como nos tipos do núcleo. Validação genérica pelo tipo do campo (CPF/CNPJ, data, número).
+- Campos com o nome de um dado do fluxo são aplicados direto; os outros pelo mapa do nó.
+- O validador do fluxo recusa chave reservada ou repetida, tipo sem nome ou descrição e campos inválidos.
+
+### D-124 — Gerente cria e edita fluxos (17/12/2026)
+
+Decisões do usuário: só gerentes, com a permissão `editar_fluxos` (desligada por padrão); editar é livre, colocar para atender clientes espera aprovação.
+
+- Ferramentas do gerente: `ver_fluxo` (lista e JSON de qualquer fluxo, com problemas) e `salvar_fluxo` (cria um fluxo dele ou troca o rascunho de um fluxo dele que não esteja ativo; devolve os problemas). Fluxos das pessoas e o ativo são só leitura: para mudar o ativo, ele salva uma cópia. No máximo 5 fluxos por gerente; até 12 rodadas de ferramenta; nós sem posição são dispostos em colunas.
+- `workflows.managed_by_agent_id` marca os fluxos do gerente.
+- Proposta `ativar_fluxo`: só para fluxo do gerente, sem problemas. Aprovar publica e ativa. Fica obsoleta se o rascunho mudou depois da proposta ou se o fluxo ativo mudou (ativar descartaria a mudança).
+- "Gerar relatório agora" aceita um pedido em texto ("monte um fluxo de pós-venda…"), que entra na análise.

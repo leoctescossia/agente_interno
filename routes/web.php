@@ -58,6 +58,8 @@ Route::middleware(HandleInertiaRequests::class)->group(function (): void {
             Route::post('/agentes/{agent}/publicar', [AgentController::class, 'publish'])->name('panel.agents.publish');
             Route::post('/agentes/{agent}/versoes/{version}/restaurar', [AgentController::class, 'restore'])->name('panel.agents.restore');
             Route::post('/agentes/{agent}/testar', [AgentController::class, 'test'])->middleware('throttle:30,1')->name('panel.agents.test');
+            Route::get('/agentes/{agent}/testes/{chat?}', [AgentController::class, 'testChats'])->name('panel.agents.test-chats');
+            Route::delete('/agentes/{agent}/testes/{chat}', [AgentController::class, 'deleteTestChat'])->name('panel.agents.test-chats.delete');
             Route::post('/agentes/{agent}/relatorio', [AgentController::class, 'report'])->middleware('throttle:10,1')->name('panel.agents.report');
             Route::post('/agentes/{agent}/retornos/{feedback}/alternar', [AgentController::class, 'toggleFeedback'])->name('panel.agents.feedback.toggle');
 

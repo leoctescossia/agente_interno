@@ -13,7 +13,7 @@ type Status = 'pendente' | 'aplicada' | 'aceita' | 'recusada' | 'obsoleta';
 
 interface Proposal {
     id: string;
-    kind: 'prompt' | 'modelo' | 'conhecimento' | 'parametro' | 'fluxo';
+    kind: 'prompt' | 'modelo' | 'conhecimento' | 'parametro' | 'fluxo' | 'ativar_fluxo';
     status: Status;
     title: string;
     rationale: string;
@@ -62,6 +62,7 @@ const KIND: Record<Proposal['kind'], string> = {
     conhecimento: 'Item na base de conhecimento',
     parametro: 'Parâmetro do fluxo',
     fluxo: 'Mudança no fluxo',
+    ativar_fluxo: 'Ativar fluxo do gerente',
 };
 
 const STATUS: Record<Status, { label: string; tone: 'warning' | 'success' | 'accent' | 'danger' | 'neutral' }> = {
@@ -202,6 +203,16 @@ function ProposalCard({ proposal: p, canDecide, base }: { proposal: Proposal; ca
                     </div>
                 ) : null}
                 {p.kind === 'fluxo' ? <p className="rounded-2xl bg-surface-2 px-4 py-3 text-sm whitespace-pre-wrap">{String(p.payload.descricao)}</p> : null}
+                {p.kind === 'ativar_fluxo' ? (
+                    <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-surface-2 px-4 py-3 text-sm">
+                        <span className="text-muted line-through">{String(p.before?.nome ?? 'nenhum fluxo ativo')}</span>
+                        <ArrowRight className="size-4 text-faint" />
+                        <Link href={`/painel/${tenant!.slug}/fluxos/${String(p.payload.workflow_id)}`} className="font-medium text-accent hover:underline">
+                            {String(p.payload.nome)}
+                        </Link>
+                        <span className="text-xs text-muted">· abra no editor para revisar antes de aprovar</span>
+                    </div>
+                ) : null}
             </div>
 
             {pending && canDecide ? (

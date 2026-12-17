@@ -16,9 +16,10 @@ final class ProblemConsolidator
      * @param  array<string, mixed>  $classification
      * @param  array<string, array<string, mixed>>  $fields  {valor, confianca, legivel, ...}
      * @param  list<string>  $required  campos obrigatórios (declarados pelo fluxo)
+     * @param  list<string>  $customTypes  tipos cadastrados no nó Mídia, tratados como documento (D-123)
      * @return list<string>
      */
-    public function consolidate(?array $metrics, array $classification, array $fields, array $required, ParameterSnapshot $p): array
+    public function consolidate(?array $metrics, array $classification, array $fields, array $required, ParameterSnapshot $p, array $customTypes = []): array
     {
         $problems = [];
         $model = (array) ($classification['qualidade'] ?? []);
@@ -44,7 +45,7 @@ final class ProblemConsolidator
             $problems[] = MediaProblem::CORTADO;
         }
 
-        if (in_array($classification['tipo'], ['fatura_energia', 'documento_identidade'], true)) {
+        if (in_array($classification['tipo'], ['fatura_energia', 'documento_identidade', ...$customTypes], true)) {
             $relevant = $required !== [] ? array_intersect_key($fields, array_flip($required)) : $fields;
 
             $missing = array_filter($required, fn ($f) => ($fields[$f]['valor'] ?? null) === null);

@@ -2,6 +2,7 @@
 
 namespace App\Domain\Ai\Management;
 
+use App\Domain\Ai\Management\Models\ManagementProposal;
 use App\Domain\Ai\Supervision\Models\AgentFeedback;
 
 /** Formato do relatório de um gerente (acrescentado ao prompt dele na execução). */
@@ -13,12 +14,13 @@ final class ManagementContract
         'conhecimento' => '`conhecimento`: novo item para a base de conhecimento quando faltou informação ou ela estava errada. Preencha `documento_titulo`, `documento_categoria` (minúsculas, ex.: `instalacao`) e `documento_conteudo`. Só proponha fatos que aparecem no material (ex.: corrigidos por supervisores); nunca invente.',
         'parametro' => '`parametro`: mudar um parâmetro do fluxo. Preencha `parametro` e `valor` (número).',
         'fluxo' => '`fluxo`: mudança na estrutura do fluxo (passagens de vez, condições, novo agente). Descreva em `descricao`; uma pessoa faz no editor.',
+        'ativar_fluxo' => '`ativar_fluxo`: pôr para atender os clientes um fluxo SEU, já salvo sem problemas com `salvar_fluxo`. Preencha `fluxo_id` e explique em `motivo` o que muda em relação ao ativo.',
     ];
 
     /** @param list<string> $permissions */
     public static function instructions(array $permissions): string
     {
-        $kinds = array_map(fn (string $p) => '- '.self::PERMISSION_HELP[$p], $permissions);
+        $kinds = array_map(fn (string $p) => '- '.self::PERMISSION_HELP[$p], ManagementProposal::kindsFor($permissions));
 
         return implode("\n", [
             '# Como entregar a análise',
@@ -58,9 +60,9 @@ final class ManagementContract
                 'propostas' => ['type' => 'array', 'items' => [
                     'type' => 'object', 'additionalProperties' => false,
                     'required' => ['tipo', 'titulo', 'motivo', 'agente', 'novo_prompt', 'modelo', 'contingencia', 'documento_titulo', 'documento_categoria',
-                        'documento_conteudo', 'parametro', 'valor', 'descricao'],
+                        'documento_conteudo', 'parametro', 'valor', 'descricao', 'fluxo_id'],
                     'properties' => [
-                        'tipo' => ['type' => 'string', 'enum' => $permissions !== [] ? $permissions : ['nenhum']],
+                        'tipo' => ['type' => 'string', 'enum' => ($kinds = ManagementProposal::kindsFor($permissions)) !== [] ? $kinds : ['nenhum']],
                         'titulo' => ['type' => 'string'],
                         'motivo' => ['type' => 'string'],
                         'agente' => $nullable('chave do agente de atendimento'),
@@ -73,6 +75,7 @@ final class ManagementContract
                         'parametro' => $nullable(),
                         'valor' => $nullable('novo valor do parâmetro, como texto'),
                         'descricao' => $nullable(),
+                        'fluxo_id' => $nullable('id de um fluxo seu (ativar_fluxo)'),
                     ],
                 ]],
             ],

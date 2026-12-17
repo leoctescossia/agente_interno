@@ -759,7 +759,11 @@ function AssignmentsEditor({
 
 function MediaEditor({ data, fields, onChange }: { data: Record<string, unknown>; fields: FieldDef[]; onChange: (patch: Record<string, unknown>) => void }) {
     const map = (data.mapa && typeof data.mapa === 'object' ? data.mapa : {}) as Record<string, string>;
-    const [docs, setDocs] = useState(() => JSON.stringify(data.documentos ?? {}, null, 2));
+    const documentos = (data.documentos && typeof data.documentos === 'object' ? data.documentos : {}) as Record<string, unknown>;
+    const custom = (Array.isArray(documentos.personalizados) ? documentos.personalizados : []) as CustomDoc[];
+    const { personalizados: _omit, ...builtIn } = documentos;
+    void _omit;
+    const [docs, setDocs] = useState(() => JSON.stringify(builtIn, null, 2));
     const [docsError, setDocsError] = useState<string | null>(null);
     const entries = Object.entries(map);
     const setMap = (next: [string, string][]) => onChange({ mapa: Object.fromEntries(next.filter(([k]) => k !== '')) });
@@ -791,7 +795,8 @@ function MediaEditor({ data, fields, onChange }: { data: Record<string, unknown>
                 </div>
                 <p className="mt-2 text-xs text-muted">Campos com o mesmo nome de um dado do fluxo (ex.: cpf) são aplicados sem ligação. Fonte: documento.</p>
             </Section>
-            <Section title="Documentos esperados (avançado)">
+            <CustomDocsEditor docs={custom} onChange={(next) => onChange({ documentos: { ...documentos, personalizados: next } })} />
+            <Section title="Fatura e identidade (avançado)">
                 <Textarea
                     rows={8}
                     className="font-mono text-xs"
@@ -799,7 +804,7 @@ function MediaEditor({ data, fields, onChange }: { data: Record<string, unknown>
                     onChange={(e) => {
                         setDocs(e.target.value);
                         try {
-                            onChange({ documentos: JSON.parse(e.target.value || '{}') });
+                            onChange({ documentos: { ...JSON.parse(e.target.value || '{}'), personalizados: custom } });
                             setDocsError(null);
                         } catch {
                             setDocsError('JSON inválido');
@@ -807,9 +812,115 @@ function MediaEditor({ data, fields, onChange }: { data: Record<string, unknown>
                     }}
                 />
                 {docsError ? <p className="mt-1 text-xs text-danger">{docsError}</p> : null}
-                <p className="mt-2 text-xs text-muted">Configuração da análise por tipo de documento (campos obrigatórios, frente e verso), usada pelo pipeline de mídia.</p>
+                <p className="mt-2 text-xs text-muted">Campos e obrigatórios dos dois documentos do núcleo (fatura de energia e identidade), em JSON.</p>
             </Section>
         </>
+    );
+}
+
+interface CustomDocField {
+    chave: string;
+    descricao: string;
+    tipo?: string;
+    obrigatorio?: boolean;
+}
+
+interface CustomDoc {
+    chave: string;
+    nome: string;
+    descricao: string;
+    campos: CustomDocField[];
+}
+
+const DOC_FIELD_TYPES: [string, string][] = [
+    ['texto', 'Texto'],
+    ['nome', 'Nome'],
+    ['numero', 'Número'],
+    ['valor', 'Valor (R$)'],
+    ['data', 'Data'],
+    ['documento', 'CPF/CNPJ'],
+    ['codigo', 'Código'],
+];
+
+/** Documentos que o nó Mídia reconhece e lê, além de fatura e identidade (D-123). */
+function CustomDocsEditor({ docs, onChange }: { docs: CustomDoc[]; onChange: (next: CustomDoc[]) => void }) {
+    const set = (i: number, patch: Partial<CustomDoc>) => onChange(docs.map((d, j) => (j === i ? { ...d, ...patch } : d)));
+    const setField = (i: number, k: number, patch: Partial<CustomDocField>) => set(i, { campos: docs[i].campos.map((f, j) => (j === k ? { ...f, ...patch } : f)) });
+    return (
+        <Section
+            title="Documentos que a análise reconhece"
+            action={
+                <button
+                    type="button"
+                    className="text-xs text-accent"
+                    onClick={() => onChange([...docs, { chave: '', nome: '', descricao: '', campos: [{ chave: '', descricao: '', tipo: 'texto', obrigatorio: false }] }])}
+                >
+                    <Plus className="inline size-3" /> Documento
+                </button>
+            }
+        >
+            <p className="mb-3 text-xs text-muted">
+                Fatura de energia e identidade já vêm prontos. Cadastre outros (comprovante de residência, contrato, boleto…): a análise reconhece o documento pela descrição e lê
+                os campos. Campos com o mesmo nome de um dado do fluxo são aplicados direto.
+            </p>
+            <div className="space-y-3">
+                {docs.map((doc, i) => (
+                    <div key={i} className="space-y-2 rounded-2xl border border-line p-3">
+                        <div className="flex items-center gap-2">
+                            <Input
+                                value={doc.nome}
+                                placeholder="Nome (ex.: Comprovante de residência)"
+                                onChange={(e) => set(i, { nome: e.target.value, chave: doc.chave === '' || doc.chave === slug(doc.nome) ? slug(e.target.value) : doc.chave })}
+                            />
+                            <IconButton label="Remover documento" onClick={() => onChange(docs.filter((_, j) => j !== i))}>
+                                <Trash2 className="size-4" />
+                            </IconButton>
+                        </div>
+                        <Input
+                            value={doc.chave}
+                            placeholder="chave (ex.: comprovante_residencia)"
+                            className="font-mono text-xs"
+                            onChange={(e) => set(i, { chave: e.target.value })}
+                        />
+                        <Textarea
+                            rows={2}
+                            value={doc.descricao}
+                            placeholder="Como reconhecer (ex.: conta de água, luz, gás ou telefone com nome e endereço do cliente)"
+                            onChange={(e) => set(i, { descricao: e.target.value })}
+                        />
+                        <div className="space-y-1.5">
+                            {doc.campos.map((f, k) => (
+                                <div key={k} className="flex items-center gap-1.5">
+                                    <Input className="w-32 font-mono text-xs" value={f.chave} placeholder="campo" onChange={(e) => setField(i, k, { chave: e.target.value })} />
+                                    <Input className="flex-1 text-xs" value={f.descricao} placeholder="o que ler" onChange={(e) => setField(i, k, { descricao: e.target.value })} />
+                                    <Select className="w-28 text-xs" value={f.tipo ?? 'texto'} onChange={(e) => setField(i, k, { tipo: e.target.value })}>
+                                        {DOC_FIELD_TYPES.map(([v, l]) => (
+                                            <option key={v} value={v}>
+                                                {l}
+                                            </option>
+                                        ))}
+                                    </Select>
+                                    <label className="flex items-center gap-1 text-[11px] text-muted" title="Obrigatório: sem ele, a análise aponta documento incompleto">
+                                        <input type="checkbox" checked={!!f.obrigatorio} onChange={(e) => setField(i, k, { obrigatorio: e.target.checked })} />
+                                        obrig.
+                                    </label>
+                                    <IconButton label="Remover campo" onClick={() => set(i, { campos: doc.campos.filter((_, j) => j !== k) })}>
+                                        <Trash2 className="size-3.5" />
+                                    </IconButton>
+                                </div>
+                            ))}
+                            <button
+                                type="button"
+                                className="text-xs text-accent"
+                                onClick={() => set(i, { campos: [...doc.campos, { chave: '', descricao: '', tipo: 'texto', obrigatorio: false }] })}
+                            >
+                                <Plus className="inline size-3" /> Campo
+                            </button>
+                        </div>
+                    </div>
+                ))}
+            </div>
+        </Section>
     );
 }
 

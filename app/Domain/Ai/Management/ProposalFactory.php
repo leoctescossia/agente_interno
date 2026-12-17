@@ -5,6 +5,9 @@ namespace App\Domain\Ai\Management;
 use App\Domain\Ai\Agents\Models\Agent;
 use App\Domain\Ai\Management\Models\ManagementProposal;
 use App\Domain\Ai\Providers\Models\ProviderModel;
+use App\Domain\Ai\Workflows\Graph;
+use App\Domain\Ai\Workflows\GraphValidator;
+use App\Domain\Ai\Workflows\Models\Workflow;
 use Illuminate\Support\Collection;
 
 /** Valida uma proposta vinda do gerente e a transforma em atributos de ManagementProposal (ou no motivo da recusa). */
@@ -18,10 +21,10 @@ final class ProposalFactory
      * @param  array<string, mixed>  $params
      * @return array{kind: string, target_agent_id: string|null, title: string, rationale: string, payload: array<string, mixed>, before: array<string, mixed>|null}|string
      */
-    public static function make(array $item, array $permissions, Collection $agentsByKey, array $refs, array $params): array|string
+    public static function make(array $item, array $permissions, Collection $agentsByKey, array $refs, array $params, ?string $managerId = null): array|string
     {
         $kind = (string) ($item['tipo'] ?? '');
-        if (! in_array($kind, $permissions, true)) {
+        if (! in_array($kind, ManagementProposal::kindsFor($permissions), true)) {
             return "tipo `$kind` não permitido para este gerente";
         }
         $title = mb_substr(trim((string) ($item['titulo'] ?? '')), 0, 200);
@@ -100,6 +103,22 @@ final class ProposalFactory
 
                 return [...$base, 'payload' => ['parametro' => $key, 'valor' => $value], 'before' => ['valor' => $params[$key] ?? null]];
 
+            case ManagementProposal::ACTIVATE_FLOW:
+                $flow = is_string($item['fluxo_id'] ?? null) ? Workflow::query()->whereNull('archived_at')->find($item['fluxo_id']) : null;
+                if ($flow === null || $managerId === null || $flow->managed_by_agent_id !== $managerId) {
+                    return 'fluxo inexistente ou que não é deste gerente';
+                }
+                if ($flow->active) {
+                    return 'o fluxo já está ativo';
+                }
+                if (app(GraphValidator::class)->problems(Graph::fromArray($flow->graph)) !== []) {
+                    return 'o fluxo ainda tem problemas que impedem publicar';
+                }
+                $active = Workflow::query()->where('active', true)->first();
+
+                return [...$base, 'payload' => ['workflow_id' => $flow->id, 'nome' => $flow->name, 'graph_sha' => self::graphSha($flow->graph)],
+                    'before' => ['workflow_id' => $active?->id, 'nome' => $active?->name, 'version_id' => $active?->published_version_id]];
+
             case ManagementProposal::FLOW:
                 $description = $text('descricao', 8000);
                 if ($description === '') {
@@ -110,5 +129,11 @@ final class ProposalFactory
         }
 
         return "tipo `$kind` desconhecido";
+    }
+
+    /** @param array<string, mixed> $graph */
+    public static function graphSha(array $graph): string
+    {
+        return hash('sha256', (string) json_encode(Graph::fromArray($graph)->toArray()));
     }
 }

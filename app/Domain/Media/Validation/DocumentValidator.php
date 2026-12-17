@@ -68,6 +68,35 @@ final class DocumentValidator
     }
 
     /**
+     * Validação genérica dos tipos cadastrados no nó Mídia (D-123), pelo tipo de cada campo.
+     *
+     * @param  array<string, array<string, mixed>>  $fields
+     * @param  array<string, array{descricao: string, tipo: string}>  $definitions
+     * @return array<string, array{ok: bool, regra: string, detalhe?: string}>
+     */
+    public function validateCustom(array $fields, array $definitions): array
+    {
+        $v = [];
+        foreach ($definitions as $name => $definition) {
+            $raw = $fields[$name]['valor'] ?? null;
+            if (! is_string($raw) || $raw === '') {
+                continue;
+            }
+            $check = match ($definition['tipo']) {
+                'documento' => strlen((string) preg_replace('/\D/', '', $raw)) === 11 ? ['ok' => Cpf::isValid($raw), 'regra' => 'cpf_digitos'] : ['ok' => Cnpj::isValid($raw), 'regra' => 'cnpj_digitos'],
+                'data' => ['ok' => BrDates::date($raw) !== null, 'regra' => 'data_valida'],
+                'numero', 'valor' => ['ok' => self::number($raw) !== null, 'regra' => 'numero_valido'],
+                default => null,
+            };
+            if ($check !== null) {
+                $v[$name] = $check;
+            }
+        }
+
+        return $v;
+    }
+
+    /**
      * Cruza os campos com a camada de texto do PDF (B.10). Encontrado → confirmado_por_texto;
      * não encontrado → confiança rebaixada e marca divergente_do_texto.
      *

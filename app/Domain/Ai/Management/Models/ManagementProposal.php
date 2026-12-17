@@ -46,7 +46,23 @@ class ManagementProposal extends DomainModel
     /** Mudança estrutural no fluxo: recomendação; a pessoa faz no editor. */
     public const FLOW = 'fluxo';
 
-    public const KINDS = [self::PROMPT, self::MODEL, self::KNOWLEDGE, self::PARAMETER, self::FLOW];
+    /** Ativar um fluxo que o gerente criou (D-124); vem da permissão `editar_fluxos`. */
+    public const ACTIVATE_FLOW = 'ativar_fluxo';
+
+    public const KINDS = [self::PROMPT, self::MODEL, self::KNOWLEDGE, self::PARAMETER, self::FLOW, self::ACTIVATE_FLOW];
+
+    /**
+     * Tipos de proposta liberados pelas permissões de um gerente.
+     *
+     * @param  list<string>  $permissions
+     * @return list<string>
+     */
+    public static function kindsFor(array $permissions): array
+    {
+        $kinds = array_values(array_intersect($permissions, [self::PROMPT, self::MODEL, self::KNOWLEDGE, self::PARAMETER, self::FLOW]));
+
+        return in_array('editar_fluxos', $permissions, true) ? [...$kinds, self::ACTIVATE_FLOW] : $kinds;
+    }
 
     public const PENDING = 'pendente';
 
