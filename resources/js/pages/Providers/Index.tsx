@@ -416,7 +416,9 @@ function ConnectionDetail({
                                             {m.prices.output}
                                         </div>
                                         <div className="text-faint">
-                                            entrada / saída por milhão
+                                            {connection.type === "claude_code"
+                                                ? "referência da API; no plano não é cobrado"
+                                                : "entrada / saída por milhão"}
                                         </div>
                                     </>
                                 ) : (

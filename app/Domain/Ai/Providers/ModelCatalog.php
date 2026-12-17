@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\DB;
  */
 final class ModelCatalog
 {
-    public function __construct(private readonly DriverRegistry $drivers) {}
+    public function __construct(private readonly DriverRegistry $drivers, private readonly ModelPriceBook $prices) {}
 
     /**
      * Testa a conexão listando os modelos. Grava o estado da conexão.
@@ -55,15 +55,17 @@ final class ModelCatalog
             foreach ($infos as $info) {
                 $seen[$info->id] = true;
                 $model = $existing[$info->id] ?? null;
+                // A listagem da OpenAI e da Anthropic não traz preço: tabela de referência (D-119).
+                $prices = $info->prices !== [] ? $info->prices : $this->prices->lookup($connection->type, $info->id, $connection->tenant_id);
                 $catalog = [
                     'label' => mb_substr($info->label, 0, 200),
                     'capabilities' => $info->capabilities,
                     'context_window' => $info->contextWindow,
                     'max_output_tokens' => $info->maxOutputTokens,
-                    'input_per_mtok_micros' => $info->prices['input'] ?? null,
-                    'cached_input_per_mtok_micros' => $info->prices['cached_input'] ?? null,
-                    'cache_write_per_mtok_micros' => $info->prices['cache_write'] ?? null,
-                    'output_per_mtok_micros' => $info->prices['output'] ?? null,
+                    'input_per_mtok_micros' => $prices['input'] ?? null,
+                    'cached_input_per_mtok_micros' => $prices['cached_input'] ?? null,
+                    'cache_write_per_mtok_micros' => $prices['cache_write'] ?? null,
+                    'output_per_mtok_micros' => $prices['output'] ?? null,
                 ];
 
                 if ($model === null) {

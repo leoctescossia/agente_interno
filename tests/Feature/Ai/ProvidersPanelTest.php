@@ -4,9 +4,12 @@ use App\Domain\Ai\Chat\ChatCallContext;
 use App\Domain\Ai\Chat\ChatGateway;
 use App\Domain\Ai\Chat\ChatMessage;
 use App\Domain\Ai\Chat\ChatRequest;
+use App\Domain\Ai\Chat\ChatResult;
+use App\Domain\Ai\Chat\ChatUsage;
 use App\Domain\Ai\Providers\DriverRegistry;
 use App\Domain\Ai\Providers\ModelCatalog;
 use App\Domain\Ai\Providers\ModelInfo;
+use App\Domain\Ai\Providers\ModelPriceBook;
 use App\Domain\Ai\Providers\Models\ProviderConnection;
 use App\Domain\Ai\Providers\Models\ProviderModel;
 use App\Domain\Ai\Providers\ProviderType;
@@ -256,4 +259,44 @@ it('Claude Code (plano pessoal) só aparece e só é criado quando ligado fora d
         ->and($conn->api_key)->toBeNull()
         ->and($conn->base_url)->toBeNull()
         ->and($conn->models()->pluck('model')->all())->toBe(['sonnet']);
+});
+
+it('preenche preços da OpenAI e da Anthropic pela tabela de referência, correlacionando os nomes', function () {
+    $book = app(ModelPriceBook::class);
+
+    expect($book->lookup(ProviderType::OpenAi, 'gpt-4.1-mini-2025-04-14'))->toBe(['input' => 400_000, 'cached_input' => 100_000, 'output' => 1_600_000])
+        ->and($book->lookup(ProviderType::OpenAi, 'gpt-6.2-sol-healthcare')['input'])->toBe(2_000_000)
+        ->and($book->lookup(ProviderType::OpenAi, 'gpt-5.5-pro'))->toBe(['input' => 30_000_000, 'output' => 180_000_000])
+        ->and($book->lookup(ProviderType::Anthropic, 'claude-haiku-4-5-20251001'))->toBe(['input' => 1_000_000, 'cache_write' => 1_250_000, 'cached_input' => 100_000, 'output' => 5_000_000])
+        ->and($book->lookup(ProviderType::ClaudeCode, 'sonnet')['output'])->toBe(10_000_000)
+        ->and($book->lookup(ProviderType::OpenAi, 'gpt-live-1'))->toBe([]);
+
+    // Fora da tabela: procura o mesmo modelo no catálogo do OpenRouter do tenant.
+    $router = fakeConnection(ProviderType::OpenRouter);
+    ProviderModel::create(['tenant_id' => $this->tenant->id, 'connection_id' => $router->id, 'model' => 'openai/gpt-7-nova', 'label' => 'x', 'source' => 'catalogo',
+        'input_per_mtok_micros' => 3_000_000, 'output_per_mtok_micros' => 9_000_000]);
+    ProviderModel::create(['tenant_id' => $this->tenant->id, 'connection_id' => $router->id, 'model' => 'anthropic/claude-opus-6.1', 'label' => 'x', 'source' => 'catalogo',
+        'input_per_mtok_micros' => 6_000_000, 'output_per_mtok_micros' => 30_000_000]);
+    expect($book->lookup(ProviderType::OpenAi, 'gpt-7-nova-2027-01-01', $this->tenant->id))->toBe(['input' => 3_000_000, 'output' => 9_000_000])
+        ->and($book->lookup(ProviderType::Anthropic, 'claude-opus-6-1', $this->tenant->id)['input'])->toBe(6_000_000);
+
+    // Sincronizar a conexão grava os preços nos modelos.
+    $this->driver->catalog = [new ModelInfo('claude-sonnet-5-5', 'Claude Sonnet 5.5')];
+    app(ModelCatalog::class)->sync($conn = fakeConnection());
+    expect($conn->models()->sole()->input_per_mtok_micros)->toBe(2_000_000);
+});
+
+it('Claude Code tem preço de referência no catálogo, mas a chamada custa zero', function () {
+    app(DriverRegistry::class)->fake(ProviderType::ClaudeCode, $this->driver);
+    $this->driver->catalog = [new ModelInfo('haiku', 'Claude Haiku (plano)')];
+    $conn = ProviderConnection::create(['name' => 'Plano', 'type' => ProviderType::ClaudeCode]);
+    app(ModelCatalog::class)->sync($conn);
+    $model = $conn->models()->sole();
+    $model->update(['enabled' => true]);
+    expect($model->input_per_mtok_micros)->toBe(100_000);
+
+    $this->driver->push(new ChatResult('oi', '', [], new ChatUsage(input: 1_000_000, output: 1_000_000), ChatResult::STOP_END, 'haiku'));
+    $result = app(ChatGateway::class)->chat($model, new ChatRequest('s', [ChatMessage::user('oi')]), new ChatCallContext('teste'));
+
+    expect($result->costMicros)->toBe(0);
 });

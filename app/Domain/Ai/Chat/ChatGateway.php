@@ -51,7 +51,9 @@ final class ChatGateway
 
         $this->breaker->recordSuccess($breakerKey);
         $latency = $this->elapsedMs($started);
-        $result = $result->withCost($model->cost($result->usage) ?? $result->costMicros, $latency);
+        // Claude Code (plano pessoal): não há cobrança por token; o preço do catálogo é só referência.
+        $cost = $connection->type->isLocalCli() ? 0 : ($model->cost($result->usage) ?? $result->costMicros);
+        $result = $result->withCost($cost, $latency);
         $this->record($model, $context, $result, $latency, null);
 
         return $result;

@@ -60,7 +60,7 @@ it('roda o claude -p isolado, sem chave de API, e devolve a resposta final do pr
         ->and($result->stopReason)->toBe(ChatResult::STOP_END)
         ->and($result->model)->toBe('claude-sonnet-5-5')
         ->and($result->costMicros)->toBe(0)
-        ->and($result->usage->input)->toBe(10)
+        ->and($result->usage->input)->toBe(115)
         ->and($result->usage->cacheWrite)->toBe(100)
         ->and($events)->toHaveCount(1);
 

@@ -250,10 +250,12 @@ final class ClaudeCodeDriver implements ChatDriver
     private function result(array $envelope, ChatRequest $request, string $model, int $latencyMs): ChatResult
     {
         $usage = is_array($envelope['usage'] ?? null) ? $envelope['usage'] : [];
+        $cacheRead = (int) ($usage['cache_read_input_tokens'] ?? 0);
+        $cacheWrite = (int) ($usage['cache_creation_input_tokens'] ?? 0);
         $chatUsage = new ChatUsage(
-            input: (int) ($usage['input_tokens'] ?? 0),
-            cachedRead: (int) ($usage['cache_read_input_tokens'] ?? 0),
-            cacheWrite: (int) ($usage['cache_creation_input_tokens'] ?? 0),
+            input: (int) ($usage['input_tokens'] ?? 0) + $cacheRead + $cacheWrite, // a Anthropic conta o cache à parte
+            cachedRead: $cacheRead,
+            cacheWrite: $cacheWrite,
             output: (int) ($usage['output_tokens'] ?? 0),
         );
         $modelUsage = is_array($envelope['modelUsage'] ?? null) ? array_key_first($envelope['modelUsage']) : null;

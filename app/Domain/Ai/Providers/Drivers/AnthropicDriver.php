@@ -38,20 +38,6 @@ final class AnthropicDriver implements ChatDriver
 {
     public const PROVIDER = 'anthropic';
 
-    /**
-     * Preços públicos por milhão de tokens (micro-USD) dos modelos atuais, para pré-preencher o
-     * catálogo. A API de modelos não informa preço; o painel permite corrigir.
-     * Escrita no cache = 1,25 × entrada (cache de 5 minutos).
-     *
-     * @var array<string, array{input: int, cached_input: int|null, output: int}>
-     */
-    private const KNOWN_PRICES = [
-        'claude-fable-5-2' => ['input' => 8_000_000, 'cached_input' => 200_000, 'output' => 40_000_000],
-        'claude-opus-5-5' => ['input' => 4_000_000, 'cached_input' => 200_000, 'output' => 20_000_000],
-        'claude-sonnet-5-5' => ['input' => 2_000_000, 'cached_input' => 100_000, 'output' => 10_000_000],
-        'claude-haiku-5-5' => ['input' => 100_000, 'cached_input' => null, 'output' => 500_000],
-    ];
-
     /** @param ClientInterface|null $transport cliente HTTP (testes injetam um falso) */
     public function __construct(private readonly ?ClientInterface $transport = null) {}
 
@@ -239,7 +225,6 @@ final class AnthropicDriver implements ChatDriver
     private function modelInfo(AnthropicModelInfo $info): ModelInfo
     {
         $c = $info->capabilities;
-        $price = self::KNOWN_PRICES[$info->id] ?? null;
 
         return new ModelInfo(
             id: $info->id,
@@ -253,12 +238,6 @@ final class AnthropicDriver implements ChatDriver
             ))->toArray(),
             contextWindow: $info->maxInputTokens,
             maxOutputTokens: $info->maxTokens,
-            prices: $price === null ? [] : array_filter([
-                'input' => $price['input'],
-                'cached_input' => $price['cached_input'],
-                'cache_write' => (int) round($price['input'] * 1.25),
-                'output' => $price['output'],
-            ], fn ($v) => $v !== null),
         );
     }
 

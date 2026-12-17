@@ -216,3 +216,7 @@ Tipo de conexão `claude_code`: roda o binário oficial `claude -p` com o login 
 - ferramentas pelo schema de saída: o modelo responde `{"acao":"ferramenta",...}` ou `{"acao":"responder","resposta":...}`; sem imagens, sem raciocínio ao vivo (o texto aparece de uma vez); custo registrado como 0.
 
 Conectar: `php artisan ane:provider:connect <tenant> claude_code --name="Claude (plano)"`. Risco: o Claude Code anunciou que `--bare` (que ignora o login do plano) vai virar o padrão do `-p`; se isso ocorrer, as chamadas passam a falhar com erro de login.
+
+### D-119 — Preços de referência para OpenAI, Anthropic e Claude Code (17/12/2026)
+
+As listagens de modelos da OpenAI e da Anthropic não trazem preço. `ModelPriceBook` guarda a tarifa padrão oficial (contexto curto, sem batch/flex/fast, sem sobretaxa de residência de dados), conferida em 17/12/2026 em developers.openai.com/api/docs/pricing e platform.claude.com/docs/en/about-claude/pricing. A correlação de nomes tira a data do final (`gpt-4.1-2025-04-14`, `claude-haiku-4-5-20251001`), trata `-healthcare` como o modelo base (mesmo preço na página) e resolve os apelidos do Claude Code (`sonnet` → `claude-sonnet-5-5`). Sem correspondência, procura o mesmo modelo no catálogo do OpenRouter do tenant (`openai/<id>`, `anthropic/<id com pontos>`). Modelos editados no painel mantêm o preço manual. No Claude Code o preço é só referência: a chamada custa 0. Modelos `gpt-live-*` (voz, cobrados por minuto) ficam sem preço. Revisar a tabela quando os fabricantes mudarem preços.
