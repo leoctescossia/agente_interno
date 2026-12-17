@@ -274,7 +274,7 @@ Pedido do usuário: um chat no sistema, ligado ao plano do Claude, para dar inst
 - **Ferramentas:** `listar_agentes`, `ver_agente`, `listar_modelos`, `criar_agente`, `editar_agente`, `ver_fluxo`, `salvar_fluxo`, `buscar_base` e `pedir_confirmacao`. Ele age com as permissões de quem pediu; toda mudança vai para a auditoria com motivo `assistente`.
 - **Regra de aprovação mantida:** o assistente muda só rascunhos (agentes e fluxos, inclusive o rascunho do fluxo ativo). Publicar agente, publicar fluxo e publicar e ativar fluxo viram um cartão no chat com **Confirmar** e **Descartar**. Na mensagem seguinte, o modelo recebe a decisão como evento.
 - **Execução** (`AssistantRunJob`): em segundo plano, até 20 rodadas de ferramenta por mensagem. Cada passo é gravado (`assistant_messages`) e a tela consulta o estado a cada 1,5 s. Uma conversa trabalha numa mensagem por vez.
-- **Fila `long`** (conexão `redis-long`, `retry_after` de 2000 s, supervisor do Horizon com timeout de 1800 s) para o assistente e os gerentes. Na `default`, `retry_after` de 200 s faria um job longo rodar duas vezes.
+- **Fila `long`** (conexão `redis-long`, `retry_after` de 2000 s, supervisor do Horizon com timeout de 1800 s) para o assistente, os gerentes e as revisões dos supervisores. Na `default`, `retry_after` de 200 s faria um job longo rodar duas vezes.
 
 ### D-126 — Anexos na aba Conversa do agente (17/12/2026)
 

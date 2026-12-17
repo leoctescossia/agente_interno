@@ -29,7 +29,8 @@ final class SuperviseTurnJob implements ShouldQueue
 
     public function __construct(public readonly string $tenantId, public readonly string $executionId)
     {
-        $this->onQueue('default');
+        // Fila longa: uma revisão (várias chamadas ao modelo) pode passar do retry_after de 200 s da default.
+        $this->onConnection('redis-long')->onQueue('long');
     }
 
     public function handle(TenantContext $tenants, Supervisor $supervisor, ManagementTriggers $triggers): void
