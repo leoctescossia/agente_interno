@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Domain\Ai\Management\Models\ManagementProposal;
 use App\Domain\Tenancy\Models\Tenant;
 use App\Models\User;
 use Illuminate\Http\Request;
@@ -44,6 +45,9 @@ class HandleInertiaRequests extends Middleware
                 return $tenant instanceof Tenant ? ['slug' => $tenant->slug, 'name' => $tenant->name] : null;
             },
             'realtime' => fn () => $this->realtime($request),
+            // Propostas dos gerentes esperando decisão (selo no menu Gestão).
+            'pendingProposals' => fn (): int => $request->attributes->get('panel_tenant') instanceof Tenant
+                ? ManagementProposal::query()->where('status', ManagementProposal::PENDING)->count() : 0,
             'flash' => [
                 'status' => fn () => $request->session()->get('status'),
                 'error' => fn () => $request->session()->get('error'),

@@ -3,6 +3,7 @@ import * as Dropdown from '@radix-ui/react-dropdown-menu';
 import {
     Activity,
     BadgeCheck,
+    Briefcase,
     BookOpen,
     Bot,
     ChevronsUpDown,
@@ -28,6 +29,8 @@ interface NavItem {
     /** Caminho dentro do tenant; ausente = tela de uma fase ainda não entregue. */
     path?: string;
     adminOnly?: boolean;
+    /** Selo com um número (ex.: propostas pendentes). */
+    badge?: 'pendingProposals';
 }
 
 const NAV: { title: string; items: NavItem[] }[] = [
@@ -38,6 +41,7 @@ const NAV: { title: string; items: NavItem[] }[] = [
             { label: 'Fluxos', icon: Workflow, path: 'fluxos' },
             { label: 'Execuções', icon: Activity, path: 'execucoes' },
             { label: 'Supervisão', icon: BadgeCheck, path: 'supervisao' },
+            { label: 'Gestão', icon: Briefcase, path: 'gestao', badge: 'pendingProposals' },
             { label: 'Simulador', icon: FlaskConical, path: 'simulador' },
         ],
     },
@@ -61,7 +65,8 @@ const NAV: { title: string; items: NavItem[] }[] = [
 ];
 
 export function AppLayout({ title, children, aside, header }: { title: string; children: React.ReactNode; aside?: React.ReactNode; header?: React.ReactNode }) {
-    const { auth, tenant, tenants, flash } = usePage().props;
+    const page = usePage();
+    const { auth, tenant, tenants, flash } = page.props;
     const user = auth.user!;
     const base = tenant ? `/painel/${tenant.slug}` : '/painel';
     const current = typeof window !== 'undefined' ? window.location.pathname : '';
@@ -109,7 +114,12 @@ export function AppLayout({ title, children, aside, header }: { title: string; c
                                                         className={cn(classes, current.startsWith(href) ? 'bg-surface-3 font-medium text-fg' : 'text-fg hover:bg-surface-2')}
                                                     >
                                                         <Icon className="size-4 text-muted" />
-                                                        {item.label}
+                                                        <span className="flex-1">{item.label}</span>
+                                                        {item.badge && Number(page.props[item.badge] ?? 0) > 0 ? (
+                                                            <span className="rounded-full bg-accent px-1.5 py-0.5 text-[11px] leading-none font-semibold text-white tabular-nums">
+                                                                {Number(page.props[item.badge])}
+                                                            </span>
+                                                        ) : null}
                                                     </Link>
                                                 ) : (
                                                     <span className={cn(classes, 'cursor-default text-faint')} title="Disponível nas próximas fases">

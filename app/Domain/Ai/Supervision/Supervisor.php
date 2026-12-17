@@ -277,6 +277,16 @@ final class Supervisor
             }
         }
 
+        $orders = AgentFeedback::query()->where('agent_id', $supervisor->id)->where('active', true)->whereIn('kind', AgentFeedback::GUIDING)
+            ->with('fromAgent')->latest()->limit(AgentFeedback::IN_CONTEXT)->get();
+        if ($orders->isNotEmpty()) {
+            $out[] = '';
+            $out[] = '# Orientações da gerência para você (siga nesta revisão)';
+            foreach ($orders as $order) {
+                $out[] = "- {$order->fromAgent->name} ({$order->kind}): {$order->text}";
+            }
+        }
+
         $previous = AgentFeedback::query()->where('from_agent_id', $supervisor->id)->where('active', true)
             ->whereIn('agent_id', array_map(fn (AgentVersion $v) => $v->agent_id, $supervised))
             ->with('agent')->orderByDesc('created_at')->limit(10)->get();

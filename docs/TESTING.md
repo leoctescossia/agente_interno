@@ -100,6 +100,7 @@ Testes HTTP com asserções do Inertia (`assertInertia`) em `/painel/{slug}`; `t
 | Claude Code com o plano pessoal: `claude -p` isolado, sem chave de API, ferramentas pelo schema, desligado em produção | `Ai/ClaudeCodeDriverTest` |
 | Preços de referência da OpenAI/Anthropic, correlação de nomes e catálogo do OpenRouter; Claude Code custa zero | `Ai/ProvidersPanelTest` |
 | Supervisão: revisão do turno, bronca no contexto dos próximos turnos, correção ao cliente (enviada, desligada, atrasada), ferramentas, fora do fluxo, painel | `Ai/SupervisionTest` |
+| Gestão: relatório do gerente, retornos aos supervisores, validação e deduplicação de propostas, aprovação (prompt, parâmetro, base), obsoleta, rascunho bloqueia, recusa, gatilhos (erro repetido, periódico), gerente fora da revisão de turnos, painel | `Ai/ManagementTest` |
 | `ane:check-production` (falhas, configuração completa, disco que devolve conteúdo diferente, tempo real, tenant pronto para responder) | `CheckProductionTest` |
 | Cabeçalhos de segurança, acesso ao Horizon, proxies confiáveis | `HardeningTest` |
 

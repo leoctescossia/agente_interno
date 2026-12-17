@@ -26,6 +26,7 @@ export interface SharedProps {
     flash: { status: string | null; error: string | null; result: Record<string, unknown> | null };
     errors: Record<string, string>;
     realtime: RealtimeConfig | null;
+    pendingProposals: number;
     [key: string]: unknown;
 }
 

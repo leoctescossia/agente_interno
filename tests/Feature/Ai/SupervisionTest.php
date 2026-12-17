@@ -183,7 +183,7 @@ it('painel: cria supervisor, configura quem ele supervisiona, lista revisões e 
     $this->patch($base.'/agentes/'.$paulo->id, ['supervision' => ['supervisiona' => [$this->supervisor->id]]])->assertSessionHasErrors('supervision.supervisiona.0');
     $this->patch($base.'/agentes/'.$paulo->id, ['tools' => ['dados_cliente']])->assertSessionHasErrors('tools.0');
     $this->patch($base.'/agentes/'.$paulo->id, ['supervision' => ['supervisiona' => [], 'amostragem' => 30, 'corrigir_cliente' => false]])->assertSessionHasNoErrors();
-    expect(Agent::supervisionSettings($paulo->fresh()->settings))->toBe(['supervisiona' => [], 'amostragem' => 30, 'corrigir_cliente' => false]);
+    expect(Agent::supervisionSettings($paulo->fresh()->settings))->toMatchArray(['nivel' => 'supervisor', 'supervisiona' => [], 'amostragem' => 30, 'corrigir_cliente' => false]);
     $this->patch($base.'/agentes/'.$paulo->id, ['prompt' => 'Você é o gerente.', 'provider_model_id' => $this->flow->model->id])->assertSessionHasNoErrors();
     $this->post($base.'/agentes/'.$paulo->id.'/publicar')->assertSessionHasErrors('supervision');
     $this->patch($base.'/agentes/'.$clara->id, ['supervision' => ['amostragem' => 10]])->assertStatus(422);

@@ -16,6 +16,7 @@ interface AgentItem {
     id: string;
     key: string;
     kind: AgentKind;
+    level: 'supervisor' | 'gerente' | null;
     name: string;
     role: string;
     shape: AgentShape;
@@ -48,10 +49,22 @@ interface Feedback {
 }
 
 interface SupervisionSettings {
+    nivel: 'supervisor' | 'gerente';
     supervisiona: string[];
     amostragem: number;
     corrigir_cliente: boolean;
+    permissoes: string[];
+    relatorio: 'diario' | 'semanal' | 'desligado';
+    repeticao: number;
 }
+
+const PERMISSIONS: { key: string; label: string; description: string }[] = [
+    { key: 'prompt', label: 'Ajustar prompts', description: 'Reescrever o prompt de um agente de atendimento quando o erro se repete.' },
+    { key: 'modelo', label: 'Trocar modelos', description: 'Subir para um modelo mais forte ou descer para um mais barato.' },
+    { key: 'conhecimento', label: 'Propor itens na base', description: 'Escrever o que faltou ou estava errado na base de conhecimento.' },
+    { key: 'parametro', label: 'Ajustar parâmetros', description: 'Limites do turno, histórico, tamanho das respostas, busca na base.' },
+    { key: 'fluxo', label: 'Sugerir mudanças no fluxo', description: 'Passagens de vez, condições, novos agentes (você faz no editor).' },
+];
 
 interface AgentDetail {
     id: string;
@@ -125,7 +138,8 @@ export default function AgentsIndex(props: Props) {
     const others = agents.filter((a) => !favorites.includes(a));
     const groups: { label: string; list: AgentItem[] }[] = [
         { label: 'Atendimento', list: others.filter((a) => a.kind !== 'supervisao') },
-        { label: 'Supervisão e gestão', list: others.filter((a) => a.kind === 'supervisao') },
+        { label: 'Supervisores', list: others.filter((a) => a.kind === 'supervisao' && a.level !== 'gerente') },
+        { label: 'Gerentes', list: others.filter((a) => a.level === 'gerente') },
     ].filter((g) => g.list.length > 0);
 
     return (
@@ -147,7 +161,10 @@ export default function AgentsIndex(props: Props) {
                                 <Link
                                     key={a.id}
                                     href={`${base}/${a.id}`}
-                                    className={cn('flex flex-col items-center gap-1.5 rounded-2xl px-1 py-3 transition', selected?.id === a.id ? 'bg-surface-3' : 'hover:bg-surface-2')}
+                                    className={cn(
+                                        'flex flex-col items-center gap-1.5 rounded-2xl px-1 py-3 transition',
+                                        selected?.id === a.id ? 'bg-surface-3' : 'hover:bg-surface-2',
+                                    )}
                                 >
                                     <AgentAvatar shape={a.shape} color={a.color} size={52} />
                                     <span className="w-full truncate text-center text-xs font-medium">{a.name}</span>
@@ -163,24 +180,27 @@ export default function AgentsIndex(props: Props) {
                                 </li>
                             ) : null,
                             ...g.list.map((a) => (
-                            <li key={a.id}>
-                                <Link
-                                    href={`${base}/${a.id}`}
-                                    className={cn('flex items-center gap-3 rounded-2xl px-2.5 py-2.5 transition', selected?.id === a.id ? 'bg-surface-3' : 'hover:bg-surface-2')}
-                                >
-                                    <AgentAvatar shape={a.shape} color={a.color} size={40} />
-                                    <span className="min-w-0 flex-1">
-                                        <span className="flex items-center justify-between gap-2">
-                                            <span className="truncate text-sm font-semibold">{a.name}</span>
-                                            <span className="shrink-0 text-[11px] text-faint">{dateTime(a.updatedAt)}</span>
+                                <li key={a.id}>
+                                    <Link
+                                        href={`${base}/${a.id}`}
+                                        className={cn(
+                                            'flex items-center gap-3 rounded-2xl px-2.5 py-2.5 transition',
+                                            selected?.id === a.id ? 'bg-surface-3' : 'hover:bg-surface-2',
+                                        )}
+                                    >
+                                        <AgentAvatar shape={a.shape} color={a.color} size={40} />
+                                        <span className="min-w-0 flex-1">
+                                            <span className="flex items-center justify-between gap-2">
+                                                <span className="truncate text-sm font-semibold">{a.name}</span>
+                                                <span className="shrink-0 text-[11px] text-faint">{dateTime(a.updatedAt)}</span>
+                                            </span>
+                                            <span className="flex items-center gap-1.5">
+                                                {!a.published ? <span className="size-1.5 shrink-0 rounded-full bg-warning" title="Ainda não publicado" /> : null}
+                                                <span className="truncate text-[13px] text-muted">{a.role || a.modelLabel || 'Sem descrição'}</span>
+                                            </span>
                                         </span>
-                                        <span className="flex items-center gap-1.5">
-                                            {!a.published ? <span className="size-1.5 shrink-0 rounded-full bg-warning" title="Ainda não publicado" /> : null}
-                                            <span className="truncate text-[13px] text-muted">{a.role || a.modelLabel || 'Sem descrição'}</span>
-                                        </span>
-                                    </span>
-                                </Link>
-                            </li>
+                                    </Link>
+                                </li>
                             )),
                         ])}
                         {agents.length === 0 ? (
@@ -227,7 +247,7 @@ function AgentWorkspace(props: Props & { agent: AgentDetail; base: string; tab: 
                             { value: 'conversa', label: 'Conversa de teste' },
                             { value: 'prompt', label: 'Instruções e prompt' },
                             { value: 'config', label: 'Configuração' },
-                            { value: 'retornos', label: agent.kind === 'supervisao' ? 'Retornos dados' : 'Retornos da supervisão' },
+                            { value: 'retornos', label: 'Retornos' },
                             { value: 'versoes', label: 'Versões' },
                         ]}
                     />
@@ -249,7 +269,7 @@ function AgentWorkspace(props: Props & { agent: AgentDetail; base: string; tab: 
                     <p className="mt-1 text-sm text-muted">{agent.role || 'Sem descrição'}</p>
                     <span className="mt-1 font-mono text-xs text-faint">@{agent.key}</span>
                     <div className="mt-3 flex flex-wrap justify-center gap-1.5">
-                        {agent.kind === 'supervisao' ? <Badge tone="accent">supervisão</Badge> : null}
+                        {agent.kind === 'supervisao' ? <Badge tone="accent">{agent.supervision?.nivel === 'gerente' ? 'gerente' : 'supervisor'}</Badge> : null}
                         {agent.publishedVersion ? <Badge tone="success">publicado v{agent.publishedVersion}</Badge> : <Badge tone="warning">não publicado</Badge>}
                         {agent.unpublished && agent.publishedVersion ? <Badge tone="warning">alterações no rascunho</Badge> : null}
                     </div>
@@ -258,7 +278,7 @@ function AgentWorkspace(props: Props & { agent: AgentDetail; base: string; tab: 
                 <dl className="mt-6 space-y-4 text-sm">
                     {agent.supervision ? (
                         <div>
-                            <dt className="text-xs font-medium text-faint uppercase">Supervisiona</dt>
+                            <dt className="text-xs font-medium text-faint uppercase">{agent.supervision.nivel === 'gerente' ? 'Cuida dos supervisores' : 'Supervisiona'}</dt>
                             <dd className="mt-1.5 flex flex-wrap gap-1">
                                 {agent.supervision.supervisiona.length === 0 ? <span className="text-warning">ninguém ainda</span> : null}
                                 {props.agents
@@ -268,8 +288,15 @@ function AgentWorkspace(props: Props & { agent: AgentDetail; base: string; tab: 
                                     ))}
                             </dd>
                             <dd className="mt-1.5 text-xs text-muted">
-                                {agent.supervision.amostragem}% dos turnos · {agent.supervision.corrigir_cliente ? 'pode corrigir o cliente' : 'não fala com o cliente'}
+                                {agent.supervision.nivel === 'gerente'
+                                    ? `Relatório ${agent.supervision.relatorio}${agent.supervision.repeticao > 0 ? ` · analisa quando um agente leva ${agent.supervision.repeticao} broncas em 7 dias` : ''}`
+                                    : `${agent.supervision.amostragem}% dos turnos · ${agent.supervision.corrigir_cliente ? 'pode corrigir o cliente' : 'não fala com o cliente'}`}
                             </dd>
+                            {agent.supervision.nivel === 'gerente' && canEdit && agent.publishedVersion ? (
+                                <Button variant="secondary" size="sm" className="mt-2 w-full" onClick={() => router.post(`${url}/relatorio`, {}, { preserveScroll: true })}>
+                                    Gerar relatório agora
+                                </Button>
+                            ) : null}
                         </div>
                     ) : null}
                     <div>
@@ -300,12 +327,7 @@ function AgentWorkspace(props: Props & { agent: AgentDetail; base: string; tab: 
                     <div className="mt-6 space-y-2">
                         <PublishBox agent={agent} url={url} />
                         <div className="flex gap-2">
-                            <Button
-                                variant="secondary"
-                                size="sm"
-                                className="flex-1"
-                                onClick={() => router.patch(url, { favorite: !agent.favorite }, { preserveScroll: true })}
-                            >
+                            <Button variant="secondary" size="sm" className="flex-1" onClick={() => router.patch(url, { favorite: !agent.favorite }, { preserveScroll: true })}>
                                 <Star className={cn('size-4', agent.favorite && 'fill-current text-warning')} /> {agent.favorite ? 'Favorito' : 'Favoritar'}
                             </Button>
                             <IconButton
@@ -340,7 +362,13 @@ function PublishBox({ agent, url }: { agent: AgentDetail; url: string }) {
             <Button type="submit" size="sm" className="w-full" disabled={disabled}>
                 {agent.unpublished ? 'Publicar rascunho' : 'Tudo publicado'}
             </Button>
-            {['provider_model_id', 'prompt', 'fallback_model_id', 'supervision'].map((k) => (errors[k] ? <p key={k} className="text-[13px] text-danger">{errors[k]}</p> : null))}
+            {['provider_model_id', 'prompt', 'fallback_model_id', 'supervision'].map((k) =>
+                errors[k] ? (
+                    <p key={k} className="text-[13px] text-danger">
+                        {errors[k]}
+                    </p>
+                ) : null,
+            )}
         </form>
     );
 }
@@ -368,10 +396,15 @@ function TestChat({ agent, url }: { agent: AgentDetail; url: string }) {
         setEntries([...entries, { role: 'user', text }]);
         setDraft('');
         setBusy(true);
-        const { ok, data } = await postJson<{ text?: string; reasoning?: string; latencyMs?: number; costMicros?: number | null; error?: string; message?: string; errors?: Record<string, string[]> }>(
-            `${url}/testar`,
-            { messages: history.map(({ role, text }) => ({ role, text })) },
-        );
+        const { ok, data } = await postJson<{
+            text?: string;
+            reasoning?: string;
+            latencyMs?: number;
+            costMicros?: number | null;
+            error?: string;
+            message?: string;
+            errors?: Record<string, string[]>;
+        }>(`${url}/testar`, { messages: history.map(({ role, text }) => ({ role, text })) });
         setBusy(false);
         if (!ok) {
             const message = data.error ?? Object.values(data.errors ?? {})[0]?.[0] ?? data.message ?? 'Falha ao gerar a resposta.';
@@ -565,7 +598,11 @@ function PromptTab({ agent, url, models, generatorModelId, canEdit }: Props & { 
 
                 {canEdit ? (
                     <div className="sticky bottom-0 flex justify-end gap-2 bg-surface/80 py-3 backdrop-blur">
-                        <Button variant="ghost" disabled={!dirty} onClick={() => form.setData({ instructions: agent.instructions, prompt: agent.prompt, prompt_mode: agent.promptMode })}>
+                        <Button
+                            variant="ghost"
+                            disabled={!dirty}
+                            onClick={() => form.setData({ instructions: agent.instructions, prompt: agent.prompt, prompt_mode: agent.promptMode })}
+                        >
                             Descartar
                         </Button>
                         <Button disabled={!dirty || form.processing} onClick={() => save()}>
@@ -582,6 +619,7 @@ function ConfigTab({ agent, url, models, tools: allTools, efforts, canEdit, agen
     const supervisor = agent.kind === 'supervisao';
     const tools = supervisor ? allTools.filter((t) => SUPERVISION_TOOLS.includes(t.key)) : allTools;
     const serviceAgents = agents.filter((a) => a.kind !== 'supervisao');
+    const supervisorAgents = agents.filter((a) => a.kind === 'supervisao' && a.level !== 'gerente' && a.id !== agent.id);
     const initial = useMemo(
         () => ({
             name: agent.name,
@@ -594,7 +632,9 @@ function ConfigTab({ agent, url, models, tools: allTools, efforts, canEdit, agen
             show_reasoning: agent.showReasoning,
             max_output_tokens: agent.maxOutputTokens,
             tools: agent.tools,
-            supervision: agent.supervision ?? { supervisiona: [] as string[], amostragem: 100, corrigir_cliente: true },
+            supervision:
+                agent.supervision ??
+                ({ nivel: 'supervisor', supervisiona: [], amostragem: 100, corrigir_cliente: true, permissoes: [], relatorio: 'diario', repeticao: 3 } as SupervisionSettings),
         }),
         [agent],
     );
@@ -627,22 +667,41 @@ function ConfigTab({ agent, url, models, tools: allTools, efforts, canEdit, agen
                         </Field>
                     </section>
 
-                    <AvatarPicker shape={form.data.avatar_shape} color={form.data.avatar_color} onChange={(shape, color) => form.setData({ ...form.data, avatar_shape: shape, avatar_color: color })} />
+                    <AvatarPicker
+                        shape={form.data.avatar_shape}
+                        color={form.data.avatar_color}
+                        onChange={(shape, color) => form.setData({ ...form.data, avatar_shape: shape, avatar_color: color })}
+                    />
 
                     {supervisor ? (
                         <section className="space-y-4">
-                            <div>
-                                <h3 className="text-sm font-semibold">Supervisão</h3>
-                                <p className="mt-1 text-[13px] text-muted">
-                                    Depois de cada turno em que um destes agentes trabalhar, {agent.name} revisa o atendimento, dá retornos (broncas, sugestões, elogios) e, se precisar, corrige a
-                                    informação com o cliente.
-                                </p>
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                                <h3 className="text-sm font-semibold">{form.data.supervision.nivel === 'gerente' ? 'Gestão' : 'Supervisão'}</h3>
+                                <Segmented
+                                    value={form.data.supervision.nivel}
+                                    onChange={(v) => form.setData('supervision', { ...form.data.supervision, nivel: v, supervisiona: [] })}
+                                    options={[
+                                        { value: 'supervisor', label: 'Supervisor' },
+                                        { value: 'gerente', label: 'Gerente' },
+                                    ]}
+                                />
                             </div>
+                            <p className="-mt-2 text-[13px] text-muted">
+                                {form.data.supervision.nivel === 'gerente'
+                                    ? `${agent.name} cuida dos supervisores abaixo: revisa o trabalho deles, escreve relatórios da operação e propõe mudanças no sistema. Toda proposta espera a sua aprovação em Gestão.`
+                                    : `Depois de cada turno em que um destes agentes trabalhar, ${agent.name} revisa o atendimento, dá retornos (broncas, sugestões, elogios) e, se precisar, corrige a informação com o cliente.`}
+                            </p>
                             <div className="grid gap-2 sm:grid-cols-2">
-                                {serviceAgents.map((a) => {
+                                {(form.data.supervision.nivel === 'gerente' ? supervisorAgents : serviceAgents).map((a) => {
                                     const on = form.data.supervision.supervisiona.includes(a.id);
                                     return (
-                                        <label key={a.id} className={cn('flex cursor-pointer items-center gap-3 rounded-2xl border p-3 transition', on ? 'border-accent bg-accent/5' : 'border-line hover:bg-surface-2')}>
+                                        <label
+                                            key={a.id}
+                                            className={cn(
+                                                'flex cursor-pointer items-center gap-3 rounded-2xl border p-3 transition',
+                                                on ? 'border-accent bg-accent/5' : 'border-line hover:bg-surface-2',
+                                            )}
+                                        >
                                             <input
                                                 type="checkbox"
                                                 className="size-4 accent-[var(--accent)]"
@@ -650,7 +709,9 @@ function ConfigTab({ agent, url, models, tools: allTools, efforts, canEdit, agen
                                                 onChange={() =>
                                                     form.setData('supervision', {
                                                         ...form.data.supervision,
-                                                        supervisiona: on ? form.data.supervision.supervisiona.filter((id) => id !== a.id) : [...form.data.supervision.supervisiona, a.id],
+                                                        supervisiona: on
+                                                            ? form.data.supervision.supervisiona.filter((id) => id !== a.id)
+                                                            : [...form.data.supervision.supervisiona, a.id],
                                                     })
                                                 }
                                             />
@@ -662,33 +723,106 @@ function ConfigTab({ agent, url, models, tools: allTools, efforts, canEdit, agen
                                         </label>
                                     );
                                 })}
-                                {serviceAgents.length === 0 ? <p className="text-[13px] text-muted">Nenhum agente de atendimento ainda.</p> : null}
+                                {(form.data.supervision.nivel === 'gerente' ? supervisorAgents : serviceAgents).length === 0 ? (
+                                    <p className="text-[13px] text-muted">
+                                        {form.data.supervision.nivel === 'gerente' ? 'Nenhum supervisor ainda.' : 'Nenhum agente de atendimento ainda.'}
+                                    </p>
+                                ) : null}
                             </div>
                             {form.errors['supervision.supervisiona' as keyof typeof form.errors] ? (
                                 <p className="text-[13px] text-danger">{form.errors['supervision.supervisiona' as keyof typeof form.errors]}</p>
                             ) : null}
-                            <div className="grid gap-4 sm:grid-cols-2">
-                                <Field label="Revisar quantos turnos (%)" hint="100% revisa todos; menos que isso sorteia, para gastar menos.">
-                                    <Input
-                                        inputMode="numeric"
-                                        value={form.data.supervision.amostragem}
-                                        onChange={(e) =>
-                                            form.setData('supervision', { ...form.data.supervision, amostragem: Math.min(100, Math.max(1, Number(e.target.value.replace(/\D/g, '')) || 1)) })
-                                        }
-                                    />
-                                </Field>
-                                <label className="flex items-center justify-between gap-3 rounded-2xl bg-surface-2 px-4 py-3 text-sm">
-                                    <span>
-                                        Pode corrigir o cliente
-                                        <span className="block text-xs text-muted">Envia a correção quando o cliente recebeu informação errada.</span>
-                                    </span>
-                                    <Switch
-                                        checked={form.data.supervision.corrigir_cliente}
-                                        label="Pode corrigir o cliente"
-                                        onChange={(v) => form.setData('supervision', { ...form.data.supervision, corrigir_cliente: v })}
-                                    />
-                                </label>
-                            </div>
+                            {form.data.supervision.nivel === 'gerente' ? (
+                                <>
+                                    <div>
+                                        <h4 className="mb-2 text-[13px] font-medium">O que pode propor (sempre com a sua aprovação)</h4>
+                                        <div className="grid gap-2 sm:grid-cols-2">
+                                            {PERMISSIONS.map((perm) => {
+                                                const on = form.data.supervision.permissoes.includes(perm.key);
+                                                return (
+                                                    <label
+                                                        key={perm.key}
+                                                        className={cn(
+                                                            'flex cursor-pointer gap-3 rounded-2xl border p-3 transition',
+                                                            on ? 'border-accent bg-accent/5' : 'border-line hover:bg-surface-2',
+                                                        )}
+                                                    >
+                                                        <input
+                                                            type="checkbox"
+                                                            className="mt-0.5 size-4 accent-[var(--accent)]"
+                                                            checked={on}
+                                                            onChange={() =>
+                                                                form.setData('supervision', {
+                                                                    ...form.data.supervision,
+                                                                    permissoes: on
+                                                                        ? form.data.supervision.permissoes.filter((k) => k !== perm.key)
+                                                                        : [...form.data.supervision.permissoes, perm.key],
+                                                                })
+                                                            }
+                                                        />
+                                                        <span>
+                                                            <span className="block text-sm font-medium">{perm.label}</span>
+                                                            <span className="block text-xs text-muted">{perm.description}</span>
+                                                        </span>
+                                                    </label>
+                                                );
+                                            })}
+                                        </div>
+                                    </div>
+                                    <div className="grid gap-4 sm:grid-cols-2">
+                                        <Field label="Relatório periódico">
+                                            <Select
+                                                value={form.data.supervision.relatorio}
+                                                onChange={(e) =>
+                                                    form.setData('supervision', { ...form.data.supervision, relatorio: e.target.value as SupervisionSettings['relatorio'] })
+                                                }
+                                            >
+                                                <option value="diario">Diário (últimas 24 horas)</option>
+                                                <option value="semanal">Semanal (últimos 7 dias)</option>
+                                                <option value="desligado">Desligado</option>
+                                            </Select>
+                                        </Field>
+                                        <Field label="Analisar quando um agente levar N broncas em 7 dias" hint="0 desliga a análise por erro repetido.">
+                                            <Input
+                                                inputMode="numeric"
+                                                value={form.data.supervision.repeticao}
+                                                onChange={(e) =>
+                                                    form.setData('supervision', {
+                                                        ...form.data.supervision,
+                                                        repeticao: Math.min(20, Number(e.target.value.replace(/\D/g, '')) || 0),
+                                                    })
+                                                }
+                                            />
+                                        </Field>
+                                    </div>
+                                </>
+                            ) : (
+                                <div className="grid gap-4 sm:grid-cols-2">
+                                    <Field label="Revisar quantos turnos (%)" hint="100% revisa todos; menos que isso sorteia, para gastar menos.">
+                                        <Input
+                                            inputMode="numeric"
+                                            value={form.data.supervision.amostragem}
+                                            onChange={(e) =>
+                                                form.setData('supervision', {
+                                                    ...form.data.supervision,
+                                                    amostragem: Math.min(100, Math.max(1, Number(e.target.value.replace(/\D/g, '')) || 1)),
+                                                })
+                                            }
+                                        />
+                                    </Field>
+                                    <label className="flex items-center justify-between gap-3 rounded-2xl bg-surface-2 px-4 py-3 text-sm">
+                                        <span>
+                                            Pode corrigir o cliente
+                                            <span className="block text-xs text-muted">Envia a correção quando o cliente recebeu informação errada.</span>
+                                        </span>
+                                        <Switch
+                                            checked={form.data.supervision.corrigir_cliente}
+                                            label="Pode corrigir o cliente"
+                                            onChange={(v) => form.setData('supervision', { ...form.data.supervision, corrigir_cliente: v })}
+                                        />
+                                    </label>
+                                </div>
+                            )}
                         </section>
                     ) : null}
 
@@ -722,7 +856,11 @@ function ConfigTab({ agent, url, models, tools: allTools, efforts, canEdit, agen
                                 <Switch checked={form.data.show_reasoning} label="Mostrar raciocínio" onChange={(v) => form.setData('show_reasoning', v)} />
                             </label>
                             <Field label="Máximo de tokens por resposta" error={form.errors.max_output_tokens}>
-                                <Input inputMode="numeric" value={form.data.max_output_tokens} onChange={(e) => form.setData('max_output_tokens', Number(e.target.value.replace(/\D/g, '')) || 0)} />
+                                <Input
+                                    inputMode="numeric"
+                                    value={form.data.max_output_tokens}
+                                    onChange={(e) => form.setData('max_output_tokens', Number(e.target.value.replace(/\D/g, '')) || 0)}
+                                />
                             </Field>
                         </div>
                     </section>
@@ -733,7 +871,13 @@ function ConfigTab({ agent, url, models, tools: allTools, efforts, canEdit, agen
                             {tools.map((t) => {
                                 const on = form.data.tools.includes(t.key);
                                 return (
-                                    <label key={t.key} className={cn('flex cursor-pointer gap-3 rounded-2xl border p-3 transition', on ? 'border-accent bg-accent/5' : 'border-line hover:bg-surface-2')}>
+                                    <label
+                                        key={t.key}
+                                        className={cn(
+                                            'flex cursor-pointer gap-3 rounded-2xl border p-3 transition',
+                                            on ? 'border-accent bg-accent/5' : 'border-line hover:bg-surface-2',
+                                        )}
+                                    >
                                         <input
                                             type="checkbox"
                                             className="mt-0.5 size-4 accent-[var(--accent)]"
@@ -777,7 +921,7 @@ function FeedbackTab({ agent, url, canEdit }: { agent: AgentDetail; url: string;
             <div className="mx-auto max-w-3xl space-y-3 px-6 py-6">
                 <p className="text-[13px] text-muted">
                     {supervisor
-                        ? `O que ${agent.name} disse aos agentes que supervisiona.`
+                        ? `Retornos que ${agent.name} deu e recebeu. Os recebidos da gerência (broncas e sugestões ativas) entram nas próximas revisões dele.`
                         : `O que a supervisão disse a ${agent.name}. Broncas e sugestões ativas (as ${8} mais recentes) entram no contexto dele em todo atendimento; arquive as que já foram absorvidas.`}
                 </p>
                 {agent.feedbacks.length === 0 ? <p className="py-10 text-center text-sm text-muted">Nenhum retorno ainda.</p> : null}
@@ -785,7 +929,9 @@ function FeedbackTab({ agent, url, canEdit }: { agent: AgentDetail; url: string;
                     <article key={f.id} className={cn('rounded-2xl border border-line p-4', !f.active && 'opacity-60')}>
                         <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
                             <Badge tone={FEEDBACK_TONE[f.kind]}>{FEEDBACK_LABEL[f.kind]}</Badge>
-                            <span>{supervisor ? `para ${f.to}` : `de ${f.from}`}</span>
+                            <span>
+                                {f.from} → {f.to}
+                            </span>
                             <span>· {dateTime(f.createdAt)}</span>
                             {!f.active && f.kind !== 'elogio' ? <Badge>arquivado</Badge> : null}
                             <span className="flex-1" />
@@ -832,7 +978,10 @@ function VersionsTab({ agent, url, compare, canEdit }: Props & { agent: AgentDet
                                         <button
                                             type="button"
                                             className="inline-flex items-center gap-1 text-xs text-muted hover:text-fg"
-                                            onClick={() => confirm(`Copiar a versão ${v.version} para o rascunho? As alterações não publicadas serão substituídas.`) && router.post(`${url}/versoes/${v.id}/restaurar`)}
+                                            onClick={() =>
+                                                confirm(`Copiar a versão ${v.version} para o rascunho? As alterações não publicadas serão substituídas.`) &&
+                                                router.post(`${url}/versoes/${v.id}/restaurar`)
+                                            }
                                         >
                                             <RotateCcw className="size-3.5" /> restaurar
                                         </button>
@@ -849,7 +998,14 @@ function VersionsTab({ agent, url, compare, canEdit }: Props & { agent: AgentDet
                         <div className="border-b border-line px-4 py-3 text-sm font-semibold">Prompt: versão {compare.version} → rascunho</div>
                         <pre className="scroll-thin max-h-[480px] overflow-auto p-3 font-mono text-[12px] leading-relaxed">
                             {compare.lines.map((l, i) => (
-                                <div key={i} className={cn('px-2 whitespace-pre-wrap', l.op === '+' && 'bg-success/12 text-success', l.op === '-' && 'bg-danger/10 text-danger line-through')}>
+                                <div
+                                    key={i}
+                                    className={cn(
+                                        'px-2 whitespace-pre-wrap',
+                                        l.op === '+' && 'bg-success/12 text-success',
+                                        l.op === '-' && 'bg-danger/10 text-danger line-through',
+                                    )}
+                                >
                                     {l.op} {l.line}
                                 </div>
                             ))}
@@ -921,11 +1077,19 @@ function CreateAgentDialog({ open, onClose, url, models }: { open: boolean; onCl
         provider_model_id: '',
         instructions: '',
         kind: 'atendimento' as AgentKind,
+        level: 'supervisor' as 'supervisor' | 'gerente',
     });
     const supervisor = form.data.kind === 'supervisao';
+    const manager = supervisor && form.data.level === 'gerente';
 
     return (
-        <Dialog open={open} onOpenChange={(o) => !o && onClose()} title="Novo agente" description="Você pode ajustar tudo depois. O agente só entra em uso quando for publicado." className="max-w-xl">
+        <Dialog
+            open={open}
+            onOpenChange={(o) => !o && onClose()}
+            title="Novo agente"
+            description="Você pode ajustar tudo depois. O agente só entra em uso quando for publicado."
+            className="max-w-xl"
+        >
             <form
                 className="space-y-5"
                 onSubmit={(e) => {
@@ -934,24 +1098,32 @@ function CreateAgentDialog({ open, onClose, url, models }: { open: boolean; onCl
                     form.post(url, { onSuccess: () => (form.reset(), onClose()) });
                 }}
             >
-                <Segmented<AgentKind>
-                    value={form.data.kind}
-                    onChange={(v) => form.setData('kind', v)}
+                <Segmented<'atendimento' | 'supervisor' | 'gerente'>
+                    value={manager ? 'gerente' : supervisor ? 'supervisor' : 'atendimento'}
+                    onChange={(v) => form.setData({ ...form.data, kind: v === 'atendimento' ? 'atendimento' : 'supervisao', level: v === 'gerente' ? 'gerente' : 'supervisor' })}
                     options={[
                         { value: 'atendimento', label: 'Atendimento' },
-                        { value: 'supervisao', label: 'Supervisão e gestão' },
+                        { value: 'supervisor', label: 'Supervisor' },
+                        { value: 'gerente', label: 'Gerente' },
                     ]}
                 />
                 <p className="-mt-2 text-[13px] text-muted">
-                    {supervisor
-                        ? 'Supervisores e gerentes não falam com o cliente no fluxo: revisam os atendimentos, dão broncas e sugestões aos agentes e corrigem informações erradas.'
-                        : 'Atende os clientes dentro dos fluxos, passando a vez e consultando outros agentes.'}
+                    {manager
+                        ? 'Cuida dos supervisores: revisa o trabalho deles, escreve relatórios da operação e propõe mudanças (prompts, modelos, base, parâmetros, fluxo), que só valem com a sua aprovação.'
+                        : supervisor
+                          ? 'Não fala com o cliente no fluxo: revisa os atendimentos, dá broncas e sugestões aos agentes e corrige informações erradas.'
+                          : 'Atende os clientes dentro dos fluxos, passando a vez e consultando outros agentes.'}
                 </p>
                 <div className="flex items-center gap-4">
                     <AgentAvatar shape={form.data.avatar_shape} color={form.data.avatar_color} size={64} />
                     <div className="flex-1 space-y-3">
                         <Field label="Nome" error={form.errors.name}>
-                            <Input autoFocus value={form.data.name} onChange={(e) => form.setData('name', e.target.value)} placeholder={supervisor ? 'Marta, supervisora' : 'Recepção'} />
+                            <Input
+                                autoFocus
+                                value={form.data.name}
+                                onChange={(e) => form.setData('name', e.target.value)}
+                                placeholder={manager ? 'Paulo, gerente da operação' : supervisor ? 'Marta, supervisora' : 'Recepção'}
+                            />
                         </Field>
                     </div>
                 </div>
@@ -962,7 +1134,11 @@ function CreateAgentDialog({ open, onClose, url, models }: { open: boolean; onCl
                         placeholder={supervisor ? 'Garante que os agentes informem certo e sigam as regras' : 'Recebe o cliente e descobre o que ele precisa'}
                     />
                 </Field>
-                <AvatarPicker shape={form.data.avatar_shape} color={form.data.avatar_color} onChange={(shape, color) => form.setData({ ...form.data, avatar_shape: shape, avatar_color: color })} />
+                <AvatarPicker
+                    shape={form.data.avatar_shape}
+                    color={form.data.avatar_color}
+                    onChange={(shape, color) => form.setData({ ...form.data, avatar_shape: shape, avatar_color: color })}
+                />
                 <Field label="Modelo" error={form.errors.provider_model_id} hint={models.length === 0 ? 'Nenhum modelo habilitado ainda: dá para escolher depois.' : undefined}>
                     <ModelSelect models={models} value={form.data.provider_model_id} onChange={(v) => form.setData('provider_model_id', v)} />
                 </Field>
@@ -971,7 +1147,9 @@ function CreateAgentDialog({ open, onClose, url, models }: { open: boolean; onCl
                         rows={4}
                         value={form.data.instructions}
                         onChange={(e) => form.setData('instructions', e.target.value)}
-                        placeholder={supervisor ? 'O que conferir nos atendimentos: prazos e preços corretos, tom, dados coletados...' : 'O que este agente deve fazer, em poucas linhas.'}
+                        placeholder={
+                            supervisor ? 'O que conferir nos atendimentos: prazos e preços corretos, tom, dados coletados...' : 'O que este agente deve fazer, em poucas linhas.'
+                        }
                     />
                 </Field>
                 <div className="flex justify-end gap-2">

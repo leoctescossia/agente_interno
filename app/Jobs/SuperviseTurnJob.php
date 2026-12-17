@@ -3,6 +3,7 @@
 namespace App\Jobs;
 
 use App\Domain\Ai\Agents\Models\Agent;
+use App\Domain\Ai\Management\ManagementTriggers;
 use App\Domain\Ai\Runtime\Models\Execution;
 use App\Domain\Ai\Runtime\Models\ExecutionStep;
 use App\Domain\Ai\Supervision\Supervisor;
@@ -31,7 +32,7 @@ final class SuperviseTurnJob implements ShouldQueue
         $this->onQueue('default');
     }
 
-    public function handle(TenantContext $tenants, Supervisor $supervisor): void
+    public function handle(TenantContext $tenants, Supervisor $supervisor, ManagementTriggers $triggers): void
     {
         $tenant = Tenant::query()->find($this->tenantId);
         if ($tenant === null) {
@@ -39,14 +40,17 @@ final class SuperviseTurnJob implements ShouldQueue
         }
         Context::add(['tenant_id' => $tenant->id, 'execution_id' => $this->executionId]);
 
-        $tenants->runAs($tenant, function () use ($supervisor): void {
+        $tenants->runAs($tenant, function () use ($supervisor, $triggers): void {
             $execution = Execution::query()->find($this->executionId);
             if ($execution === null || $execution->dry_run || ! in_array($execution->status, [Execution::OK, Execution::NO_REPLY], true)) {
                 return;
             }
             foreach (self::supervisorsFor($execution) as $agent) {
                 try {
-                    $supervisor->review($agent, $execution);
+                    $review = $supervisor->review($agent, $execution);
+                    if ($review !== null) {
+                        $triggers->afterReview($review);
+                    }
                 } catch (Throwable $e) {
                     Log::warning('supervisao.falhou', ['supervisor' => $agent->key, 'erro' => $e->getMessage()]);
                 }
@@ -70,6 +74,9 @@ final class SuperviseTurnJob implements ShouldQueue
             ->with('publishedVersion')->orderBy('name')->get();
         foreach ($candidates as $agent) {
             $settings = Agent::supervisionSettings($agent->publishedVersion->settings ?? []);
+            if ($settings['nivel'] !== Agent::LEVEL_SUPERVISOR) {
+                continue; // gerentes não revisam turnos: cuidam dos supervisores (D-121)
+            }
             if (array_intersect($settings['supervisiona'], $worked) === []) {
                 continue;
             }

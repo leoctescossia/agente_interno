@@ -91,20 +91,42 @@ class Agent extends DomainModel
         return $this->kind === self::KIND_SUPERVISION;
     }
 
+    /** Nível na gestão: supervisor revisa turnos; gerente cuida dos supervisores e propõe mudanças (D-121). */
+    public const LEVEL_SUPERVISOR = 'supervisor';
+
+    public const LEVEL_MANAGER = 'gerente';
+
+    /** O que um gerente pode propor (sempre com aprovação humana). */
+    public const MANAGER_PERMISSIONS = ['prompt', 'modelo', 'conhecimento', 'parametro', 'fluxo'];
+
+    public const REPORT_PERIODS = ['diario', 'semanal', 'desligado'];
+
+    public function isManager(): bool
+    {
+        return $this->isSupervisor() && self::supervisionSettings($this->settings)['nivel'] === self::LEVEL_MANAGER;
+    }
+
     /**
-     * Configuração de supervisão (settings do rascunho ou da versão publicada).
+     * Configuração de supervisão/gestão (settings do rascunho ou da versão publicada).
+     * Supervisor: `supervisiona` são agentes de atendimento. Gerente: `supervisiona` são supervisores.
      *
      * @param  array<string, mixed>  $settings
-     * @return array{supervisiona: list<string>, amostragem: int, corrigir_cliente: bool}
+     * @return array{nivel: string, supervisiona: list<string>, amostragem: int, corrigir_cliente: bool, permissoes: list<string>, relatorio: string, repeticao: int}
      */
     public static function supervisionSettings(array $settings): array
     {
         $ids = $settings['supervisiona'] ?? [];
+        $permissions = $settings['permissoes'] ?? self::MANAGER_PERMISSIONS;
+        $report = $settings['relatorio'] ?? 'diario';
 
         return [
+            'nivel' => ($settings['nivel'] ?? null) === self::LEVEL_MANAGER ? self::LEVEL_MANAGER : self::LEVEL_SUPERVISOR,
             'supervisiona' => is_array($ids) ? array_values(array_filter($ids, 'is_string')) : [],
             'amostragem' => max(1, min(100, (int) ($settings['amostragem'] ?? 100))),
             'corrigir_cliente' => (bool) ($settings['corrigir_cliente'] ?? true),
+            'permissoes' => is_array($permissions) ? array_values(array_intersect(self::MANAGER_PERMISSIONS, $permissions)) : [],
+            'relatorio' => in_array($report, self::REPORT_PERIODS, true) ? $report : 'diario',
+            'repeticao' => max(0, min(20, (int) ($settings['repeticao'] ?? 3))),
         ];
     }
 

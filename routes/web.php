@@ -8,6 +8,7 @@ use App\Http\Controllers\App\CostController;
 use App\Http\Controllers\App\DeliveryController;
 use App\Http\Controllers\App\ExecutionController;
 use App\Http\Controllers\App\KnowledgeController;
+use App\Http\Controllers\App\ManagementController;
 use App\Http\Controllers\App\PanelController;
 use App\Http\Controllers\App\ProviderController;
 use App\Http\Controllers\App\SimulatorController;
@@ -57,9 +58,13 @@ Route::middleware(HandleInertiaRequests::class)->group(function (): void {
             Route::post('/agentes/{agent}/publicar', [AgentController::class, 'publish'])->name('panel.agents.publish');
             Route::post('/agentes/{agent}/versoes/{version}/restaurar', [AgentController::class, 'restore'])->name('panel.agents.restore');
             Route::post('/agentes/{agent}/testar', [AgentController::class, 'test'])->middleware('throttle:30,1')->name('panel.agents.test');
+            Route::post('/agentes/{agent}/relatorio', [AgentController::class, 'report'])->middleware('throttle:10,1')->name('panel.agents.report');
             Route::post('/agentes/{agent}/retornos/{feedback}/alternar', [AgentController::class, 'toggleFeedback'])->name('panel.agents.feedback.toggle');
 
             Route::get('/supervisao', [SupervisionController::class, 'index'])->name('panel.supervision');
+            Route::get('/gestao', [ManagementController::class, 'index'])->name('panel.management');
+            Route::post('/gestao/propostas/{proposal}/aprovar', [ManagementController::class, 'approve'])->name('panel.management.approve');
+            Route::post('/gestao/propostas/{proposal}/recusar', [ManagementController::class, 'reject'])->name('panel.management.reject');
 
             Route::get('/fluxos', [WorkflowController::class, 'index'])->name('panel.workflows');
             Route::post('/fluxos', [WorkflowController::class, 'store'])->name('panel.workflows.store');

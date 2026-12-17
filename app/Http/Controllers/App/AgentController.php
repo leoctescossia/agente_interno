@@ -9,6 +9,7 @@ use App\Domain\Ai\Agents\Models\Agent;
 use App\Domain\Ai\Agents\Models\AgentVersion;
 use App\Domain\Ai\Agents\PromptGenerator;
 use App\Domain\Ai\Chat\ChatRequest;
+use App\Domain\Ai\Management\Models\ManagementReport;
 use App\Domain\Ai\Providers\Capabilities;
 use App\Domain\Ai\Providers\Models\ProviderModel;
 use App\Domain\Ai\Supervision\Models\AgentFeedback;
@@ -18,6 +19,7 @@ use App\Domain\Panel\AuditLogger;
 use App\Domain\Panel\LineDiff;
 use App\Domain\Tenancy\Models\Tenant;
 use App\Domain\Tenancy\TenantContext;
+use App\Jobs\ManagerRunJob;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -63,6 +65,7 @@ final class AgentController
                 'id' => $a->id,
                 'key' => $a->key,
                 'kind' => $a->kind,
+                'level' => $a->isSupervisor() ? Agent::supervisionSettings($a->settings)['nivel'] : null,
                 'name' => $a->name,
                 'role' => $a->role,
                 'shape' => $a->avatar_shape,
@@ -101,12 +104,18 @@ final class AgentController
             'provider_model_id' => ['nullable', $this->enabledModelRule()],
             'instructions' => ['nullable', 'string', 'max:20000'],
             'kind' => ['nullable', Rule::in(Agent::KINDS)],
+            'level' => ['nullable', Rule::in([Agent::LEVEL_SUPERVISOR, Agent::LEVEL_MANAGER])],
         ]);
         $kind = $data['kind'] ?? Agent::KIND_SERVICE;
+        $manager = $kind === Agent::KIND_SUPERVISION && ($data['level'] ?? null) === Agent::LEVEL_MANAGER;
+        unset($data['level']);
         $agent = $this->agents->create([...$data, 'kind' => $kind, 'role' => $data['role'] ?? '', 'instructions' => $data['instructions'] ?? '',
             // Supervisor nasce supervisionando todos os agentes de atendimento, conferindo a base e podendo corrigir o cliente.
+            // Gerente nasce cuidando de todos os supervisores, com todas as permissões (sempre com aprovação) e relatório diário.
             ...($kind === Agent::KIND_SUPERVISION ? [
-                'settings' => ['supervisiona' => Agent::query()->active()->where('kind', Agent::KIND_SERVICE)->pluck('id')->all(), 'amostragem' => 100, 'corrigir_cliente' => true],
+                'settings' => $manager
+                    ? ['nivel' => Agent::LEVEL_MANAGER, 'supervisiona' => $this->supervisorIds(), 'permissoes' => Agent::MANAGER_PERMISSIONS, 'relatorio' => 'diario', 'repeticao' => 3]
+                    : ['nivel' => Agent::LEVEL_SUPERVISOR, 'supervisiona' => Agent::query()->active()->where('kind', Agent::KIND_SERVICE)->pluck('id')->all(), 'amostragem' => 100, 'corrigir_cliente' => true],
                 'tools' => ['base_conhecimento'],
             ] : [])]);
         $this->audit->log('create_agent', $agent, after: ['name' => $agent->name, 'key' => $agent->key]);
@@ -136,13 +145,28 @@ final class AgentController
             'tools.*' => ['string', Rule::in($model->isSupervisor() ? AgentTools::SUPERVISION : AgentTools::keys())],
             'supervision' => ['sometimes', 'array'],
             'supervision.supervisiona' => ['array'],
-            'supervision.supervisiona.*' => ['string', Rule::exists('agents', 'id')->where('tenant_id', $this->tenants->id())->where('kind', Agent::KIND_SERVICE)->whereNull('archived_at')],
+            'supervision.supervisiona.*' => ['string'],
             'supervision.amostragem' => ['integer', 'min:1', 'max:100'],
             'supervision.corrigir_cliente' => ['boolean'],
+            'supervision.nivel' => [Rule::in([Agent::LEVEL_SUPERVISOR, Agent::LEVEL_MANAGER])],
+            'supervision.permissoes' => ['array'],
+            'supervision.permissoes.*' => [Rule::in(Agent::MANAGER_PERMISSIONS)],
+            'supervision.relatorio' => [Rule::in(Agent::REPORT_PERIODS)],
+            'supervision.repeticao' => ['integer', 'min:0', 'max:20'],
         ]);
         if (isset($data['supervision'])) {
             abort_unless($model->isSupervisor(), 422);
-            $data['settings'] = [...$model->settings, ...Agent::supervisionSettings([...Agent::supervisionSettings($model->settings), ...$data['supervision']])];
+            $merged = Agent::supervisionSettings([...Agent::supervisionSettings($model->settings), ...$data['supervision']]);
+            // Supervisor supervisiona agentes de atendimento; gerente, os supervisores.
+            $allowed = $merged['nivel'] === Agent::LEVEL_MANAGER ? $this->supervisorIds($model->id) : Agent::query()->active()->where('kind', Agent::KIND_SERVICE)->pluck('id')->all();
+            foreach ($merged['supervisiona'] as $i => $id) {
+                if (! in_array($id, $allowed, true)) {
+                    throw ValidationException::withMessages(["supervision.supervisiona.$i" => $merged['nivel'] === Agent::LEVEL_MANAGER
+                        ? 'Um gerente cuida de supervisores (agentes de supervisão de nível supervisor).'
+                        : 'Um supervisor supervisiona agentes de atendimento.']);
+                }
+            }
+            $data['settings'] = [...$model->settings, ...$merged];
             unset($data['supervision']);
         }
         foreach (['role', 'instructions', 'prompt'] as $text) {
@@ -263,7 +287,7 @@ final class AgentController
     {
         $versions = AgentVersion::query()->where('agent_id', $agent->id)->with('model')->orderByDesc('version')->get();
         $feedbacks = AgentFeedback::query()
-            ->where($agent->isSupervisor() ? 'from_agent_id' : 'agent_id', $agent->id)
+            ->where(fn ($q) => $agent->isSupervisor() ? $q->where('from_agent_id', $agent->id)->orWhere('agent_id', $agent->id) : $q->where('agent_id', $agent->id))
             ->with(['fromAgent', 'agent', 'review'])->orderByDesc('created_at')->limit(40)->get();
 
         return [
@@ -310,6 +334,31 @@ final class AgentController
         ];
     }
 
+    /** Pede ao gerente um relatório agora (fora do horário periódico). */
+    public function report(Request $request, string $agent): RedirectResponse
+    {
+        $this->ensureAdmin($request);
+        $model = $this->find($agent);
+        if (! $model->isSupervisor() || $model->publishedVersion === null
+            || Agent::supervisionSettings($model->publishedVersion->settings)['nivel'] !== Agent::LEVEL_MANAGER) {
+            return back()->with('error', 'Só um gerente publicado escreve relatórios.');
+        }
+        ManagerRunJob::dispatch($model->tenant_id, $model->id, ManagementReport::MANUAL);
+
+        return back()->with('status', "{$model->name} está analisando a operação dos últimos 7 dias. O relatório aparece em Gestão em alguns instantes.");
+    }
+
+    /**
+     * Supervisores (nível supervisor) ativos.
+     *
+     * @return list<string>
+     */
+    private function supervisorIds(?string $except = null): array
+    {
+        return array_values(Agent::query()->active()->where('kind', Agent::KIND_SUPERVISION)->when($except, fn ($q) => $q->whereKeyNot($except))->get()
+            ->filter(fn (Agent $a) => Agent::supervisionSettings($a->settings)['nivel'] === Agent::LEVEL_SUPERVISOR)->pluck('id')->all());
+    }
+
     /** Liga/desliga um retorno da supervisão (desligado não entra mais no contexto do agente). */
     public function toggleFeedback(Request $request, string $agent, string $feedback): RedirectResponse
     {
@@ -329,7 +378,16 @@ final class AgentController
      */
     private function supervisionContext(Agent $agent): array
     {
-        $ids = Agent::supervisionSettings($agent->settings)['supervisiona'];
+        $settings = Agent::supervisionSettings($agent->settings);
+        $ids = $settings['supervisiona'];
+        if ($settings['nivel'] === Agent::LEVEL_MANAGER) {
+            return [
+                'cargo' => 'gerente da operação: cuida dos supervisores, escreve relatórios e propõe mudanças no sistema (sempre aprovadas por uma pessoa)',
+                'supervisores_sob_gestao' => Agent::query()->active()->whereIn('id', $ids)->orderBy('name')->get()
+                    ->map(fn (Agent $a) => ['nome' => $a->name, 'papel' => $a->role])->values()->all(),
+                'pode_propor' => $settings['permissoes'],
+            ];
+        }
 
         return [
             'agentes_supervisionados' => Agent::query()->active()->whereIn('id', $ids)->orderBy('name')->get()
