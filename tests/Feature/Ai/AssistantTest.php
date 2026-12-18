@@ -3,6 +3,8 @@
 use App\Domain\Ai\Agents\Models\Agent;
 use App\Domain\Ai\Assistant\Models\AssistantMessage;
 use App\Domain\Ai\Assistant\Models\AssistantThread;
+use App\Domain\Ai\Assistant\PanelAssistant;
+use App\Domain\Ai\Chat\ChatMessage;
 use App\Domain\Ai\Chat\ToolCall;
 use App\Domain\Ai\Workflows\Models\Workflow;
 use App\Domain\Ai\Workflows\WorkflowService;
@@ -146,4 +148,29 @@ it('ver_fluxo e confirmar funcionam com vários fluxos publicados (sem carregar 
     $action = AssistantMessage::query()->where('role', 'evento')->sole();
     $this->postJson("{$this->base}/acoes/{$action->id}/confirmar")->assertOk();
     expect($other->fresh()->active)->toBeTrue();
+});
+
+it('resultados e argumentos antigos de ferramentas vão encurtados; os recentes, inteiros', function () {
+    $big = str_repeat('a', 10_000);
+    $messages = [
+        ChatMessage::user('veja a Clara'),
+        ChatMessage::assistant('', [new ToolCall('c1', 'ver_agente', ['agente' => 'clara'])]),
+        ChatMessage::toolResult('c1', $big),
+        ChatMessage::assistant('', [new ToolCall('c2', 'editar_agente', ['agente' => 'clara', 'prompt' => $big])]),
+        ChatMessage::toolResult('c2', '{"salvo":true}'),
+        ChatMessage::assistant('Feito.'),
+        ChatMessage::user('ok'),
+        ChatMessage::assistant('Certo.'),
+        ChatMessage::user('agora a Gabi'),
+        ChatMessage::assistant('', [new ToolCall('c3', 'ver_agente', ['agente' => 'gabi'])]),
+        ChatMessage::toolResult('c3', $big),
+    ];
+    $out = PanelAssistant::compact($messages);
+
+    expect(mb_strlen($out[2]->text))->toBeLessThan(2700)->and($out[2]->text)->toContain('chame a ferramenta de novo')
+        ->and($out[3]->toolCalls[0]->arguments['agente'])->toBe('clara')
+        ->and(mb_strlen($out[3]->toolCalls[0]->arguments['prompt']))->toBeLessThan(700)
+        ->and($out[3]->toolCalls[0]->id)->toBe('c2')
+        ->and($out[10]->text)->toBe($big) // recente: inteiro
+        ->and(count($out))->toBe(count($messages));
 });

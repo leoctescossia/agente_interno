@@ -328,3 +328,10 @@ Pedido do usuário: dividir a base por pastas e classificar por etiquetas.
 - **Etiquetas** (`knowledge_documents.tags`, jsonb com índice GIN): até 20 por documento, em minúsculas e sem repetição. Servem de filtro na lateral (os documentos precisam ter todas as etiquetas marcadas), com sugestões das etiquetas já em uso. O Novo e o Lote aplicam as mesmas etiquetas a todos os documentos.
 - **Agentes:** a ferramenta `base_conhecimento` ganhou o parâmetro opcional `etiquetas`, com as etiquetas em uso como opções. Quando ele é preenchido, a busca considera só documentos com alguma delas (`jsonb_exists_any`). Os trechos voltam com as etiquetas. As categorias do fluxo (`conhecimento.categorias`) continuam valendo.
 - A lateral também ganhou uma busca por título ou categoria.
+
+### D-131 — Assistente com o Claude Code: tempo e contexto (18/12/2026)
+
+Problema real: um passo do assistente pelo plano do Claude passou dos 100 s do Claude Code e a conversa parou. A causa foi o contexto acumulado: cada passo reenvia a conversa inteira, e as fichas de agente de até 40 mil caracteres se repetiam em todo passo, além dos prompts reescritos inteiros.
+
+- **Tempo por pedido:** `ChatRequest.timeoutS` (o Claude Code respeita). O assistente usa `ane.claude_code.long_timeout_s` (`ANE_CLAUDE_CODE_LONG_TIMEOUT_S`, padrão 300 s). O resto continua com `timeout_s` (100 s). O estouro vira uma mensagem clara, não mais "falha inesperada".
+- **Contexto encurtado** (`PanelAssistant::compact`): fora das 6 mensagens mais recentes, resultados de ferramenta com mais de 2500 caracteres e textos longos nos argumentos (como um prompt já aplicado) são cortados, com a nota "chame a ferramenta de novo se precisar". As mensagens recentes vão inteiras.

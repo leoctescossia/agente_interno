@@ -26,13 +26,15 @@ final readonly class ChatRequest
         public bool $showReasoning = true,
         public int $maxOutputTokens = 4096,
         public ?string $cacheKey = null,
+        /** Tempo máximo da chamada, quando o provedor o controla (Claude Code); null = padrão do provedor. */
+        public ?int $timeoutS = null,
     ) {}
 
     /** @param list<ChatMessage> $messages */
     public function withMessages(array $messages): self
     {
         return new self($this->system, $messages, $this->tools, $this->outputSchema, $this->schemaName,
-            $this->effort, $this->showReasoning, $this->maxOutputTokens, $this->cacheKey);
+            $this->effort, $this->showReasoning, $this->maxOutputTokens, $this->cacheKey, $this->timeoutS);
     }
 
     /** @param array<string, mixed> $changes */

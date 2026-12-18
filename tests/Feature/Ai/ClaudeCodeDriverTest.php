@@ -136,3 +136,13 @@ it('lista os modelos do plano quando o CLI existe', function () {
     expect(array_map(fn ($m) => $m->id, $models))->toBe(['sonnet', 'opus', 'haiku'])
         ->and($models[0]->capabilities['structured_output'])->toBeTrue();
 });
+
+it('usa o tempo máximo do pedido (assistente) ou o padrão, e o estouro vira mensagem clara', function () {
+    Process::fake(['*' => Process::result(ccEnvelope(['structured_output' => ['x' => 'y']]))]);
+    $plain = new ChatRequest(system: 's', messages: [ChatMessage::user('oi')], outputSchema: ['type' => 'object']);
+    (new ClaudeCodeDriver)->chat(ccConnection(), 'sonnet', $plain, new Capabilities);
+    (new ClaudeCodeDriver)->chat(ccConnection(), 'sonnet', $plain->with(['timeoutS' => 300]), new Capabilities);
+    Process::assertRanTimes(fn (PendingProcess $p) => $p->timeout === (int) config('ane.claude_code.timeout_s'), 1);
+    Process::assertRanTimes(fn (PendingProcess $p) => $p->timeout === 300, 1);
+    expect($plain->withMessages([])->timeoutS)->toBeNull()->and($plain->with(['timeoutS' => 300])->withMessages([])->timeoutS)->toBe(300);
+});

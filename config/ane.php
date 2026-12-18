@@ -127,6 +127,8 @@ return [
         'enabled' => (bool) env('ANE_CLAUDE_CODE_ENABLED', false),
         'command' => env('ANE_CLAUDE_CODE_BIN', 'claude'),
         'timeout_s' => (int) env('ANE_CLAUDE_CODE_TIMEOUT_S', 100),
+        // Assistente do painel: passos que reescrevem prompts ou fluxos inteiros levam mais tempo.
+        'long_timeout_s' => (int) env('ANE_CLAUDE_CODE_LONG_TIMEOUT_S', 300),
         'lock_wait_s' => 40,
     ],
 

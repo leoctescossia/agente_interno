@@ -17,6 +17,7 @@ use App\Domain\Ai\Providers\ProviderType;
 use App\Domain\Llm\LlmException;
 use Closure;
 use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Process\Exceptions\ProcessTimedOutException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Str;
@@ -68,8 +69,9 @@ final class ClaudeCodeDriver implements ChatDriver
 
         $started = hrtime(true);
         try {
-            $envelope = Cache::lock('ane:claude-code', (int) config('ane.claude_code.timeout_s') + 30)
-                ->block((int) config('ane.claude_code.lock_wait_s'), fn () => $this->run($args, $this->transcript($request)));
+            $timeout = $request->timeoutS ?? (int) config('ane.claude_code.timeout_s');
+            $envelope = Cache::lock('ane:claude-code', $timeout + 30)
+                ->block((int) config('ane.claude_code.lock_wait_s'), fn () => $this->run($args, $this->transcript($request), $timeout));
         } catch (LockTimeoutException) {
             throw new LlmException('Claude Code: outra chamada ainda está em andamento (uma por vez, para poupar o limite do plano).', retryable: true);
         } finally {
@@ -147,13 +149,17 @@ final class ClaudeCodeDriver implements ChatDriver
      * @param  list<string>  $args
      * @return array<string, mixed>
      */
-    private function run(array $args, string $input): array
+    private function run(array $args, string $input, int $timeout): array
     {
-        $process = Process::path($this->workDir())
-            ->env($this->env())
-            ->timeout((int) config('ane.claude_code.timeout_s'))
-            ->input($input)
-            ->run($args);
+        try {
+            $process = Process::path($this->workDir())
+                ->env($this->env())
+                ->timeout($timeout)
+                ->input($input)
+                ->run($args);
+        } catch (ProcessTimedOutException) {
+            throw new LlmException("O Claude Code passou de {$timeout} s nesta chamada (contexto ou resposta grandes demais). Tente de novo ou peça em partes menores.", retryable: false);
+        }
 
         $envelope = json_decode(trim($process->output()), true);
         if (! is_array($envelope)) {

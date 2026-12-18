@@ -23,6 +23,12 @@ final class PanelAssistant
     /** Mensagens anteriores enviadas ao modelo. */
     private const HISTORY = 60;
 
+    /** Mensagens mais recentes enviadas sem encurtar. */
+    private const KEEP_FULL = 6;
+
+    /** Resultados e argumentos antigos acima disso são encurtados. */
+    private const OLD_TOOL_CHARS = 2500;
+
     public function __construct(private readonly ChatGateway $gateway, private readonly AssistantTools $tools) {}
 
     /** Modelo padrão: o do plano do Claude (opus, depois sonnet), senão o primeiro habilitado. */
@@ -49,12 +55,13 @@ final class PanelAssistant
         }
         $request = new ChatRequest(
             system: trim((string) file_get_contents(resource_path('prompts/assistente.sistema.md'))),
-            messages: $this->history($thread),
+            messages: self::compact($this->history($thread)),
             tools: AssistantTools::definitions(),
             effort: $model->caps()->effort ? 'medium' : null,
             showReasoning: false,
             maxOutputTokens: 16000,
             cacheKey: 'assistente:'.$thread->id,
+            timeoutS: (int) config('ane.claude_code.long_timeout_s'),
         );
         $context = new ChatCallContext('assistente', 'painel');
 
@@ -80,7 +87,7 @@ final class PanelAssistant
                         'text' => $json, 'is_error' => isset($out['erro'])]);
                     $messages[] = ChatMessage::toolResult($call->id, $json, isset($out['erro']));
                 }
-                $request = $request->withMessages($messages);
+                $request = $request->withMessages(self::compact($messages));
             }
         } catch (LlmException $e) {
             $this->fail($thread, $e->getMessage());
@@ -117,6 +124,48 @@ final class PanelAssistant
         }
 
         return $out;
+    }
+
+    /**
+     * Encurta resultados e argumentos grandes de ferramentas, menos nas últimas KEEP_FULL mensagens:
+     * cada passo reenvia a conversa inteira, e uma ficha de agente de 40 mil caracteres repetida em
+     * todo passo deixa o modelo lento (o Claude Code estoura o tempo). O modelo pode chamar de novo.
+     *
+     * @param  list<ChatMessage>  $messages
+     * @return list<ChatMessage>
+     */
+    public static function compact(array $messages): array
+    {
+        $limit = count($messages) - self::KEEP_FULL;
+        foreach ($messages as $i => $m) {
+            if ($i >= $limit) {
+                break;
+            }
+            if ($m->role === 'tool' && mb_strlen($m->text) > self::OLD_TOOL_CHARS) {
+                $messages[$i] = ChatMessage::toolResult((string) $m->toolCallId, mb_substr($m->text, 0, self::OLD_TOOL_CHARS)
+                    .'… [resultado antigo de '.mb_strlen($m->text).' caracteres, encurtado para poupar contexto: chame a ferramenta de novo se precisar dos detalhes]', $m->isError);
+            } elseif ($m->role === 'assistant' && $m->toolCalls !== [] && mb_strlen((string) json_encode(array_map(fn (ToolCall $c) => $c->arguments, $m->toolCalls))) > self::OLD_TOOL_CHARS) {
+                $calls = array_map(fn (ToolCall $c) => new ToolCall($c->id, $c->name, self::shorten($c->arguments)), $m->toolCalls);
+                $messages[$i] = ChatMessage::assistant($m->text, $calls);
+            }
+        }
+
+        return $messages;
+    }
+
+    /**
+     * @param  array<string, mixed>  $arguments
+     * @return array<string, mixed>
+     */
+    private static function shorten(array $arguments): array
+    {
+        foreach ($arguments as $key => $value) {
+            if (is_string($value) && mb_strlen($value) > 600) {
+                $arguments[$key] = mb_substr($value, 0, 600).'… [texto de '.mb_strlen($value).' caracteres, já aplicado]';
+            }
+        }
+
+        return $arguments;
     }
 
     private function fail(AssistantThread $thread, string $error): void
