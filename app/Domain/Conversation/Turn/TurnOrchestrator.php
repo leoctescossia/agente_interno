@@ -88,7 +88,15 @@ final class TurnOrchestrator
                 return null;
             }
 
-            $this->commit($context->turn, $result);
+            try {
+                $this->commit($context->turn, $result);
+            } catch (Throwable $e) {
+                // Falha ao gravar o resultado (nada foi confirmado): conta como falha do turno, com
+                // espera e limite de tentativas. Antes o job repetia na hora, rodando o fluxo
+                // (e os modelos) de novo a cada tentativa, sem fim.
+                report($e);
+                $this->fail($context->turn, $e);
+            }
 
             return null;
         } finally {

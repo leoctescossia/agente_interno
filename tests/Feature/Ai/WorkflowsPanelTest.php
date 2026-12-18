@@ -6,10 +6,12 @@ use App\Domain\Ai\Workflows\Models\Workflow;
 use App\Domain\Ai\Workflows\Models\WorkflowVersion;
 use App\Domain\Conversation\Models\Turn;
 use App\Domain\Conversation\Turn\TurnOrchestrator;
+use App\Domain\Memory\Models\StateEvent;
 use App\Domain\Panel\Models\AuditLog;
 use App\Domain\Panel\Role;
 use App\Domain\Tenancy\TenantContext;
 use App\Jobs\DryRunTurnJob;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\Support\AgentFlow;
@@ -232,4 +234,32 @@ it('a conversa de teste do agente no fluxo ativo passa sempre pelo fluxo, com o 
     $this->asTenant($this->tenant, fn () => $this->flow->workflow->forceFill(['active' => false])->save());
     $this->actingAs($this->admin)->postJson($url, ['text' => 'oi', 'chave' => $state['conversationKey']])->assertStatus(422)
         ->assertJsonPath('errors.text.0', fn ($m) => str_contains($m, 'Nenhum fluxo ativo'));
+});
+
+it('agente com chave longa muda a etapa e o turno é confirmado (sem repetir o fluxo)', function () {
+    ['tenant' => $tenant, 'key' => $key] = $this->makeClient();
+    $flow = $this->asTenant($tenant, fn () => AgentFlow::make(agents: ['mariana_atendente_senior' => [], 'especialista' => []]));
+    $flow->driver->push(AgentFlow::out(['etapa' => 'proposta', 'mensagens' => ['Oi!']]));
+    $turnId = $this->postMessage($key, $this->messagePayload(['text' => 'oi']))->json('turn_id');
+    $this->travel(5)->seconds();
+    $this->asTenant($tenant, fn () => app(TurnOrchestrator::class)->run($turnId));
+
+    $turn = $this->asTenant($tenant, fn () => Turn::query()->find($turnId));
+    expect($turn->status->value)->toBe('committed')
+        ->and($this->asTenant($tenant, fn () => StateEvent::query()->where('turn_id', $turnId)->where('path', 'core.etapa')->value('origin')))->toBe('mariana_atendente_senior');
+});
+
+it('falha ao gravar o resultado do turno conta como falha, com espera, e não roda o fluxo de novo na hora', function () {
+    $this->flow->driver->push(AgentFlow::out(['etapa' => 'proposta', 'mensagens' => ['Oi!']]));
+    $turnId = $this->postMessage($this->key, $this->messagePayload(['text' => 'oi']))->json('turn_id');
+    $this->travel(5)->seconds();
+    // O banco passa a recusar eventos de estado (desfeito no fim do teste, que roda numa transação).
+    DB::statement('ALTER TABLE state_events ADD CONSTRAINT teste_recusa CHECK (false) NOT VALID');
+    $this->asTenant($this->tenant, fn () => app(TurnOrchestrator::class)->run($turnId));
+
+    $turn = $this->asTenant($this->tenant, fn () => Turn::query()->find($turnId));
+    expect($turn->failures)->toBe(1)
+        ->and($turn->error)->toContain('teste_recusa')
+        ->and($turn->status->value)->not->toBe('processing')
+        ->and($turn->readyAt()->isFuture())->toBeTrue(); // espera o backoff
 });

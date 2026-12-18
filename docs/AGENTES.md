@@ -343,3 +343,10 @@ Problema real: o fluxo "Análise de arquivos" estava ativo, mas as faturas envia
 - **Regra:** se o agente está no fluxo ativo, a Conversa de teste dele passa **sempre** pelo fluxo, sem opção de pular. O caminho é o de um cliente real: gatilho, nó de mídia, agentes, supervisão e execução no histórico. Se o agente não está em nenhum fluxo ativo, a conversa continua direto com o rascunho, com um aviso na tela.
 - **Rascunho no fluxo:** o agente testado roda com o **rascunho** (`Agent::draftVersion()`, versão sem id); os demais agentes rodam com a versão publicada. O pedido vai no contexto da mensagem (`rascunho_agente`). Ele só vale em conversas `simulador:`: clientes reais sempre usam a versão publicada, mesmo que o contexto peça outra coisa (há teste para isso). Os passos com rascunho ficam com `agent_version_id` nulo, e a supervisão revisa o rascunho.
 - **Rotas:** `GET /agentes/{agent}/testes-fluxo[/{chave}]` e `POST /agentes/{agent}/testes-fluxo`. A tela usa o `Simulator`, cujo `state()` atende também o Simulador.
+
+### D-133 — Turno repetindo sem fim quando a gravação do resultado falha (18/12/2026)
+
+Problema real: uma mensagem na conversa de teste rodou o fluxo mais de 15 vezes, e nenhuma resposta voltou. A causa foi a origem da mudança de etapa: ela é a chave do agente (`mariana_atendente_senior`, 24 caracteres), e `state_events.origin` tinha 20. O commit do turno quebrava, era desfeito, e o job repetia na hora: rodava o fluxo e os modelos de novo, sem limite.
+
+- `state_events.origin` passou para 80 caracteres (as chaves de agente têm até 60).
+- Exceção no commit do turno agora passa por `fail()`: conta como falha, com espera e limite (`ane.turn.max_failures`), em vez de repetir o job imediatamente.
