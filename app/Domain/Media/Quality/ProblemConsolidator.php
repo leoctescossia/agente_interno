@@ -41,7 +41,8 @@ final class ProblemConsolidator
             }
         }
 
-        if (($model['cortado'] ?? false) && ! ($model['cantos_visiveis'] ?? true)) {
+        // Só foto pode sair cortada: página de PDF é gerada do próprio arquivo (sem métricas de câmera).
+        if ($metrics !== null && ($model['cortado'] ?? false) && ! ($model['cantos_visiveis'] ?? true)) {
             $problems[] = MediaProblem::CORTADO;
         }
 
@@ -59,7 +60,9 @@ final class ProblemConsolidator
                 $problems[] = MediaProblem::ILEGIVEL;
             }
 
-            $low = array_filter($relevant, fn ($f) => $f['valor'] !== null && $f['confianca'] < (float) $p->get('midia.campo_confianca_min'));
+            // Confiança baixa só pesa nos campos que o fluxo exige: sem obrigatórios declarados, um campo
+            // opcional incerto (ex.: endereço) não pode invalidar a fatura inteira.
+            $low = $required === [] ? [] : array_filter($relevant, fn ($f) => $f['valor'] !== null && $f['confianca'] < (float) $p->get('midia.campo_confianca_min'));
             if ($low !== []) {
                 $problems[] = MediaProblem::BAIXA_CONFIANCA;
             }
