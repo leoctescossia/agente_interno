@@ -143,7 +143,7 @@ final class AssistantController
 
             return "{$agent->name} publicado na versão {$version->version}.";
         }
-        $flow = Workflow::query()->whereNull('archived_at')->find((string) $action['alvo'])
+        $flow = Workflow::query()->with('publishedVersion')->whereNull('archived_at')->find((string) $action['alvo'])
             ?? throw ValidationException::withMessages(['action' => 'O fluxo não existe mais.']);
         $published = $flow->publishedVersion;
         $version = $published !== null && $flow->graph == $published->graph ? $published : $this->workflows->publish($flow, $actor, 'Publicado pelo assistente do painel: '.($action['resumo'] ?? ''));

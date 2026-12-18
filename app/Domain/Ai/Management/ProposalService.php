@@ -151,7 +151,7 @@ final class ProposalService
     /** @return array{0: string, 1: array<string, mixed>} */
     private function applyParameter(ManagementProposal $proposal, string $actor, string $notes): array
     {
-        $workflow = Workflow::query()->where('active', true)->lockForUpdate()->first();
+        $workflow = Workflow::query()->with('publishedVersion')->where('active', true)->lockForUpdate()->first();
         $published = $workflow?->publishedVersion;
         if ($workflow === null || $published === null) {
             return [ManagementProposal::STALE, ['mensagem' => 'Não há fluxo ativo publicado.']];

@@ -5,6 +5,7 @@ use App\Domain\Ai\Assistant\Models\AssistantMessage;
 use App\Domain\Ai\Assistant\Models\AssistantThread;
 use App\Domain\Ai\Chat\ToolCall;
 use App\Domain\Ai\Workflows\Models\Workflow;
+use App\Domain\Ai\Workflows\WorkflowService;
 use App\Domain\Llm\LlmException;
 use App\Domain\Panel\Role;
 use App\Domain\Tenancy\TenantContext;
@@ -123,4 +124,26 @@ it('erros: ferramenta com dado inválido volta para o modelo, falha do modelo ma
     // Conversas são de cada pessoa.
     $other = Panel::user(Role::Admin, [], $this->tenant);
     $this->actingAs($other)->getJson("{$this->base}/{$thread}/estado")->assertNotFound();
+});
+
+it('ver_fluxo e confirmar funcionam com vários fluxos publicados (sem carregar relação sob demanda)', function () {
+    // Segundo fluxo publicado: com mais de um modelo carregado, o Laravel recusa relação carregada sob demanda.
+    $service = app(WorkflowService::class);
+    $other = $service->create('Outro', 'teste');
+    $service->saveDraft($other, $this->flow->workflow->graph);
+    $service->publish($other, 'teste', 'v1');
+    $this->flow->driver
+        ->push(FakeChatDriver::text('', toolCalls: [new ToolCall('c1', 'ver_fluxo', ['fluxo_id' => $other->id])]))
+        ->push(FakeChatDriver::text('', toolCalls: [new ToolCall('c2', 'pedir_confirmacao', ['acao' => 'ativar_fluxo', 'alvo' => $other->id, 'resumo' => 'Ativa o outro.'])]))
+        ->push(FakeChatDriver::text('Confirme para ativar.'));
+
+    $this->actingAs($this->admin);
+    $this->postJson($this->base, ['text' => 'ative o outro fluxo', 'model_id' => $this->flow->model->id])->assertOk();
+    ($this->work)();
+
+    $seen = json_decode((string) AssistantMessage::query()->where('tool_name', 'ver_fluxo')->sole()->text, true);
+    expect($seen['fluxo']['id'])->toBe($other->id)->and($seen['fluxo']['rascunho_difere_do_publicado'])->toBeFalse();
+    $action = AssistantMessage::query()->where('role', 'evento')->sole();
+    $this->postJson("{$this->base}/acoes/{$action->id}/confirmar")->assertOk();
+    expect($other->fresh()->active)->toBeTrue();
 });

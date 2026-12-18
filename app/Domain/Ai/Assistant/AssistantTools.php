@@ -244,7 +244,7 @@ final class AssistantTools
     /** @return array<string, mixed> */
     private function viewFlow(?string $id): array
     {
-        $list = Workflow::query()->whereNull('archived_at')->orderByDesc('active')->orderBy('name')->get();
+        $list = Workflow::query()->with('publishedVersion')->whereNull('archived_at')->orderByDesc('active')->orderBy('name')->get();
         $out = ['fluxos' => $list->map(fn (Workflow $w) => ['id' => $w->id, 'nome' => $w->name, 'ativo' => $w->active, 'publicado' => $w->published_version_id !== null])->values()->all()];
         $flow = $id !== null && $id !== '' ? $list->firstWhere('id', $id) : $list->firstWhere('active', true);
         if ($flow === null) {
