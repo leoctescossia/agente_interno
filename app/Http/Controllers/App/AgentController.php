@@ -14,10 +14,12 @@ use App\Domain\Ai\Chat\ChatRequest;
 use App\Domain\Ai\Management\Models\ManagementReport;
 use App\Domain\Ai\Providers\Capabilities;
 use App\Domain\Ai\Providers\Models\ProviderModel;
+use App\Domain\Ai\Runtime\Models\Execution;
 use App\Domain\Ai\Supervision\Models\AgentFeedback;
 use App\Domain\Ai\Supervision\Models\SupervisionReview;
 use App\Domain\Ai\Supervision\TestSupervision;
 use App\Domain\Ai\Workflows\WorkflowRepository;
+use App\Domain\Conversation\Models\Message;
 use App\Domain\Conversation\Turn\TurnCancellation;
 use App\Domain\Llm\LlmException;
 use App\Domain\Panel\AuditLogger;
@@ -385,7 +387,7 @@ final class AgentController
         // O próprio agente roda com o RASCUNHO (o que está sendo testado); os demais, com a versão publicada.
         $simulator->send($key, $data['text'] ?? null, $file, $user, $model->id);
 
-        return response()->json([...$simulator->state($key), 'flow' => $this->activeFlow($workflows, $agent)]);
+        return response()->json([...$this->flowTestPayload($simulator, $key, $agent), 'flow' => $this->activeFlow($workflows, $agent)]);
     }
 
     /** Botão parar da conversa direta com o agente (pelo id do pedido em andamento). */
@@ -407,7 +409,7 @@ final class AgentController
         abort_unless((bool) preg_match('/^'.Simulator::ACCOUNT.':[a-z0-9]{12}$/', $key), 404);
         $stopped = $simulator->stop($key);
 
-        return response()->json([...$simulator->state($key), 'flow' => $this->activeFlow($workflows, $agent), 'stopped' => $stopped]);
+        return response()->json([...$this->flowTestPayload($simulator, $key, $agent), 'flow' => $this->activeFlow($workflows, $agent), 'stopped' => $stopped]);
     }
 
     /** Sem chave: só diz se há fluxo ativo com este agente (a aba de teste passa por ele quando há). */
@@ -420,7 +422,36 @@ final class AgentController
         }
         abort_unless((bool) preg_match('/^'.Simulator::ACCOUNT.':[a-z0-9]{12}$/', $key), 404);
 
-        return response()->json([...$simulator->state($key), 'flow' => $this->activeFlow($workflows, $agent)]);
+        return response()->json([...$this->flowTestPayload($simulator, $key, $agent), 'flow' => $this->activeFlow($workflows, $agent)]);
+    }
+
+    /**
+     * Estado da conversa de teste pelo fluxo + revisões da supervisão de cada resposta
+     * (`messageId` = primeira mensagem enviada no turno revisado) e se ainda há revisão a caminho.
+     *
+     * @return array<string, mixed>
+     */
+    private function flowTestPayload(Simulator $simulator, string $key, string $agent): array
+    {
+        $state = $simulator->state($key);
+        $conversationId = $state['conversationId'];
+        if (! is_string($conversationId)) {
+            return [...$state, 'reviews' => [], 'reviewPending' => false];
+        }
+        $executions = Execution::query()->where('conversation_id', $conversationId)->where('dry_run', false)->get(['id', 'turn_id', 'status', 'finished_at']);
+        $firstOut = Message::query()->whereIn('turn_id', $executions->pluck('turn_id')->filter())->where('direction', Message::DIRECTION_OUT)
+            ->orderBy('part')->get(['id', 'turn_id'])->unique('turn_id')->pluck('id', 'turn_id');
+        $turnOf = $executions->pluck('turn_id', 'id');
+        $reviews = SupervisionReview::query()->whereIn('execution_id', $executions->pluck('id'))->with(['supervisor', 'feedbacks.agent'])->orderBy('created_at')->get();
+        $last = $executions->sortByDesc('finished_at')->first();
+        $pending = $last !== null && $last->status === Execution::OK && $last->finished_at !== null && $last->finished_at->gt(now()->subMinutes(3))
+            && ! $reviews->contains('execution_id', $last->id) && SuperviseTurnJob::supervisorsOf([$agent], sample: false) !== [];
+
+        return [
+            ...$state,
+            'reviews' => $reviews->map(fn (SupervisionReview $r) => [...SupervisionController::present($r), 'messageId' => $firstOut[$turnOf[$r->execution_id] ?? ''] ?? null])->values(),
+            'reviewPending' => $pending,
+        ];
     }
 
     /** @return array<string, mixed>|null */

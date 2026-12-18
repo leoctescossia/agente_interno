@@ -216,6 +216,8 @@ it('a conversa de teste do agente no fluxo ativo passa sempre pelo fluxo, com o 
     $after = $this->actingAs($this->admin)->getJson("{$url}/{$state['conversationKey']}")->assertOk()
         ->assertJsonPath('waiting', false)
         ->assertJsonPath('executionStatus', 'ok')
+        ->assertJsonPath('reviews', [])
+        ->assertJsonPath('reviewPending', false)
         ->json();
     expect(collect($after['messages'])->pluck('text')->all())->toBe(['segue a fatura', 'Recebi sua fatura!']);
     // O agente testado rodou com o rascunho; o passo fica sem versão publicada.
