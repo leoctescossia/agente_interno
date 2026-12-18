@@ -143,3 +143,21 @@ it('comandos: cadastrar, indexar, aprovar e buscar', function () {
     $this->artisan('ane:kb:search', ['tenant' => $this->tenant->slug, 'query' => 'cancelamento sem multa'])
         ->expectsOutputToContain('[faq]')->assertSuccessful();
 });
+
+it('etiquetas filtram a busca e voltam nos trechos', function () {
+    $pay = ($this->doc)('Pagamento', $this->faq);
+    $other = ($this->doc)('Pagamento Cemig', "# Pagamento\n\nNa Cemig, o pagamento da mensalidade pode ser feito por boleto bancário ou Pix até o vencimento.");
+    ($this->as)(function () use ($pay, $other) {
+        $pay->document->update(['tags' => ['geral']]);
+        $other->document->update(['tags' => ['cemig', 'minas']]);
+    });
+
+    $q = 'como faço o pagamento da mensalidade, boleto ou pix?';
+    $all = ($this->search)($q, ['conhecimento.limiar_similaridade' => 0.1]);
+    $only = ($this->as)(fn () => app(ToolRunner::class)->run(KnowledgeSearchTool::NAME, ['consulta' => $q, 'etiquetas' => ['Cemig']],
+        new ToolContext(($this->params)(['conhecimento.limiar_similaridade' => 0.1]))));
+
+    expect(collect($all->output['trechos'])->pluck('titulo')->unique()->sort()->values()->all())->toBe(['Pagamento', 'Pagamento Cemig'])
+        ->and(collect($only->output['trechos'])->pluck('titulo')->unique()->values()->all())->toBe(['Pagamento Cemig'])
+        ->and($only->output['trechos'][0]['etiquetas'])->toBe(['cemig', 'minas']);
+});

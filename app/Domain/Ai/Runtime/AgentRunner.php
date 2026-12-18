@@ -12,6 +12,7 @@ use App\Domain\Ai\Chat\ChatTool;
 use App\Domain\Ai\Chat\ChatUsage;
 use App\Domain\Ai\Providers\Models\ProviderModel;
 use App\Domain\Ai\Runtime\Models\ExecutionStep;
+use App\Domain\Knowledge\Models\KnowledgeDocument;
 use App\Domain\Knowledge\Tools\KnowledgeSearchTool;
 use App\Domain\Knowledge\Tools\ToolRunner;
 use App\Domain\Llm\LlmException;
@@ -238,16 +239,24 @@ final class AgentRunner
         $enabled = $agent->version->tools;
         $tools = [];
         if (in_array('base_conhecimento', $enabled, true)) {
+            $properties = ['consulta' => ['type' => 'string', 'description' => 'A dúvida, em poucas palavras.']];
+            $tags = KnowledgeDocument::tagsInUse(40);
+            if ($tags !== []) {
+                // Etiquetas da base (D-130): o agente pode restringir a busca quando souber o assunto.
+                $properties['etiquetas'] = ['type' => ['array', 'null'], 'items' => ['type' => 'string', 'enum' => $tags],
+                    'description' => 'Opcional: busca só em documentos com alguma destas etiquetas. Deixe vazio se não tiver certeza.'];
+            }
             $tools['base_conhecimento'] = [
                 'tool' => new ChatTool('base_conhecimento', 'Busca trechos aprovados da base de conhecimento da empresa. Use para dúvidas sobre produtos, regras e processos; responda só com o que vier nos trechos.', [
                     'type' => 'object', 'additionalProperties' => false, 'required' => ['consulta'],
-                    'properties' => ['consulta' => ['type' => 'string', 'description' => 'A dúvida, em poucas palavras.']],
+                    'properties' => $properties,
                 ]),
                 'run' => function (array $input) use ($run): array {
                     $categories = $run->params->get('conhecimento.categorias');
                     $result = $this->tools->run(KnowledgeSearchTool::NAME, [
                         'consulta' => mb_substr((string) ($input['consulta'] ?? ''), 0, 1000),
                         'categorias' => is_array($categories) ? array_values($categories) : null,
+                        'etiquetas' => is_array($input['etiquetas'] ?? null) ? array_values($input['etiquetas']) : null,
                     ], $run->tools);
 
                     return $result->ok ? $result->output : ['erro' => $result->error];

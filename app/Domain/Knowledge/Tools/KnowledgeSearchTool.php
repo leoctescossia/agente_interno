@@ -4,6 +4,7 @@ namespace App\Domain\Knowledge\Tools;
 
 use App\Domain\Knowledge\KnowledgeBase;
 use App\Domain\Knowledge\KnowledgeRetriever;
+use App\Domain\Knowledge\Models\KnowledgeDocument;
 use App\Domain\Knowledge\Models\KnowledgeDocumentVersion;
 
 /** busca_conhecimento: trechos aprovados mais próximos da consulta (top-k acima do limiar). */
@@ -28,6 +29,7 @@ final class KnowledgeSearchTool implements Tool
         return ['type' => 'object', 'additionalProperties' => false, 'required' => ['consulta'], 'properties' => [
             'consulta' => ['type' => 'string', 'minLength' => 2, 'maxLength' => 1000],
             'categorias' => ['type' => ['array', 'null'], 'items' => ['type' => 'string']],
+            'etiquetas' => ['type' => ['array', 'null'], 'items' => ['type' => 'string']],
         ]];
     }
 
@@ -44,6 +46,7 @@ final class KnowledgeSearchTool implements Tool
         }
 
         $categories = isset($input['categorias']) && is_array($input['categorias']) ? array_values(array_filter($input['categorias'], 'is_string')) : null;
+        $tags = isset($input['etiquetas']) && is_array($input['etiquetas']) ? KnowledgeDocument::normalizeTags(array_values(array_filter($input['etiquetas'], 'is_string'))) : null;
 
         return ['trechos' => $this->retriever->search(
             (string) $input['consulta'],
@@ -51,6 +54,7 @@ final class KnowledgeSearchTool implements Tool
             (float) $context->params->get('conhecimento.limiar_similaridade'),
             $categories,
             $context->llmContext(),
+            $tags !== [] ? $tags : null,
         )];
     }
 }

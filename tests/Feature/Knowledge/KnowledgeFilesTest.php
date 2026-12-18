@@ -7,6 +7,7 @@ use App\Domain\Ai\Providers\ProviderType;
 use App\Domain\Knowledge\KnowledgeFileReader;
 use App\Domain\Knowledge\Models\KnowledgeDocument;
 use App\Domain\Knowledge\Models\KnowledgeDocumentVersion;
+use App\Domain\Knowledge\Models\KnowledgeFolder;
 use App\Domain\Llm\LlmException;
 use App\Domain\Llm\Providers\OpenAiProvider;
 use App\Domain\Panel\Role;
@@ -137,4 +138,32 @@ it('a categoria é ajustada ao formato (maiúsculas, espaços e acentos)', funct
 
     $this->actingAs($this->admin)->postJson("{$this->base}/lote", ['file' => $pdf, 'category' => '!!!'])
         ->assertStatus(422)->assertJsonPath('errors.category.0', 'Informe a categoria (ex.: informativo, prompt, fatura_energia).');
+});
+
+it('pastas: criar, subpasta, mover sem ciclo, apagar só vazia; documento organizado e etiquetas limpas', function () {
+    $this->actingAs($this->admin)->post("{$this->base}/pastas", ['name' => 'Faturas'])->assertSessionHas('status');
+    $faturas = KnowledgeFolder::query()->sole();
+    $this->post("{$this->base}/pastas", ['name' => 'Cemig', 'parent_id' => $faturas->id])->assertSessionHas('status');
+    $cemig = KnowledgeFolder::query()->where('name', 'Cemig')->sole();
+    $this->put("{$this->base}/pastas/{$faturas->id}", ['name' => 'Faturas', 'parent_id' => $cemig->id])->assertSessionHas('error'); // ciclo
+
+    // Documento novo já na pasta, com etiquetas.
+    $this->post($this->base, ['title' => 'Conta modelo', 'category' => 'fatura_energia', 'content' => 'texto', 'folder_id' => $cemig->id, 'tags' => ' Cemig, residencial ,cemig'])
+        ->assertSessionHas('status');
+    $document = KnowledgeDocument::query()->sole();
+    expect($document->folder_id)->toBe($cemig->id)->and($document->tags)->toBe(['cemig', 'residencial']);
+
+    $this->delete("{$this->base}/pastas/{$cemig->id}")->assertSessionHas('error'); // não está vazia
+    $this->put("{$this->base}/{$document->id}/organizar", ['folder_id' => $faturas->id, 'tags' => ['Cemig', 'Exemplo']])->assertSessionHas('status');
+    expect($document->fresh()->folder_id)->toBe($faturas->id)->and($document->fresh()->tags)->toBe(['cemig', 'exemplo']);
+    $this->delete("{$this->base}/pastas/{$cemig->id}")->assertSessionHas('status');
+
+    // Lote com pasta e etiquetas.
+    $pdf = UploadedFile::fake()->createWithContent('a.pdf', SyntheticMedia::textPdf([['A']]));
+    $this->postJson("{$this->base}/lote", ['file' => $pdf, 'category' => 'prompt', 'folder_id' => $faturas->id, 'tags' => 'interno, ane'])->assertOk();
+    $batch = KnowledgeDocument::query()->where('category', 'prompt')->sole();
+    expect($batch->folder_id)->toBe($faturas->id)->and($batch->tags)->toBe(['interno', 'ane']);
+
+    $this->get($this->base)->assertInertia(fn ($p) => $p->has('folders', 1)->where('tagsInUse', ['ane', 'cemig', 'exemplo', 'interno'])->where('documents.0.tags', fn ($t) => is_iterable($t)));
+    $this->actingAs(Panel::user(Role::Operador, tenant: $this->tenant))->post("{$this->base}/pastas", ['name' => 'X'])->assertForbidden();
 });

@@ -7,6 +7,7 @@ use App\Domain\Knowledge\KnowledgeBase;
 use App\Domain\Knowledge\KnowledgeFileReader;
 use App\Domain\Knowledge\Models\KnowledgeDocument;
 use App\Domain\Knowledge\Models\KnowledgeDocumentVersion;
+use App\Domain\Knowledge\Models\KnowledgeFolder;
 use App\Domain\Media\FileTypeDetector;
 use App\Domain\Media\Image\HeicConverter;
 use App\Domain\Media\Image\ImageToolkit;
@@ -47,11 +48,13 @@ final class KnowledgeController
 
         return Inertia::render('Knowledge/Index', [
             'documents' => $list->map(fn (KnowledgeDocument $d) => [
-                'id' => $d->id, 'title' => $d->title, 'category' => $d->category, 'status' => $d->status,
+                'id' => $d->id, 'title' => $d->title, 'category' => $d->category, 'status' => $d->status, 'folderId' => $d->folder_id, 'tags' => $d->tags,
                 'versions' => (int) $d->getAttribute('versions_count'), 'updatedAt' => $d->updated_at?->toIso8601String(),
             ])->values(),
             'selected' => $selected !== null ? [
                 'id' => $selected->id,
+                'folderId' => $selected->folder_id,
+                'tags' => $selected->tags,
                 'title' => $selected->title,
                 'category' => $selected->category,
                 'status' => $selected->status,
@@ -64,6 +67,8 @@ final class KnowledgeController
                 ])->values(),
             ] : null,
             'maxChars' => (int) config('ane.knowledge.max_document_chars'),
+            'folders' => KnowledgeFolder::query()->orderBy('name')->get()->map(fn (KnowledgeFolder $f) => ['id' => $f->id, 'name' => $f->name, 'parentId' => $f->parent_id])->values(),
+            'tagsInUse' => KnowledgeDocument::tagsInUse(),
             'maxFileMb' => (int) floor((int) config('ane.knowledge.max_file_bytes') / 1024 / 1024),
             'maxFilePages' => (int) config('ane.knowledge.max_file_pages'),
             'maxBatchFiles' => (int) config('ane.knowledge.max_batch_files'),
@@ -87,6 +92,8 @@ final class KnowledgeController
             'file' => ['nullable', 'file', 'max:'.(int) floor((int) config('ane.knowledge.max_file_bytes') / 1024)],
             'reader_model_id' => ['nullable', 'uuid'],
             'mask' => ['nullable', 'boolean'],
+            'folder_id' => ['nullable', 'uuid'],
+            'tags' => ['nullable'],
         ], self::MESSAGES);
         $document = ($data['document_id'] ?? null) !== null ? KnowledgeDocument::query()->whereKey($data['document_id'])->firstOrFail() : null;
         $file = $request->file('file');
@@ -99,6 +106,9 @@ final class KnowledgeController
             }
         } catch (InvalidArgumentException $e) {
             return back()->with('error', $e->getMessage());
+        }
+        if ($document === null) {
+            $this->organizeNew($version, $data);
         }
         $this->audit->log(AuditLogger::KNOWLEDGE, $version, null, ['acao' => 'nova_versao', 'documento' => $data['title'], 'versao' => $version->version,
             'arquivo' => $version->source_name]);
@@ -122,6 +132,8 @@ final class KnowledgeController
             'file' => ['required', 'file', 'max:'.(int) floor((int) config('ane.knowledge.max_file_bytes') / 1024)],
             'reader_model_id' => ['nullable', 'uuid'],
             'mask' => ['nullable', 'boolean'],
+            'folder_id' => ['nullable', 'uuid'],
+            'tags' => ['nullable'],
         ], self::MESSAGES);
         $file = $request->file('file');
         abort_unless($file instanceof UploadedFile, 422);
@@ -131,10 +143,93 @@ final class KnowledgeController
         } catch (InvalidArgumentException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }
+        $this->organizeNew($version, $data);
         $this->audit->log(AuditLogger::KNOWLEDGE, $version, null, ['acao' => 'nova_versao', 'documento' => $data['title'], 'versao' => $version->version,
             'arquivo' => $version->source_name, 'lote' => true]);
 
         return response()->json(['documentId' => $version->document_id, 'title' => $data['title'], 'status' => $version->status]);
+    }
+
+    /**
+     * Pasta e etiquetas de um documento novo (no cadastro ou no lote).
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function organizeNew(KnowledgeDocumentVersion $version, array $data): void
+    {
+        $folder = $this->folderOrNull($data['folder_id'] ?? null);
+        KnowledgeDocument::query()->whereKey($version->document_id)->update([
+            'folder_id' => $folder?->id,
+            'tags' => json_encode(KnowledgeDocument::normalizeTags(self::tagsInput($data['tags'] ?? null)), JSON_UNESCAPED_UNICODE),
+        ]);
+    }
+
+    /** @return list<string>|string|null */
+    private static function tagsInput(mixed $tags): array|string|null
+    {
+        return is_array($tags) ? array_values(array_map('strval', array_filter($tags, 'is_scalar'))) : (is_string($tags) ? $tags : null);
+    }
+
+    private function folderOrNull(mixed $id): ?KnowledgeFolder
+    {
+        return is_string($id) && $id !== '' ? KnowledgeFolder::query()->findOrFail($id) : null;
+    }
+
+    /** Muda a pasta e as etiquetas de um documento (D-130). */
+    public function organize(Request $request, string $document): RedirectResponse
+    {
+        $this->ensureAdmin($request);
+        $data = $request->validate(['folder_id' => ['nullable', 'uuid'], 'tags' => ['nullable']]);
+        $model = KnowledgeDocument::query()->findOrFail($document);
+        $before = ['pasta' => $model->folder_id, 'etiquetas' => $model->tags];
+        $model->update(['folder_id' => $this->folderOrNull($data['folder_id'] ?? null)?->id, 'tags' => KnowledgeDocument::normalizeTags(self::tagsInput($data['tags'] ?? null))]);
+        $this->audit->log(AuditLogger::KNOWLEDGE, $model, $before, ['acao' => 'organizar', 'pasta' => $model->folder_id, 'etiquetas' => $model->tags]);
+
+        return back()->with('status', 'Documento organizado.');
+    }
+
+    public function storeFolder(Request $request): RedirectResponse
+    {
+        $this->ensureAdmin($request);
+        $data = $request->validate(['name' => ['required', 'string', 'max:120'], 'parent_id' => ['nullable', 'uuid']]);
+        $parent = $this->folderOrNull($data['parent_id'] ?? null);
+        if ($parent !== null && count($parent->lineage()) >= KnowledgeFolder::MAX_DEPTH) {
+            return back()->with('error', 'Limite de '.KnowledgeFolder::MAX_DEPTH.' níveis de pastas.');
+        }
+        $folder = KnowledgeFolder::create(['name' => trim($data['name']), 'parent_id' => $parent?->id]);
+        $this->audit->log(AuditLogger::KNOWLEDGE, $folder, null, ['acao' => 'criar_pasta', 'nome' => $folder->name]);
+
+        return back()->with('status', "Pasta “{$folder->name}” criada.");
+    }
+
+    /** Renomeia ou move uma pasta (sem ciclos). */
+    public function updateFolder(Request $request, string $folder): RedirectResponse
+    {
+        $this->ensureAdmin($request);
+        $data = $request->validate(['name' => ['required', 'string', 'max:120'], 'parent_id' => ['nullable', 'uuid']]);
+        $model = KnowledgeFolder::query()->findOrFail($folder);
+        $parent = $this->folderOrNull($data['parent_id'] ?? null);
+        if ($parent !== null && in_array($model->id, $parent->lineage(), true)) {
+            return back()->with('error', 'Uma pasta não pode ficar dentro dela mesma.');
+        }
+        $model->update(['name' => trim($data['name']), 'parent_id' => $parent?->id]);
+        $this->audit->log(AuditLogger::KNOWLEDGE, $model, null, ['acao' => 'editar_pasta', 'nome' => $model->name]);
+
+        return back()->with('status', 'Pasta salva.');
+    }
+
+    /** Apaga uma pasta vazia (sem documentos e sem subpastas). */
+    public function destroyFolder(Request $request, string $folder): RedirectResponse
+    {
+        $this->ensureAdmin($request);
+        $model = KnowledgeFolder::query()->findOrFail($folder);
+        if ($model->documents()->exists() || $model->children()->exists()) {
+            return back()->with('error', 'Só dá para apagar pasta vazia: mova os documentos e as subpastas antes.');
+        }
+        $model->delete();
+        $this->audit->log(AuditLogger::KNOWLEDGE, null, null, ['acao' => 'apagar_pasta', 'nome' => $model->name]);
+
+        return back()->with('status', "Pasta “{$model->name}” apagada.");
     }
 
     private const MESSAGES = [

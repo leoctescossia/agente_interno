@@ -1,6 +1,6 @@
 import { Link, router, useForm, usePage } from '@inertiajs/react';
-import { AlertTriangle, Archive, BadgeCheck, BookOpen, CheckCircle2, FilePlus2, FileText, Files, Loader2, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { AlertTriangle, Archive, BadgeCheck, BookOpen, CheckCircle2, FilePlus2, FileText, Files, Folder, FolderPlus, Inbox, Library, Loader2, Pencil, Search, Tag, Trash2, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { Dialog } from '@/components/Dialog';
 import { Empty, Json } from '@/components/data';
 import { Switch } from '@/components/Switch';
@@ -23,6 +23,95 @@ interface Version {
     content: string;
     createdAt: string | null;
     source: { name: string; mime: string; meta: { paginas?: number; lidas?: number; metodo?: string; modelo?: string | null; mascarar?: boolean; custo_micros?: number } | null } | null;
+}
+
+interface DocumentRow {
+    id: string;
+    title: string;
+    category: string;
+    status: string;
+    folderId: string | null;
+    tags: string[];
+    versions: number;
+    updatedAt: string | null;
+}
+
+interface FolderRow {
+    id: string;
+    name: string;
+    parentId: string | null;
+}
+
+/** Pastas em ordem de árvore, com a profundidade e o caminho ("Faturas / Cemig"). */
+function flattenFolders(folders: FolderRow[]): { folder: FolderRow; depth: number; path: string }[] {
+    const out: { folder: FolderRow; depth: number; path: string }[] = [];
+    const walk = (parentId: string | null, depth: number, prefix: string) => {
+        for (const f of folders.filter((x) => x.parentId === parentId)) {
+            const path = prefix ? `${prefix} / ${f.name}` : f.name;
+            out.push({ folder: f, depth, path });
+            if (depth < 6) walk(f.id, depth + 1, path);
+        }
+    };
+    walk(null, 0, '');
+    return out;
+}
+
+/** Ids da pasta e de todas as subpastas. */
+function descendants(folders: FolderRow[], id: string): Set<string> {
+    const ids = new Set([id]);
+    let grew = true;
+    while (grew) {
+        grew = false;
+        for (const f of folders) {
+            if (f.parentId && ids.has(f.parentId) && !ids.has(f.id)) {
+                ids.add(f.id);
+                grew = true;
+            }
+        }
+    }
+    return ids;
+}
+
+/** Etiquetas: minúsculas, sem repetir (mesma regra do servidor). */
+function parseTags(value: string): string[] {
+    return [...new Set(value.split(',').map((t) => t.trim().toLowerCase().replace(/\s+/g, ' ')).filter(Boolean))].slice(0, 20);
+}
+
+function FolderSelect({ folders, value, onChange, disabled }: { folders: FolderRow[]; value: string; onChange: (v: string) => void; disabled?: boolean }) {
+    return (
+        <Select value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled}>
+            <option value="">Sem pasta</option>
+            {flattenFolders(folders).map(({ folder, depth }) => (
+                <option key={folder.id} value={folder.id}>
+                    {`${'\u00a0\u00a0'.repeat(depth)}${depth > 0 ? '└ ' : ''}${folder.name}`}
+                </option>
+            ))}
+        </Select>
+    );
+}
+
+function TagsInput({ value, onChange, suggestions, disabled }: { value: string; onChange: (v: string) => void; suggestions: string[]; disabled?: boolean }) {
+    const current = parseTags(value);
+    const missing = suggestions.filter((t) => !current.includes(t)).slice(0, 12);
+    return (
+        <div className="space-y-1.5">
+            <Input value={value} onChange={(e) => onChange(e.target.value)} placeholder="ex.: cemig, residencial, 2026" disabled={disabled} />
+            {missing.length > 0 && !disabled ? (
+                <div className="flex flex-wrap gap-1">
+                    {missing.map((t) => (
+                        <button
+                            key={t}
+                            type="button"
+                            className="rounded-full border border-line px-2 py-0.5 text-[11px] text-muted hover:bg-surface-2"
+                            onClick={() => onChange([...current, t].join(', '))}
+                        >
+                            + {t}
+                        </button>
+                    ))}
+                </div>
+            ) : null}
+        </div>
+    );
 }
 
 interface FileOptions {
@@ -65,8 +154,10 @@ function CategoryHint({ value }: { value: string }) {
 const CATEGORIES = ['faq', 'informativo', 'prompt', 'fatura_energia', 'documento_identidade', 'playbook:objecoes'];
 
 interface Props extends FileOptions {
-    documents: { id: string; title: string; category: string; status: string; versions: number; updatedAt: string | null }[];
-    selected: { id: string; title: string; category: string; status: string; versions: Version[] } | null;
+    documents: DocumentRow[];
+    selected: { id: string; title: string; category: string; status: string; folderId: string | null; tags: string[]; versions: Version[] } | null;
+    folders: FolderRow[];
+    tagsInUse: string[];
     maxChars: number;
     canEdit: boolean;
 }
@@ -79,10 +170,41 @@ const TONE: Record<string, 'success' | 'accent' | 'warning' | 'danger' | 'neutra
     failed: 'danger',
 };
 
-export default function KnowledgeIndex({ documents, selected, maxChars, canEdit, ...fileOptions }: Props) {
+export default function KnowledgeIndex({ documents, selected, maxChars, canEdit, folders, tagsInUse, ...fileOptions }: Props) {
     const { tenant } = usePage().props;
     const base = `/painel/${tenant?.slug}/conhecimento`;
     const [editor, setEditor] = useState<'new' | 'version' | null>(null);
+    const [folderFilter, setFolderFilter] = useState<'all' | 'none' | string>('all');
+    const [tagFilter, setTagFilter] = useState<string[]>([]);
+    const [query, setQuery] = useState('');
+    const tree = useMemo(() => flattenFolders(folders), [folders]);
+    const visible = useMemo(() => {
+        const inFolder = folderFilter === 'all' || folderFilter === 'none' ? null : descendants(folders, folderFilter);
+        const q = query.trim().toLowerCase();
+        return documents.filter(
+            (d) =>
+                (folderFilter === 'all' || (folderFilter === 'none' ? d.folderId === null : d.folderId !== null && inFolder!.has(d.folderId))) &&
+                tagFilter.every((t) => d.tags.includes(t)) &&
+                (!q || d.title.toLowerCase().includes(q) || d.category.includes(q)),
+        );
+    }, [documents, folders, folderFilter, tagFilter, query]);
+    const countIn = (id: string) => {
+        const ids = descendants(folders, id);
+        return documents.filter((d) => d.folderId !== null && ids.has(d.folderId)).length;
+    };
+    const defaultFolder = folderFilter !== 'all' && folderFilter !== 'none' ? folderFilter : '';
+    const newFolder = (parentId: string | null) => {
+        const name = window.prompt(parentId ? 'Nome da subpasta' : 'Nome da pasta');
+        if (name?.trim()) router.post(`${base}/pastas`, { name: name.trim(), parent_id: parentId }, { preserveScroll: true, preserveState: true });
+    };
+    const renameFolder = (f: FolderRow) => {
+        const name = window.prompt('Novo nome da pasta', f.name);
+        if (name?.trim() && name.trim() !== f.name) router.put(`${base}/pastas/${f.id}`, { name: name.trim(), parent_id: f.parentId }, { preserveScroll: true, preserveState: true });
+    };
+    const deleteFolder = (f: FolderRow) => {
+        if (!window.confirm(`Apagar a pasta “${f.name}”? Só dá para apagar pasta vazia.`)) return;
+        router.delete(`${base}/pastas/${f.id}`, { preserveScroll: true, preserveState: true, onSuccess: () => folderFilter === f.id && setFolderFilter('all') });
+    };
     const [batchOpen, setBatchOpen] = useState(false);
     const [viewing, setViewing] = useState<Version | null>(null);
     // Enquanto um arquivo é lido ou uma versão é indexada, atualiza a cada 3 s.
@@ -110,22 +232,117 @@ export default function KnowledgeIndex({ documents, selected, maxChars, canEdit,
                             </div>
                         ) : null}
                     </div>
-                    <p className="px-4 pb-3 text-xs text-muted">Usada pelo nó Base de conhecimento e pela ferramenta dos agentes. Só versões aprovadas são consultadas.</p>
-                    <ul className="scroll-thin flex-1 overflow-y-auto px-2 pb-3">
-                        {documents.map((d) => (
-                            <li key={d.id}>
-                                <Link href={`${base}/${d.id}`} className={cn('block rounded-2xl px-3 py-2.5', selected?.id === d.id ? 'bg-surface-3' : 'hover:bg-surface-2')}>
-                                    <div className="truncate text-sm font-medium">{d.title}</div>
-                                    <div className="mt-1 flex items-center gap-2 text-xs text-muted">
-                                        <Badge>{d.category}</Badge>
-                                        <Badge tone={TONE[d.status] ?? 'neutral'}>{d.status}</Badge>
-                                        <span className="ml-auto text-faint">{d.versions} versão(ões)</span>
-                                    </div>
-                                </Link>
-                            </li>
-                        ))}
-                        {documents.length === 0 ? <li className="px-3 py-6 text-center text-sm text-muted">Nenhum documento.</li> : null}
-                    </ul>
+                    <div className="scroll-thin flex-1 overflow-y-auto px-2 pb-3">
+                        <div className="px-2 pb-2">
+                            <div className="flex h-8 items-center gap-2 rounded-xl bg-surface-2 px-2.5 text-sm">
+                                <Search className="size-3.5 text-faint" />
+                                <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Buscar por título" className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-faint" />
+                            </div>
+                        </div>
+
+                        <div className="flex items-center justify-between px-3 pt-1 pb-1">
+                            <span className="text-[11px] font-medium tracking-wide text-faint uppercase">Pastas</span>
+                            {canEdit ? (
+                                <button type="button" title="Nova pasta" aria-label="Nova pasta" onClick={() => newFolder(null)} className="rounded-lg p-1 text-muted hover:bg-surface-2">
+                                    <FolderPlus className="size-3.5" />
+                                </button>
+                            ) : null}
+                        </div>
+                        <ul className="mb-2 space-y-0.5">
+                            <FolderItem icon={<Library className="size-4" />} label="Todos" count={documents.length} active={folderFilter === 'all'} onClick={() => setFolderFilter('all')} />
+                            <FolderItem
+                                icon={<Inbox className="size-4" />}
+                                label="Sem pasta"
+                                count={documents.filter((d) => d.folderId === null).length}
+                                active={folderFilter === 'none'}
+                                onClick={() => setFolderFilter('none')}
+                            />
+                            {tree.map(({ folder, depth }) => (
+                                <FolderItem
+                                    key={folder.id}
+                                    icon={<Folder className="size-4" />}
+                                    label={folder.name}
+                                    depth={depth}
+                                    count={countIn(folder.id)}
+                                    active={folderFilter === folder.id}
+                                    onClick={() => setFolderFilter(folder.id)}
+                                    actions={
+                                        canEdit ? (
+                                            <>
+                                                <button type="button" title="Nova subpasta" aria-label="Nova subpasta" onClick={() => newFolder(folder.id)}>
+                                                    <FolderPlus className="size-3.5" />
+                                                </button>
+                                                <button type="button" title="Renomear" aria-label="Renomear pasta" onClick={() => renameFolder(folder)}>
+                                                    <Pencil className="size-3.5" />
+                                                </button>
+                                                <button type="button" title="Apagar (vazia)" aria-label="Apagar pasta" onClick={() => deleteFolder(folder)}>
+                                                    <Trash2 className="size-3.5" />
+                                                </button>
+                                            </>
+                                        ) : null
+                                    }
+                                />
+                            ))}
+                        </ul>
+
+                        {tagsInUse.length > 0 ? (
+                            <div className="px-3 pb-3">
+                                <div className="flex items-center justify-between pb-1.5">
+                                    <span className="text-[11px] font-medium tracking-wide text-faint uppercase">Etiquetas</span>
+                                    {tagFilter.length > 0 ? (
+                                        <button type="button" className="text-[11px] text-accent hover:underline" onClick={() => setTagFilter([])}>
+                                            limpar
+                                        </button>
+                                    ) : null}
+                                </div>
+                                <div className="flex flex-wrap gap-1">
+                                    {tagsInUse.map((t) => {
+                                        const on = tagFilter.includes(t);
+                                        return (
+                                            <button
+                                                key={t}
+                                                type="button"
+                                                aria-pressed={on}
+                                                onClick={() => setTagFilter((cur) => (on ? cur.filter((x) => x !== t) : [...cur, t]))}
+                                                className={cn('rounded-full border px-2 py-0.5 text-[11px]', on ? 'border-accent bg-accent/10 text-accent' : 'border-line text-muted hover:bg-surface-2')}
+                                            >
+                                                {t}
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+                        ) : null}
+
+                        <div className="px-3 pb-1 text-[11px] font-medium tracking-wide text-faint uppercase">Documentos ({visible.length})</div>
+                        <ul>
+                            {visible.map((d) => (
+                                <li key={d.id}>
+                                    <Link
+                                        href={`${base}/${d.id}`}
+                                        preserveState
+                                        preserveScroll
+                                        className={cn('block rounded-2xl px-3 py-2.5', selected?.id === d.id ? 'bg-surface-3' : 'hover:bg-surface-2')}
+                                    >
+                                        <div className="truncate text-sm font-medium">{d.title}</div>
+                                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted">
+                                            <Badge>{d.category}</Badge>
+                                            <Badge tone={TONE[d.status] ?? 'neutral'}>{d.status}</Badge>
+                                            {d.tags.slice(0, 3).map((t) => (
+                                                <span key={t} className="inline-flex items-center gap-0.5 text-[11px] text-faint">
+                                                    <Tag className="size-3" />
+                                                    {t}
+                                                </span>
+                                            ))}
+                                            <span className="ml-auto text-faint">{d.versions} v.</span>
+                                        </div>
+                                    </Link>
+                                </li>
+                            ))}
+                            {visible.length === 0 ? <li className="px-3 py-6 text-center text-sm text-muted">{documents.length === 0 ? 'Nenhum documento.' : 'Nada com esses filtros.'}</li> : null}
+                        </ul>
+                        <p className="px-3 pt-3 text-[11px] text-faint">Só versões aprovadas são consultadas pelos agentes. Pastas organizam o painel; etiquetas também filtram a busca dos agentes.</p>
+                    </div>
                 </aside>
 
                 <section className="scroll-thin min-w-0 flex-1 overflow-y-auto p-6">
@@ -147,6 +364,7 @@ export default function KnowledgeIndex({ documents, selected, maxChars, canEdit,
                                     </Button>
                                 ) : null}
                             </div>
+                            <DocumentOrganizer key={selected.id} base={base} document={selected} folders={folders} tagsInUse={tagsInUse} canEdit={canEdit} />
                             <div className="space-y-3">
                                 {selected.versions.map((v) => (
                                     <div key={v.id} className="rounded-3xl border border-line p-4">
@@ -221,9 +439,21 @@ export default function KnowledgeIndex({ documents, selected, maxChars, canEdit,
                 base={base}
                 maxChars={maxChars}
                 fileOptions={fileOptions}
+                folders={folders}
+                tagsInUse={tagsInUse}
+                defaultFolder={defaultFolder}
                 document={editor === 'version' && selected ? { id: selected.id, title: selected.title, category: selected.category, content: selected.versions[0]?.content ?? '' } : null}
             />
-            <BatchDialog open={batchOpen} onClose={() => setBatchOpen(false)} base={base} fileOptions={fileOptions} />
+            <BatchDialog
+                key={`lote-${defaultFolder}`}
+                open={batchOpen}
+                onClose={() => setBatchOpen(false)}
+                base={base}
+                fileOptions={fileOptions}
+                folders={folders}
+                tagsInUse={tagsInUse}
+                defaultFolder={defaultFolder}
+            />
             <Dialog open={viewing !== null} onOpenChange={(o) => !o && setViewing(null)} title={viewing ? `v${viewing.version}` : ''} className="max-w-3xl">
                 {viewing ? <Json value={viewing.content} className="max-h-[60vh] font-sans text-sm" /> : null}
             </Dialog>
@@ -237,6 +467,9 @@ function DocumentDialog({
     base,
     maxChars,
     fileOptions,
+    folders,
+    tagsInUse,
+    defaultFolder,
     document,
 }: {
     open: boolean;
@@ -244,10 +477,25 @@ function DocumentDialog({
     base: string;
     maxChars: number;
     fileOptions: FileOptions;
+    folders: FolderRow[];
+    tagsInUse: string[];
+    defaultFolder: string;
     document: { id: string; title: string; category: string; content: string } | null;
 }) {
     const [mode, setMode] = useState<'texto' | 'arquivo'>('texto');
-    const form = useForm<{ document_id: string; title: string; category: string; content: string; file: File | null; reader_model_id: string; mask: boolean }>({
+    const form = useForm<{
+        document_id: string;
+        title: string;
+        category: string;
+        content: string;
+        file: File | null;
+        reader_model_id: string;
+        mask: boolean;
+        folder_id: string;
+        tags: string;
+    }>({
+        folder_id: defaultFolder,
+        tags: '',
         document_id: document?.id ?? '',
         title: document?.title ?? '',
         category: document?.category ?? 'faq',
@@ -271,8 +519,17 @@ function DocumentDialog({
                     e.preventDefault();
                     form.transform((d) =>
                         mode === 'arquivo'
-                            ? { document_id: d.document_id || null, title: d.title, category: d.category, file: d.file, reader_model_id: d.reader_model_id || null, mask: d.mask ? 1 : 0 }
-                            : { document_id: d.document_id || null, title: d.title, category: d.category, content: d.content },
+                            ? {
+                                  document_id: d.document_id || null,
+                                  title: d.title,
+                                  category: d.category,
+                                  file: d.file,
+                                  reader_model_id: d.reader_model_id || null,
+                                  mask: d.mask ? 1 : 0,
+                                  folder_id: d.folder_id || null,
+                                  tags: d.tags,
+                              }
+                            : { document_id: d.document_id || null, title: d.title, category: d.category, content: d.content, folder_id: d.folder_id || null, tags: d.tags },
                     );
                     form.post(base, {
                         forceFormData: mode === 'arquivo',
@@ -304,6 +561,16 @@ function DocumentDialog({
                         </datalist>
                     </Field>
                 </div>
+                {!document ? (
+                    <div className="grid gap-4 sm:grid-cols-2">
+                        <Field label="Pasta">
+                            <FolderSelect folders={folders} value={form.data.folder_id} onChange={(v) => form.setData('folder_id', v)} />
+                        </Field>
+                        <Field label="Etiquetas" hint="Separadas por vírgula.">
+                            <TagsInput value={form.data.tags} onChange={(v) => form.setData('tags', v)} suggestions={tagsInUse} />
+                        </Field>
+                    </div>
+                ) : null}
                 {mode === 'texto' ? (
                     <Field label={`Conteúdo em Markdown (${form.data.content.length}/${maxChars})`} error={form.errors.content}>
                         <Textarea rows={16} className="font-mono text-xs" value={form.data.content} onChange={(e) => form.setData('content', e.target.value)} />
@@ -372,7 +639,25 @@ interface BatchItem {
 const ACCEPT = 'application/pdf,image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif';
 
 /** Envio em lote: um arquivo por requisição; cada arquivo vira um documento (título do nome do arquivo, editável). */
-function BatchDialog({ open, onClose, base, fileOptions }: { open: boolean; onClose: () => void; base: string; fileOptions: FileOptions }) {
+function BatchDialog({
+    open,
+    onClose,
+    base,
+    fileOptions,
+    folders,
+    tagsInUse,
+    defaultFolder,
+}: {
+    open: boolean;
+    onClose: () => void;
+    base: string;
+    fileOptions: FileOptions;
+    folders: FolderRow[];
+    tagsInUse: string[];
+    defaultFolder: string;
+}) {
+    const [folderId, setFolderId] = useState(defaultFolder);
+    const [tags, setTags] = useState('');
     const [items, setItems] = useState<BatchItem[]>([]);
     const [category, setCategory] = useState('informativo');
     const [modelId, setModelId] = useState(fileOptions.readerModelId ?? fileOptions.readerModels[0]?.id ?? '');
@@ -415,11 +700,13 @@ function BatchDialog({ open, onClose, base, fileOptions }: { open: boolean; onCl
             body.append('category', normalizeCategory(category));
             if (modelId) body.append('reader_model_id', modelId);
             body.append('mask', mask ? '1' : '0');
+            if (folderId) body.append('folder_id', folderId);
+            body.append('tags', tags);
             const { ok, data } = await postForm<{ documentId?: string; message?: string; errors?: Record<string, string[]> }>(`${base}/lote`, body);
             update(index, ok ? { status: 'enviado', documentId: data.documentId } : { status: 'erro', message: Object.values(data.errors ?? {})[0]?.[0] ?? data.message ?? 'falhou' });
         }
         setRunning(false);
-        router.reload({ only: ['documents'] });
+        router.reload({ only: ['documents', 'tagsInUse'] });
     };
 
     const close = () => {
@@ -455,6 +742,14 @@ function BatchDialog({ open, onClose, base, fileOptions }: { open: boolean; onCl
                                 </option>
                             ))}
                         </Select>
+                    </Field>
+                </div>
+                <div className="grid gap-4 sm:grid-cols-2">
+                    <Field label="Pasta (para todos)">
+                        <FolderSelect folders={folders} value={folderId} onChange={setFolderId} disabled={running} />
+                    </Field>
+                    <Field label="Etiquetas (para todos)" hint="Separadas por vírgula.">
+                        <TagsInput value={tags} onChange={setTags} suggestions={tagsInUse} disabled={running} />
                     </Field>
                 </div>
                 <div className="flex items-start gap-3 rounded-2xl bg-surface-2 p-3">
@@ -534,5 +829,92 @@ function BatchDialog({ open, onClose, base, fileOptions }: { open: boolean; onCl
                 </div>
             </div>
         </Dialog>
+    );
+}
+
+function FolderItem({
+    icon,
+    label,
+    count,
+    active,
+    onClick,
+    depth = 0,
+    actions,
+}: {
+    icon: React.ReactNode;
+    label: string;
+    count: number;
+    active: boolean;
+    onClick: () => void;
+    depth?: number;
+    actions?: React.ReactNode;
+}) {
+    return (
+        <li className={cn('group flex items-center rounded-xl text-sm', active ? 'bg-surface-3 font-medium' : 'hover:bg-surface-2')} style={{ paddingLeft: depth * 14 }}>
+            <button type="button" onClick={onClick} className="flex min-w-0 flex-1 items-center gap-2 px-3 py-1.5 text-left">
+                <span className="text-muted">{icon}</span>
+                <span className="truncate">{label}</span>
+                <span className="ml-auto text-[11px] text-faint">{count}</span>
+            </button>
+            {actions ? <span className="hidden items-center gap-1.5 pr-2 text-muted group-hover:flex [&_button:hover]:text-fg">{actions}</span> : null}
+        </li>
+    );
+}
+
+/** Pasta e etiquetas do documento aberto. */
+function DocumentOrganizer({
+    base,
+    document,
+    folders,
+    tagsInUse,
+    canEdit,
+}: {
+    base: string;
+    document: { id: string; folderId: string | null; tags: string[] };
+    folders: FolderRow[];
+    tagsInUse: string[];
+    canEdit: boolean;
+}) {
+    const [folderId, setFolderId] = useState(document.folderId ?? '');
+    const [tags, setTags] = useState(document.tags.join(', '));
+    const [saving, setSaving] = useState(false);
+    const changed = folderId !== (document.folderId ?? '') || parseTags(tags).join(',') !== document.tags.join(',');
+    const path = flattenFolders(folders).find((f) => f.folder.id === document.folderId)?.path;
+
+    if (!canEdit) {
+        return (
+            <div className="mb-4 flex flex-wrap items-center gap-2 text-xs text-muted">
+                <Folder className="size-3.5" /> {path ?? 'Sem pasta'}
+                {document.tags.map((t) => (
+                    <Badge key={t}>{t}</Badge>
+                ))}
+            </div>
+        );
+    }
+    return (
+        <div className="mb-5 grid gap-3 rounded-3xl border border-line p-4 sm:grid-cols-[220px_1fr_auto] sm:items-start">
+            <Field label="Pasta">
+                <FolderSelect folders={folders} value={folderId} onChange={setFolderId} />
+            </Field>
+            <Field label="Etiquetas" hint="Separadas por vírgula. Os agentes podem filtrar a busca por elas.">
+                <TagsInput value={tags} onChange={setTags} suggestions={tagsInUse} />
+            </Field>
+            <div className="sm:pt-6">
+                <Button
+                    size="sm"
+                    disabled={!changed || saving}
+                    onClick={() => {
+                        setSaving(true);
+                        router.put(
+                            `${base}/${document.id}/organizar`,
+                            { folder_id: folderId || null, tags: parseTags(tags) },
+                            { preserveScroll: true, preserveState: true, onFinish: () => setSaving(false) },
+                        );
+                    }}
+                >
+                    Salvar
+                </Button>
+            </div>
+        </div>
     );
 }

@@ -102,6 +102,10 @@ Route::middleware(HandleInertiaRequests::class)->group(function (): void {
             Route::get('/conhecimento/{document}', [KnowledgeController::class, 'index'])->name('panel.knowledge.show');
             Route::post('/conhecimento', [KnowledgeController::class, 'store'])->name('panel.knowledge.store');
             Route::post('/conhecimento/lote', [KnowledgeController::class, 'storeBatchFile'])->middleware('throttle:120,1')->name('panel.knowledge.batch');
+            Route::post('/conhecimento/pastas', [KnowledgeController::class, 'storeFolder'])->name('panel.knowledge.folders.store');
+            Route::put('/conhecimento/pastas/{folder}', [KnowledgeController::class, 'updateFolder'])->name('panel.knowledge.folders.update');
+            Route::delete('/conhecimento/pastas/{folder}', [KnowledgeController::class, 'destroyFolder'])->name('panel.knowledge.folders.destroy');
+            Route::put('/conhecimento/{document}/organizar', [KnowledgeController::class, 'organize'])->name('panel.knowledge.organize');
             Route::post('/conhecimento/versoes/{version}/aprovar', [KnowledgeController::class, 'approve'])->name('panel.knowledge.approve');
             Route::post('/conhecimento/versoes/{version}/aposentar', [KnowledgeController::class, 'retire'])->name('panel.knowledge.retire');
             Route::get('/conhecimento/versoes/{version}/arquivo', [KnowledgeController::class, 'file'])->name('panel.knowledge.file');

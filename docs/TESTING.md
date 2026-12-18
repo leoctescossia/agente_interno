@@ -109,6 +109,7 @@ Testes HTTP com asserções do Inertia (`assertInertia`) em `/painel/{slug}`; `t
 | Supervisão nas conversas de teste (modo local): desligada por padrão, liga nas Configurações, revisão sem amostragem, retorno ao agente, correção na conversa ou atrasada, orientação no prompt do teste, bloqueada fora do modo local | `Ai/TestChatSupervisionTest` |
 | Arquivos na base: PDF com texto sem modelo, imagem lida por modelo com visão e máscara de dados pessoais, recusas, falha do modelo, arquivo original só para admin, chave da OpenAI do painel como alternativa ao .env | `Knowledge/KnowledgeFilesTest` |
 | Envio em lote na base: um documento por arquivo, título do nome do arquivo ou informado, erro por arquivo sem parar os outros, só admin | `Knowledge/KnowledgeFilesTest` |
+| Pastas e etiquetas: criar, subpasta, ciclo recusado, apagar só vazia, organizar documento, etiquetas normalizadas no cadastro, no lote e na edição, busca filtrada por etiqueta | `Knowledge/KnowledgeFilesTest`, `Knowledge/KnowledgeBaseTest` |
 | `ane:check-production` (falhas, configuração completa, disco que devolve conteúdo diferente, tempo real, tenant pronto para responder) | `CheckProductionTest` |
 | Cabeçalhos de segurança, acesso ao Horizon, proxies confiáveis | `HardeningTest` |
 

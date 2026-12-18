@@ -319,3 +319,12 @@ Pedido do usuário: anexar vários arquivos de uma vez.
 - **Um arquivo por requisição** (`POST conhecimento/lote`, JSON), na ordem, com o andamento de cada arquivo na tela. Assim o limite de envio (`post_max_size` de 25 MB, `client_max_body_size` do nginx) vale por arquivo e não pelo lote inteiro. Um erro num arquivo não para os outros. São até 50 arquivos por lote, com até 20 MB cada (`ane.knowledge.max_file_bytes`, igual ao `upload_max_filesize` do `docker/php.ini`).
 - **Ambiente local:** o PHP do sistema limitava uploads a 2 MB. O servidor de desenvolvimento passa a subir com `PHP_INI_SCAN_DIR=":$PWD/docker"`, que aplica o `docker/php.ini` (README).
 - **Categoria ajustada** (correção do primeiro uso): a categoria é normalizada no servidor e na tela (minúsculas, sem acento, espaços viram `_`; ex.: "Prompts da Ane" → `prompts_da_ane`). A tela mostra como ela vai ficar, os erros aparecem em português, e "Tentar de novo" reenvia os arquivos que falharam.
+
+### D-130 — Pastas e etiquetas na base de conhecimento (18/12/2026)
+
+Pedido do usuário: dividir a base por pastas e classificar por etiquetas.
+
+- **Pastas** (`knowledge_folders`, até 5 níveis): só organizam o painel. Na lateral há uma árvore com contagem (incluindo subpastas), "Todos" e "Sem pasta"; é possível criar pasta e subpasta, renomear e apagar (só pasta vazia). Mover uma pasta para dentro dela mesma é recusado. O documento muda de pasta pelo quadro "Pasta / Etiquetas" no topo, e o Novo e o Lote já escolhem a pasta, que vem preenchida com a pasta aberta.
+- **Etiquetas** (`knowledge_documents.tags`, jsonb com índice GIN): até 20 por documento, em minúsculas e sem repetição. Servem de filtro na lateral (os documentos precisam ter todas as etiquetas marcadas), com sugestões das etiquetas já em uso. O Novo e o Lote aplicam as mesmas etiquetas a todos os documentos.
+- **Agentes:** a ferramenta `base_conhecimento` ganhou o parâmetro opcional `etiquetas`, com as etiquetas em uso como opções. Quando ele é preenchido, a busca considera só documentos com alguma delas (`jsonb_exists_any`). Os trechos voltam com as etiquetas. As categorias do fluxo (`conhecimento.categorias`) continuam valendo.
+- A lateral também ganhou uma busca por título ou categoria.
