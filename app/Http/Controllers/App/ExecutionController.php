@@ -30,6 +30,9 @@ final class ExecutionController
 {
     private const PER_PAGE = 40;
 
+    /** Execuções recentes do fluxo mostradas no editor. */
+    public const PER_WORKFLOW = 20;
+
     public function __construct(private readonly TenantContext $tenants) {}
 
     public function index(Request $request, ?string $execution = null): Response
@@ -62,13 +65,14 @@ final class ExecutionController
         }
 
         return Inertia::render('Executions/Index', [
-            'executions' => $page->map(fn (Execution $e) => $this->summary($e))->values(),
+            'executions' => $page->map(fn (Execution $e) => self::summary($e))->values(),
             'selected' => $selected !== null ? $this->detail($selected) : null,
             'filters' => (object) array_filter($filters, fn ($v) => $v !== null),
             'workflows' => Workflow::query()->whereNull('archived_at')->orderBy('name')->get(['id', 'name']),
             'agents' => $this->agents(),
             'tenantId' => $this->tenants->tenant()->id,
             'canRerun' => $this->user($request)->canOperate(),
+            'unrun' => $this->unrun(),
         ]);
     }
 
@@ -98,8 +102,33 @@ final class ExecutionController
             ->with('result', ['dry_turn_id' => $dry->id]);
     }
 
+    /**
+     * Mensagens de clientes dos últimos 7 dias que falharam antes de rodar qualquer fluxo
+     * (ex.: nenhum fluxo ativo). Não viram execução, mas precisam aparecer no histórico.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function unrun(): array
+    {
+        $turns = Turn::query()->with('conversation')->where('dry_run', false)->whereNotNull('error')
+            ->where('created_at', '>=', now()->subDays(7))
+            ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('executions')->whereColumn('executions.turn_id', 'turns.id'))
+            ->orderByDesc('created_at')->limit(20)->get();
+        $texts = Message::query()->whereIn('turn_id', $turns->pluck('id'))->where('direction', Message::DIRECTION_IN)
+            ->orderBy('seq')->get()->groupBy('turn_id');
+
+        return array_values($turns->map(fn (Turn $t) => [
+            'id' => $t->id,
+            'conversationId' => $t->conversation_id,
+            'conversationKey' => $t->conversation->conversation_key,
+            'error' => (string) $t->error,
+            'text' => mb_substr(trim((string) ($texts[$t->id] ?? collect())->map(fn (Message $m) => (string) $m->content)->implode(' ')), 0, 140),
+            'at' => $t->created_at->toIso8601String(),
+        ])->all());
+    }
+
     /** @return array<string, mixed> */
-    private function summary(Execution $e): array
+    public static function summary(Execution $e): array
     {
         $version = $e->workflowVersion;
 
@@ -116,12 +145,13 @@ final class ExecutionController
             'costMicros' => $e->cost_micros,
             'durationMs' => $e->duration_ms,
             'error' => $e->error,
-            'preview' => $this->preview($e),
+            'preview' => self::preview($e),
+            'version' => $version?->version,
             'startedAt' => $e->started_at->toIso8601String(),
         ];
     }
 
-    private function preview(Execution $e): ?string
+    private static function preview(Execution $e): ?string
     {
         $messages = (array) ($e->output['mensagens'] ?? []);
         $first = $messages[0] ?? null;
@@ -140,7 +170,7 @@ final class ExecutionController
                 ->map(fn (Message $m) => ['id' => $m->id, 'text' => (string) $m->content, 'at' => $m->received_at->toIso8601String()])->values()
             : collect();
 
-        $summary = $this->summary($e);
+        $summary = self::summary($e);
         $summary['stepCount'] = $summary['steps'];
         unset($summary['steps']);
 

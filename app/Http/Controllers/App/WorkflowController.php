@@ -15,6 +15,7 @@ use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -39,6 +40,9 @@ final class WorkflowController
             ->join('workflow_versions', 'workflow_versions.id', '=', 'executions.workflow_version_id')
             ->selectRaw('workflow_versions.workflow_id as workflow_id, count(*) as total')
             ->groupBy('workflow_versions.workflow_id')->pluck('total', 'workflow_id');
+        $last = Execution::query()->join('workflow_versions', 'workflow_versions.id', '=', 'executions.workflow_version_id')
+            ->selectRaw('workflow_versions.workflow_id as workflow_id, max(executions.started_at) as last_at')
+            ->groupBy('workflow_versions.workflow_id')->pluck('last_at', 'workflow_id');
 
         return Inertia::render('Workflows/Index', [
             'workflows' => $list->map(fn (Workflow $w) => [
@@ -51,6 +55,7 @@ final class WorkflowController
                 'nodes' => count((array) ($w->graph['nodes'] ?? [])),
                 'agents' => count(Graph::fromArray($w->graph)->agentIds()),
                 'runs24h' => (int) ($runs[$w->id] ?? 0),
+                'lastRunAt' => isset($last[$w->id]) ? Carbon::parse((string) $last[$w->id])->toIso8601String() : null,
                 'updatedAt' => $w->updated_at->toIso8601String(),
             ])->values(),
             'canEdit' => $this->user($request)->isAdmin(),
@@ -112,6 +117,10 @@ final class WorkflowController
             'fieldTypes' => Graph::FIELD_TYPES,
             'operators' => Graph::OPERATORS,
             'canEdit' => $this->user($request)->isAdmin(),
+            'executions' => Execution::query()->with(['workflowVersion.workflow', 'conversation'])
+                ->whereIn('workflow_version_id', WorkflowVersion::query()->where('workflow_id', $model->id)->select('id'))
+                ->orderByDesc('started_at')->limit(ExecutionController::PER_WORKFLOW)->get()
+                ->map(fn (Execution $e) => ExecutionController::summary($e))->values(),
         ]);
     }
 

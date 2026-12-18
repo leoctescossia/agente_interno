@@ -14,7 +14,7 @@ import {
     useNodesState,
     useReactFlow,
 } from '@xyflow/react';
-import { AlertTriangle, ArrowLeft, Check, CircleDot, History, Loader2, Plus, Power, Rocket, RotateCcw, Trash2, X } from 'lucide-react';
+import { Activity, AlertTriangle, ArrowLeft, Check, CircleDot, History, Loader2, Plus, Power, Rocket, RotateCcw, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AgentAvatar } from '@/components/AgentAvatar';
 import { Dialog } from '@/components/Dialog';
@@ -24,7 +24,7 @@ import { Switch } from '@/components/Switch';
 import { Badge, Button, Field, IconButton, Input, Segmented, Select, Textarea } from '@/components/ui';
 import { AppLayout } from '@/layouts/AppLayout';
 import { cn } from '@/lib/cn';
-import { dateTime } from '@/lib/format';
+import { dateTime, ms, usd } from '@/lib/format';
 import {
     type AgentRef,
     CONDITION_FIELDS,
@@ -80,7 +80,30 @@ interface Props {
     fieldTypes: string[];
     operators: string[];
     canEdit: boolean;
+    executions: FlowExecution[];
 }
+
+interface FlowExecution {
+    id: string;
+    status: 'running' | 'ok' | 'sem_resposta' | 'falhou' | 'descartada';
+    dryRun: boolean;
+    version: number | null;
+    conversationKey: string | null;
+    agent: string | null;
+    costMicros: number;
+    durationMs: number | null;
+    error: string | null;
+    preview: string | null;
+    startedAt: string;
+}
+
+const RUN_STATUS: Record<FlowExecution['status'], { label: string; tone: 'neutral' | 'success' | 'danger' | 'warning' | 'accent' }> = {
+    running: { label: 'Em execução', tone: 'accent' },
+    ok: { label: 'Respondeu', tone: 'success' },
+    sem_resposta: { label: 'Sem resposta', tone: 'neutral' },
+    falhou: { label: 'Falhou', tone: 'danger' },
+    descartada: { label: 'Descartada', tone: 'warning' },
+};
 
 type SaveState = 'saved' | 'dirty' | 'saving' | 'error';
 
@@ -92,7 +115,7 @@ export default function WorkflowEditor(props: Props) {
     );
 }
 
-function Editor({ workflow, viewing, problems: initialProblems, versions, agents, parameters, fieldTypes, operators, canEdit }: Props) {
+function Editor({ workflow, viewing, problems: initialProblems, versions, agents, parameters, fieldTypes, operators, canEdit, executions }: Props) {
     const { tenant } = usePage().props;
     const base = `/painel/${tenant?.slug}/fluxos`;
     const url = `${base}/${workflow.id}`;
@@ -117,7 +140,7 @@ function Editor({ workflow, viewing, problems: initialProblems, versions, agents
     const [save, setSave] = useState<SaveState>('saved');
     const [draftChanged, setDraftChanged] = useState(workflow.draftChanged);
     const [name, setName] = useState(workflow.name);
-    const [dialog, setDialog] = useState<'publish' | 'versions' | null>(null);
+    const [dialog, setDialog] = useState<'publish' | 'versions' | 'executions' | null>(null);
     const { screenToFlowPosition } = useReactFlow();
     const first = useRef(true);
 
@@ -258,6 +281,9 @@ function Editor({ workflow, viewing, problems: initialProblems, versions, agents
                         </>
                     ) : (
                         <>
+                            <Button variant="ghost" size="sm" onClick={() => setDialog('executions')}>
+                                <Activity className="size-4" /> Execuções{executions.length > 0 ? ` (${executions.length}${executions.length >= 20 ? '+' : ''})` : ''}
+                            </Button>
                             <Button variant="ghost" size="sm" onClick={() => setDialog('versions')}>
                                 <History className="size-4" /> Versões
                             </Button>
@@ -348,6 +374,45 @@ function Editor({ workflow, viewing, problems: initialProblems, versions, agents
                         </li>
                     ))}
                 </ul>
+            </Dialog>
+            <Dialog
+                open={dialog === 'executions'}
+                onOpenChange={(o) => setDialog(o ? 'executions' : null)}
+                title="Execuções deste fluxo"
+                description="As mais recentes, de todas as versões. Abra uma para ver a conversa entre os agentes, o caminho no fluxo, o raciocínio e o resultado."
+            >
+                {executions.length === 0 ? (
+                    <p className="rounded-2xl border border-dashed border-line p-4 text-sm text-muted">
+                        Este fluxo ainda não rodou. Ele roda quando está <b>ativo</b> e chega uma mensagem (do simulador ou de um cliente), ou numa reexecução de teste.
+                        {workflow.active ? null : ' Hoje ele está inativo.'}
+                    </p>
+                ) : null}
+                <ul className="scroll-thin max-h-[60vh] space-y-2 overflow-y-auto">
+                    {executions.map((e) => (
+                        <li key={e.id}>
+                            <Link href={`/painel/${tenant?.slug}/execucoes/${e.id}`} className="block rounded-2xl border border-line p-3 transition hover:bg-surface-2">
+                                <div className="flex items-center gap-2 text-sm">
+                                    <Badge tone={RUN_STATUS[e.status].tone}>{RUN_STATUS[e.status].label}</Badge>
+                                    {e.dryRun ? <Badge>teste</Badge> : null}
+                                    {e.version ? <span className="text-xs text-muted">v{e.version}</span> : null}
+                                    <span className="min-w-0 flex-1 truncate text-xs text-muted">{e.conversationKey ?? ''}</span>
+                                    <span className="text-xs text-faint">{dateTime(e.startedAt)}</span>
+                                </div>
+                                <div className={cn('mt-1 line-clamp-2 text-xs', e.error ? 'text-danger' : 'text-fg')}>{e.error ?? e.preview ?? '—'}</div>
+                                <div className="mt-1 text-[11px] text-faint">
+                                    {e.agent ? `respondeu: ${agents.find((a) => a.key === e.agent)?.name ?? e.agent} · ` : ''}
+                                    {e.durationMs !== null ? `${ms(e.durationMs)} · ` : ''}
+                                    {usd(e.costMicros)}
+                                </div>
+                            </Link>
+                        </li>
+                    ))}
+                </ul>
+                <div className="mt-3 flex justify-end">
+                    <Link href={`/painel/${tenant?.slug}/execucoes?fluxo=${workflow.id}`} className="text-sm text-accent hover:underline">
+                        Ver todas no histórico de execuções
+                    </Link>
+                </div>
             </Dialog>
         </AppLayout>
     );

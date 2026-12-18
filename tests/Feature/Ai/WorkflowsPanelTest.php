@@ -156,3 +156,33 @@ it('execuções de outro tenant não aparecem nem abrem', function () {
     $this->actingAs($stranger)->get("/painel/{$other->slug}/execucoes")->assertInertia(fn (Assert $page) => $page->has('executions', 0));
     $this->actingAs($stranger)->get("/painel/{$other->slug}/execucoes/{$execution->id}")->assertNotFound();
 });
+
+it('o editor e a lista de fluxos mostram as execuções do fluxo; mensagens sem fluxo aparecem no histórico', function () {
+    $this->flow->driver->push(AgentFlow::out(['mensagens' => ['Oi, tudo bem?']]));
+    $turnId = $this->postMessage($this->key, $this->messagePayload(['text' => 'oi']))->json('turn_id');
+    $this->travel(5)->seconds();
+    $this->asTenant($this->tenant, fn () => app(TurnOrchestrator::class)->run($turnId));
+
+    $this->actingAs($this->admin)->get("{$this->base}/fluxos/{$this->flow->workflow->id}")
+        ->assertInertia(fn (Assert $page) => $page->component('Workflows/Editor')
+            ->has('executions', 1)
+            ->where('executions.0.status', 'ok')
+            ->where('executions.0.version', 1)
+            ->where('executions.0.preview', 'Oi, tudo bem?')
+            ->etc());
+    $this->actingAs($this->admin)->get("{$this->base}/fluxos")
+        ->assertInertia(fn (Assert $page) => $page->where('workflows.0.runs24h', 1)->where('workflows.0.lastRunAt', fn ($v) => is_string($v)));
+
+    // Sem fluxo ativo a mensagem falha antes de rodar: não vira execução, mas aparece com o motivo.
+    $this->asTenant($this->tenant, fn () => $this->flow->workflow->forceFill(['active' => false])->save());
+    $second = $this->postMessage($this->key, $this->messagePayload(['text' => 'alguém aí?']))->json('turn_id');
+    $this->travel(5)->seconds();
+    $this->asTenant($this->tenant, fn () => app(TurnOrchestrator::class)->run($second));
+
+    $this->actingAs($this->admin)->get("{$this->base}/execucoes")
+        ->assertInertia(fn (Assert $page) => $page->has('executions', 1)
+            ->has('unrun', 1)
+            ->where('unrun.0.text', 'alguém aí?')
+            ->where('unrun.0.error', fn ($e) => str_contains($e, 'Nenhum fluxo ativo'))
+            ->etc());
+});

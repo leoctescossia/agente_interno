@@ -95,6 +95,7 @@ interface Props {
     agents: AgentRef[];
     tenantId: string;
     canRerun: boolean;
+    unrun: { id: string; conversationId: string; conversationKey: string; error: string; text: string; at: string }[];
 }
 
 const STATUS: Record<Summary['status'], { label: string; tone: 'neutral' | 'success' | 'danger' | 'warning' | 'accent' }> = {
@@ -171,6 +172,7 @@ export default function ExecutionsIndex(props: Props) {
                         </div>
                     </div>
                     <ul className="scroll-thin flex-1 overflow-y-auto px-2 pb-3">
+                        {props.unrun.length > 0 && !filters.status && !filters.agente && !filters.fluxo && filters.teste !== '1' ? <Unrun items={props.unrun} /> : null}
                         {executions.map((e) => (
                             <li key={e.id}>
                                 <Link
@@ -211,6 +213,39 @@ export default function ExecutionsIndex(props: Props) {
                 )}
             </div>
         </AppLayout>
+    );
+}
+
+/** Mensagens que falharam antes de rodar um fluxo (ex.: nenhum fluxo ativo): não viram execução. */
+function Unrun({ items }: { items: Props['unrun'] }) {
+    const { tenant } = usePage().props;
+    const [open, setOpen] = useState(true);
+    return (
+        <li className="mb-2 rounded-2xl border border-danger/30 bg-danger/5 px-3 py-2.5">
+            <button type="button" onClick={() => setOpen(!open)} className="flex w-full items-center gap-1.5 text-left text-xs font-medium text-danger">
+                <AlertTriangle className="size-3.5" />
+                <span className="flex-1">
+                    {items.length} mensage{items.length > 1 ? 'ns' : 'm'} sem fluxo nos últimos 7 dias
+                </span>
+                <ChevronDown className={cn('size-3.5 transition', open && 'rotate-180')} />
+            </button>
+            {open ? (
+                <ul className="mt-2 space-y-2">
+                    {items.map((t) => (
+                        <li key={t.id}>
+                            <Link href={`/painel/${tenant?.slug}/conversas/${t.conversationId}`} className="block rounded-xl px-1 py-1 hover:bg-surface-2">
+                                <div className="flex items-center gap-2 text-[11px] text-faint">
+                                    <span className="min-w-0 flex-1 truncate">{t.conversationKey}</span>
+                                    <span>{dateTime(t.at)}</span>
+                                </div>
+                                {t.text ? <div className="line-clamp-1 text-xs text-muted">“{t.text}”</div> : null}
+                                <div className="line-clamp-2 text-xs text-danger">{t.error}</div>
+                            </Link>
+                        </li>
+                    ))}
+                </ul>
+            ) : null}
+        </li>
     );
 }
 

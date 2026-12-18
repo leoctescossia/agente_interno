@@ -16,6 +16,7 @@ interface WorkflowItem {
     nodes: number;
     agents: number;
     runs24h: number;
+    lastRunAt: string | null;
     updatedAt: string;
 }
 
@@ -63,7 +64,9 @@ export default function WorkflowsIndex({ workflows, canEdit }: { workflows: Work
                             </span>
                         </div>
                         <div className="mt-3 flex justify-between text-[11px] text-faint">
-                            <span>{w.runs24h} execuções em 24 h</span>
+                            <span>
+                                {w.runs24h} execuções em 24 h{w.lastRunAt ? ` · última ${dateTime(w.lastRunAt)}` : ' · nunca rodou'}
+                            </span>
                             <span>editado {dateTime(w.updatedAt)}</span>
                         </div>
                     </Link>
