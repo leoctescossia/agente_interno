@@ -1,9 +1,10 @@
 import { Link, router, useForm, usePage } from '@inertiajs/react';
-import { Archive, BadgeCheck, BookOpen, FilePlus2 } from 'lucide-react';
-import { useState } from 'react';
+import { Archive, BadgeCheck, BookOpen, FilePlus2, FileText, Loader2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { Dialog } from '@/components/Dialog';
 import { Empty, Json } from '@/components/data';
-import { Badge, Button, Field, Input, Textarea } from '@/components/ui';
+import { Switch } from '@/components/Switch';
+import { Badge, Button, Field, Input, Segmented, Select, Textarea } from '@/components/ui';
 import { AppLayout } from '@/layouts/AppLayout';
 import { cn } from '@/lib/cn';
 import { dateTime } from '@/lib/format';
@@ -20,9 +21,22 @@ interface Version {
     error: string | null;
     content: string;
     createdAt: string | null;
+    source: { name: string; mime: string; meta: { paginas?: number; lidas?: number; metodo?: string; modelo?: string | null; mascarar?: boolean; custo_micros?: number } | null } | null;
 }
 
-interface Props {
+interface FileOptions {
+    readerModels: { id: string; label: string }[];
+    readerModelId: string | null;
+    maxFileMb: number;
+    maxFilePages: number;
+}
+
+const METHOD: Record<string, string> = { texto_do_pdf: 'texto do PDF', leitura_por_modelo: 'lido pelo modelo', misto: 'texto do PDF + modelo' };
+
+/** Categorias sugeridas (livres: letras minúsculas, números e _, com subcategoria opcional após ":"). */
+const CATEGORIES = ['faq', 'informativo', 'prompt', 'fatura_energia', 'documento_identidade', 'playbook:objecoes'];
+
+interface Props extends FileOptions {
     documents: { id: string; title: string; category: string; status: string; versions: number; updatedAt: string | null }[];
     selected: { id: string; title: string; category: string; status: string; versions: Version[] } | null;
     maxChars: number;
@@ -33,14 +47,22 @@ const TONE: Record<string, 'success' | 'accent' | 'warning' | 'danger' | 'neutra
     approved: 'success',
     indexed: 'accent',
     indexing: 'warning',
+    extracting: 'warning',
     failed: 'danger',
 };
 
-export default function KnowledgeIndex({ documents, selected, maxChars, canEdit }: Props) {
+export default function KnowledgeIndex({ documents, selected, maxChars, canEdit, ...fileOptions }: Props) {
     const { tenant } = usePage().props;
     const base = `/painel/${tenant?.slug}/conhecimento`;
     const [editor, setEditor] = useState<'new' | 'version' | null>(null);
     const [viewing, setViewing] = useState<Version | null>(null);
+    // Enquanto um arquivo é lido ou uma versão é indexada, atualiza a cada 3 s.
+    const busy = selected?.versions.some((v) => v.status === 'extracting' || v.status === 'indexing') ?? false;
+    useEffect(() => {
+        if (!busy) return;
+        const timer = window.setInterval(() => router.reload({ only: ['selected', 'documents'] }), 3000);
+        return () => window.clearInterval(timer);
+    }, [busy]);
 
     return (
         <AppLayout title="Base de conhecimento">
@@ -121,7 +143,32 @@ export default function KnowledgeIndex({ documents, selected, maxChars, canEdit 
                                                 ) : null}
                                             </div>
                                         </div>
-                                        {v.status === 'indexing' ? <p className="mt-2 text-xs text-warning">Indexando… atualize a página em alguns segundos.</p> : null}
+                                        {v.source ? (
+                                            <p className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-muted">
+                                                <FileText className="size-3.5" />
+                                                {canEdit ? (
+                                                    <a href={`${base}/versoes/${v.id}/arquivo`} target="_blank" rel="noreferrer" className="text-accent hover:underline">
+                                                        {v.source.name}
+                                                    </a>
+                                                ) : (
+                                                    <span>{v.source.name}</span>
+                                                )}
+                                                {v.source.meta?.paginas ? <span>· {v.source.meta.paginas} pág.{v.source.meta.lidas && v.source.meta.lidas < v.source.meta.paginas ? ` (lidas ${v.source.meta.lidas})` : ''}</span> : null}
+                                                {v.source.meta?.metodo ? <span>· {METHOD[v.source.meta.metodo] ?? v.source.meta.metodo}{v.source.meta.modelo ? ` (${v.source.meta.modelo})` : ''}</span> : null}
+                                                {v.source.meta?.mascarar ? <Badge tone="accent">dados pessoais mascarados</Badge> : null}
+                                            </p>
+                                        ) : null}
+                                        {v.status === 'extracting' ? (
+                                            <p className="mt-2 flex items-center gap-1.5 text-xs text-warning">
+                                                <Loader2 className="size-3.5 animate-spin" /> Lendo o arquivo… (PDF escaneado e imagens passam pelo modelo: pode levar alguns minutos)
+                                            </p>
+                                        ) : null}
+                                        {v.status === 'indexing' ? (
+                                            <p className="mt-2 flex items-center gap-1.5 text-xs text-warning">
+                                                <Loader2 className="size-3.5 animate-spin" /> Indexando…
+                                            </p>
+                                        ) : null}
+                                        {v.status === 'indexed' && v.source ? <p className="mt-2 text-xs text-muted">Confira o texto lido em “Conteúdo” antes de aprovar.</p> : null}
                                         {v.error ? <p className="mt-2 text-xs text-danger">{v.error}</p> : null}
                                     </div>
                                 ))}
@@ -139,6 +186,7 @@ export default function KnowledgeIndex({ documents, selected, maxChars, canEdit 
                 onClose={() => setEditor(null)}
                 base={base}
                 maxChars={maxChars}
+                fileOptions={fileOptions}
                 document={editor === 'version' && selected ? { id: selected.id, title: selected.title, category: selected.category, content: selected.versions[0]?.content ?? '' } : null}
             />
             <Dialog open={viewing !== null} onOpenChange={(o) => !o && setViewing(null)} title={viewing ? `v${viewing.version}` : ''} className="max-w-3xl">
@@ -148,38 +196,129 @@ export default function KnowledgeIndex({ documents, selected, maxChars, canEdit 
     );
 }
 
-function DocumentDialog({ open, onClose, base, maxChars, document }: { open: boolean; onClose: () => void; base: string; maxChars: number; document: { id: string; title: string; category: string; content: string } | null }) {
-    const form = useForm({ document_id: document?.id ?? '', title: document?.title ?? '', category: document?.category ?? 'faq', content: document?.content ?? '' });
+function DocumentDialog({
+    open,
+    onClose,
+    base,
+    maxChars,
+    fileOptions,
+    document,
+}: {
+    open: boolean;
+    onClose: () => void;
+    base: string;
+    maxChars: number;
+    fileOptions: FileOptions;
+    document: { id: string; title: string; category: string; content: string } | null;
+}) {
+    const [mode, setMode] = useState<'texto' | 'arquivo'>('texto');
+    const form = useForm<{ document_id: string; title: string; category: string; content: string; file: File | null; reader_model_id: string; mask: boolean }>({
+        document_id: document?.id ?? '',
+        title: document?.title ?? '',
+        category: document?.category ?? 'faq',
+        content: document?.content ?? '',
+        file: null,
+        reader_model_id: fileOptions.readerModelId ?? fileOptions.readerModels[0]?.id ?? '',
+        mask: true,
+    });
+    const isImage = form.data.file !== null && form.data.file.type.startsWith('image/');
     return (
         <Dialog
             open={open}
             onOpenChange={(o) => !o && onClose()}
             title={document ? 'Nova versão' : 'Novo documento'}
-            description="Markdown. O texto é dividido em trechos e indexado (embeddings); aprove depois que a indexação terminar."
+            description="O conteúdo é dividido em trechos e indexado; os agentes consultam depois que você aprovar."
             className="max-w-3xl"
         >
             <form
                 className="space-y-4"
                 onSubmit={(e) => {
                     e.preventDefault();
-                    form.transform((d) => ({ ...d, document_id: d.document_id || null }));
-                    form.post(base, { onSuccess: () => { form.reset(); onClose(); } });
+                    form.transform((d) =>
+                        mode === 'arquivo'
+                            ? { document_id: d.document_id || null, title: d.title, category: d.category, file: d.file, reader_model_id: d.reader_model_id || null, mask: d.mask ? 1 : 0 }
+                            : { document_id: d.document_id || null, title: d.title, category: d.category, content: d.content },
+                    );
+                    form.post(base, {
+                        forceFormData: mode === 'arquivo',
+                        onSuccess: () => {
+                            form.reset();
+                            onClose();
+                        },
+                    });
                 }}
             >
-                <div className="grid gap-4 sm:grid-cols-[1fr_200px]">
+                <Segmented
+                    value={mode}
+                    onChange={setMode}
+                    options={[
+                        { value: 'texto', label: 'Texto' },
+                        { value: 'arquivo', label: 'Arquivo (PDF ou imagem)' },
+                    ]}
+                />
+                <div className="grid gap-4 sm:grid-cols-[1fr_220px]">
                     <Field label="Título" error={form.errors.title}>
                         <Input value={form.data.title} onChange={(e) => form.setData('title', e.target.value)} />
                     </Field>
-                    <Field label="Categoria" error={form.errors.category} hint="ex.: faq, playbook:objecoes">
-                        <Input value={form.data.category} onChange={(e) => form.setData('category', e.target.value)} />
+                    <Field label="Categoria" error={form.errors.category} hint="ex.: informativo, fatura_energia">
+                        <Input list="kb-categories" value={form.data.category} onChange={(e) => form.setData('category', e.target.value)} />
+                        <datalist id="kb-categories">
+                            {CATEGORIES.map((c) => (
+                                <option key={c} value={c} />
+                            ))}
+                        </datalist>
                     </Field>
                 </div>
-                <Field label={`Conteúdo (${form.data.content.length}/${maxChars})`} error={form.errors.content}>
-                    <Textarea rows={16} className="font-mono text-xs" value={form.data.content} onChange={(e) => form.setData('content', e.target.value)} />
-                </Field>
+                {mode === 'texto' ? (
+                    <Field label={`Conteúdo em Markdown (${form.data.content.length}/${maxChars})`} error={form.errors.content}>
+                        <Textarea rows={16} className="font-mono text-xs" value={form.data.content} onChange={(e) => form.setData('content', e.target.value)} />
+                    </Field>
+                ) : (
+                    <div className="space-y-4">
+                        <Field
+                            label="Arquivo"
+                            error={form.errors.file}
+                            hint={`PDF ou imagem (JPG, PNG, WEBP, HEIC), até ${fileOptions.maxFileMb} MB. Do PDF, até ${fileOptions.maxFilePages} páginas.`}
+                        >
+                            <Input
+                                type="file"
+                                accept="application/pdf,image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"
+                                onChange={(e) => {
+                                    const file = e.target.files?.[0] ?? null;
+                                    form.setData((d) => ({ ...d, file, title: d.title || (file ? file.name.replace(/\.[^.]+$/, '') : '') }));
+                                }}
+                            />
+                        </Field>
+                        <Field
+                            label="Modelo que lê imagens"
+                            error={form.errors.reader_model_id}
+                            hint="Usado em imagens, páginas escaneadas e quando os dados pessoais são mascarados. PDF com texto e sem máscara não usa modelo."
+                        >
+                            <Select value={form.data.reader_model_id} onChange={(e) => form.setData('reader_model_id', e.target.value)}>
+                                {fileOptions.readerModels.length === 0 ? <option value="">Nenhum modelo com leitura de imagem habilitado</option> : null}
+                                {fileOptions.readerModels.map((m) => (
+                                    <option key={m.id} value={m.id}>
+                                        {m.label}
+                                    </option>
+                                ))}
+                            </Select>
+                        </Field>
+                        <div className="flex items-start gap-3 rounded-2xl bg-surface-2 p-3">
+                            <Switch checked={form.data.mask} onChange={(v) => form.setData('mask', v)} label="Mascarar dados pessoais" />
+                            <div className="text-sm">
+                                <p className="font-medium">Mascarar dados pessoais</p>
+                                <p className="text-xs text-muted">
+                                    Nomes, CPF, RG, endereço, telefone e números de documento viram marcadores ([NOME], [CPF]…), mantendo o formato e o layout. Recomendado
+                                    para faturas e documentos de identidade de pessoas reais: o que está na base pode ser repetido pelos agentes a qualquer cliente.
+                                </p>
+                            </div>
+                        </div>
+                        {isImage && fileOptions.readerModels.length === 0 ? <p className="text-xs text-danger">Para ler imagens, habilite um modelo com “Imagens” em Provedores e modelos.</p> : null}
+                    </div>
+                )}
                 <div className="flex justify-end">
-                    <Button type="submit" disabled={form.processing}>
-                        Cadastrar e indexar
+                    <Button type="submit" disabled={form.processing || (mode === 'arquivo' && !form.data.file)}>
+                        {mode === 'arquivo' ? 'Enviar, ler e indexar' : 'Cadastrar e indexar'}
                     </Button>
                 </div>
             </form>

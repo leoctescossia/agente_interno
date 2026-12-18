@@ -173,6 +173,12 @@ return [
         'chunk_chars' => 1800,   // ~450 tokens
         'overlap_chars' => 250,
         'max_document_chars' => 400_000,
+        // Arquivos (PDF e imagens) anexados à base (D-128): lidos por um modelo com visão do painel.
+        'max_file_bytes' => 25 * 1024 * 1024,
+        'max_file_pages' => 40,
+        'pages_per_call' => 4,
+        'read_dpi' => 150,
+        'min_text_chars_per_page' => 120, // abaixo disso, a página é lida como imagem (escaneada)
     ],
 
     // Parâmetros de um turno (docs/AGENTES.md): padrões do núcleo; o fluxo publicado pode sobrescrever.

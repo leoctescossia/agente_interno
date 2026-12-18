@@ -2,12 +2,15 @@
 
 namespace App\Domain\Llm\Providers;
 
+use App\Domain\Ai\Providers\Models\ProviderConnection;
+use App\Domain\Ai\Providers\ProviderType;
 use App\Domain\Llm\Contracts\LlmProvider;
 use App\Domain\Llm\EmbeddingResponse;
 use App\Domain\Llm\LlmException;
 use App\Domain\Llm\LlmRequest;
 use App\Domain\Llm\LlmResponse;
 use App\Domain\Llm\ModelCapabilities;
+use App\Domain\Tenancy\TenantContext;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Client\Response;
@@ -20,12 +23,35 @@ use Illuminate\Support\Facades\Log;
  */
 final class OpenAiProvider implements LlmProvider
 {
-    public function generate(LlmRequest $request, string $model): LlmResponse
+    /**
+     * Chave do .env (OPENAI_API_KEY); sem ela, a da conexão OpenAI cadastrada no painel pelo tenant
+     * atual (a mesma usada pelos agentes). Vale para mídia e base de conhecimento.
+     *
+     * @return array{0: string, 1: string}
+     *
+     * @throws LlmException
+     */
+    public static function credentials(): array
     {
         $apiKey = config('ane.llm.openai.api_key');
-        if (! is_string($apiKey) || $apiKey === '') {
-            throw new LlmException('OPENAI_API_KEY não configurada.', retryable: false);
+        if (is_string($apiKey) && $apiKey !== '') {
+            return [$apiKey, (string) config('ane.llm.openai.base_url')];
         }
+        $tenants = app(TenantContext::class);
+        $connection = $tenants->current() !== null
+            ? ProviderConnection::query()->where('type', ProviderType::OpenAi)->whereNotNull('api_key')->orderBy('created_at')->get()
+                ->first(fn (ProviderConnection $c) => is_string($c->api_key) && $c->api_key !== '')
+            : null;
+        if ($connection === null) {
+            throw new LlmException('Sem chave da OpenAI: cadastre uma conexão OpenAI em Provedores e modelos ou defina OPENAI_API_KEY.', retryable: false);
+        }
+
+        return [(string) $connection->api_key, filled($connection->base_url) ? rtrim((string) $connection->base_url, '/') : (string) config('ane.llm.openai.base_url')];
+    }
+
+    public function generate(LlmRequest $request, string $model): LlmResponse
+    {
+        [$apiKey, $baseUrl] = self::credentials();
 
         $payload = $this->payload($request, $model, ModelCapabilities::for($model));
         $attempt = 0;
@@ -34,7 +60,7 @@ final class OpenAiProvider implements LlmProvider
             $attempt++;
             try {
                 $response = Http::withToken($apiKey)
-                    ->baseUrl((string) config('ane.llm.openai.base_url'))
+                    ->baseUrl($baseUrl)
                     ->timeout((int) config('ane.llm.openai.timeout_s'))
                     ->connectTimeout((int) config('ane.llm.openai.connect_timeout_s'))
                     ->acceptJson()
@@ -67,14 +93,11 @@ final class OpenAiProvider implements LlmProvider
 
     public function embed(array $texts, string $model, int $dimensions): EmbeddingResponse
     {
-        $apiKey = config('ane.llm.openai.api_key');
-        if (! is_string($apiKey) || $apiKey === '') {
-            throw new LlmException('OPENAI_API_KEY não configurada.', retryable: false);
-        }
+        [$apiKey, $baseUrl] = self::credentials();
 
         try {
             $response = Http::withToken($apiKey)
-                ->baseUrl((string) config('ane.llm.openai.base_url'))
+                ->baseUrl($baseUrl)
                 ->timeout((int) config('ane.llm.openai.timeout_s'))
                 ->connectTimeout((int) config('ane.llm.openai.connect_timeout_s'))
                 ->retry((int) config('ane.llm.openai.max_retries') + 1, 500, fn ($e) => $e instanceof ConnectionException

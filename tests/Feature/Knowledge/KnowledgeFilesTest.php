@@ -1,0 +1,113 @@
+<?php
+
+use App\Domain\Ai\Providers\DriverRegistry;
+use App\Domain\Ai\Providers\Models\ProviderConnection;
+use App\Domain\Ai\Providers\Models\ProviderModel;
+use App\Domain\Ai\Providers\ProviderType;
+use App\Domain\Knowledge\KnowledgeFileReader;
+use App\Domain\Knowledge\Models\KnowledgeDocumentVersion;
+use App\Domain\Llm\LlmException;
+use App\Domain\Llm\Providers\OpenAiProvider;
+use App\Domain\Panel\Role;
+use App\Domain\Tenancy\TenantContext;
+use App\Jobs\IndexKnowledgeVersionJob;
+use App\Jobs\ReadKnowledgeFileJob;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Storage;
+use Tests\Support\FakeChatDriver;
+use Tests\Support\Panel;
+use Tests\Support\SyntheticMedia;
+
+beforeEach(function () {
+    $this->withoutVite();
+    config(['ane.panel.require_mfa' => false]);
+    Storage::fake((string) config('ane.media.disk'));
+    ['tenant' => $this->tenant] = $this->makeClient();
+    app(TenantContext::class)->set($this->tenant);
+    $this->driver = new FakeChatDriver;
+    app(DriverRegistry::class)->fake(ProviderType::Anthropic, $this->driver);
+    $conn = ProviderConnection::create(['name' => 'Anthropic', 'type' => ProviderType::Anthropic, 'api_key' => 'sk-x']);
+    $this->vision = ProviderModel::create(['connection_id' => $conn->id, 'model' => 'claude-v', 'label' => 'Claude V', 'enabled' => true, 'capabilities' => ['vision' => true]]);
+    $this->admin = Panel::user(Role::Admin, tenant: $this->tenant);
+    $this->base = '/painel/'.$this->tenant->slug.'/conhecimento';
+    $this->read = function () {
+        foreach (Queue::pushed(ReadKnowledgeFileJob::class) as $job) {
+            app()->call([$job, 'handle']);
+        }
+    };
+});
+
+it('PDF com texto, sem máscara: usa a camada de texto, sem modelo, e segue para a indexação', function () {
+    $pdf = UploadedFile::fake()->createWithContent('informativo.pdf', SyntheticMedia::textPdf([
+        ['INFORMATIVO DE ADESAO', 'A adesao pode ser feita com conta de energia em nome de terceiro', 'desde que haja autorizacao assinada pelo titular da conta.',
+            'Envie a autorizacao junto com a fatura mais recente.', 'Documentos aceitos: RG, CNH ou passaporte dentro da validade.'],
+        ['PRAZOS', 'A instalacao leva ate 30 dias apos a aprovacao do cadastro', 'pela distribuidora local de energia eletrica da sua regiao.',
+            'O cliente recebe a confirmacao por mensagem no WhatsApp.', 'Duvidas sobre prazos devem ser tratadas pelo atendimento.'],
+    ]));
+    $this->actingAs($this->admin)->post($this->base, ['title' => 'Informativo', 'category' => 'informativo', 'file' => $pdf, 'mask' => 0])->assertSessionHas('status');
+    $version = KnowledgeDocumentVersion::query()->sole();
+    expect($version->status)->toBe(KnowledgeDocumentVersion::EXTRACTING)->and($version->source_name)->toBe('informativo.pdf');
+
+    ($this->read)();
+    $version->refresh();
+    expect($version->error)->toBeNull();
+    expect($version->status)->toBe(KnowledgeDocumentVersion::INDEXING)
+        ->and($version->error)->toBeNull()
+        ->and($version->content)->toContain('<!-- página 1 -->')->toContain('autorizacao assinada')->toContain('ate 30 dias')
+        ->and($version->source_meta['metodo'])->toBe(KnowledgeFileReader::METHOD_TEXT)
+        ->and($version->source_meta['paginas'])->toBe(2)
+        ->and($this->driver->requests)->toBe([]);
+    Queue::assertPushed(IndexKnowledgeVersionJob::class);
+
+    // O arquivo original fica disponível para admin (e auditado); operador não vê.
+    $this->actingAs($this->admin)->get("{$this->base}/versoes/{$version->id}/arquivo")->assertOk()->assertHeader('Content-Type', 'application/pdf');
+    $this->actingAs(Panel::user(Role::Operador, tenant: $this->tenant))->get("{$this->base}/versoes/{$version->id}/arquivo")->assertForbidden();
+});
+
+it('imagem com máscara: o modelo com visão transcreve trocando dados pessoais por marcadores', function () {
+    $this->driver->push(FakeChatDriver::text("## Como é este documento\nCarteira de identidade.\n\n- Nome: [NOME]\n- CPF: [CPF]"));
+    $image = UploadedFile::fake()->createWithContent('rg.png', SyntheticMedia::png(SyntheticMedia::card()));
+    $this->actingAs($this->admin)->post($this->base, ['title' => 'Modelo de RG', 'category' => 'documento_identidade', 'file' => $image,
+        'reader_model_id' => $this->vision->id, 'mask' => 1])->assertSessionHas('status');
+
+    ($this->read)();
+    $version = KnowledgeDocumentVersion::query()->sole();
+    $sent = $this->driver->requests[0]['request'];
+    expect($version->status)->toBe(KnowledgeDocumentVersion::INDEXING)
+        ->and($version->content)->toContain('[CPF]')
+        ->and($version->source_mime)->toBe('image/jpeg')
+        ->and($version->source_meta)->toMatchArray(['metodo' => KnowledgeFileReader::METHOD_MODEL, 'mascarar' => true, 'modelo' => 'Claude V'])
+        ->and($sent->system)->toContain('DADOS PESSOAIS')
+        ->and($sent->messages[0]->images)->toHaveCount(1)
+        ->and($this->tenant->fresh()->setting('conhecimento.modelo_leitura'))->toBe($this->vision->id);
+});
+
+it('recusa imagem sem modelo de leitura e arquivo que não é PDF nem imagem', function () {
+    $image = UploadedFile::fake()->createWithContent('rg.jpg', SyntheticMedia::jpeg(SyntheticMedia::card()));
+    $this->actingAs($this->admin)->post($this->base, ['title' => 'RG', 'category' => 'documento_identidade', 'file' => $image])->assertSessionHas('error');
+    $this->actingAs($this->admin)->post($this->base, ['title' => 'X', 'category' => 'faq', 'file' => UploadedFile::fake()->createWithContent('a.txt', 'oi')])
+        ->assertSessionHas('error');
+    expect(KnowledgeDocumentVersion::query()->count())->toBe(0);
+});
+
+it('falha do modelo na leitura marca a versão como falha', function () {
+    $this->driver->push(new LlmException('modelo fora do ar', retryable: false));
+    $image = UploadedFile::fake()->createWithContent('fatura.jpg', SyntheticMedia::jpeg(SyntheticMedia::card()));
+    $this->actingAs($this->admin)->post($this->base, ['title' => 'Fatura', 'category' => 'fatura_energia', 'file' => $image, 'reader_model_id' => $this->vision->id]);
+    ($this->read)();
+
+    $version = KnowledgeDocumentVersion::query()->sole();
+    expect($version->status)->toBe(KnowledgeDocumentVersion::FAILED)->and($version->error)->toContain('modelo fora do ar');
+});
+
+it('sem OPENAI_API_KEY no .env, mídia e base usam a chave da conexão OpenAI do painel', function () {
+    config(['ane.llm.openai.api_key' => null]);
+    expect(fn () => OpenAiProvider::credentials())->toThrow(LlmException::class, 'Sem chave da OpenAI');
+
+    ProviderConnection::create(['name' => 'ChatGPT', 'type' => ProviderType::OpenAi, 'api_key' => 'sk-do-painel']);
+    expect(OpenAiProvider::credentials())->toBe(['sk-do-painel', (string) config('ane.llm.openai.base_url')]);
+
+    config(['ane.llm.openai.api_key' => 'sk-do-env']);
+    expect(OpenAiProvider::credentials()[0])->toBe('sk-do-env');
+});

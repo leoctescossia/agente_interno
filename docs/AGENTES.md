@@ -296,3 +296,17 @@ Pedido do usuário: uma opção nas configurações para as conversas da aba Con
 - **Correção:** com permissão de falar com o cliente, a correção entra na própria conversa de teste, logo após a resposta revisada. Se a pessoa já mandou outra mensagem, fica como "atrasada", igual num atendimento real.
 - **Retornos são reais:** as broncas e sugestões valem para o agente também nos atendimentos de clientes. A aba Conversa passou a pôr as orientações ativas da supervisão no prompt, como o atendimento real.
 - **Na tela:** a revisão aparece embaixo da resposta, e a tela consulta a cada 3 s até ela chegar (no máximo 3 min). Na tela de Supervisão, ela tem o link "conversa de teste". No relatório do gerente, vem marcada como "(conversa de teste)".
+
+### D-128 — Arquivos na base de conhecimento (18/12/2026)
+
+Pedido do usuário: anexar PDFs e imagens à base (informativos, prompts, faturas de energia e documentos de identificação) para os agentes usarem como referência.
+
+- **Cadastro:** o diálogo de documento tem as opções "Texto" e "Arquivo (PDF ou imagem)". O arquivo cria uma versão em `extracting`, guardada no disco de mídia em `{tenant}/conhecimento/{documento}/`. Imagens são guardadas em JPEG, sem EXIF nem GPS.
+- **Leitura** (`KnowledgeFileReader`, `ReadKnowledgeFileJob` na fila `long`):
+  - Página de PDF com texto (a partir de 120 caracteres) usa a camada de texto, sem custo.
+  - Página escaneada e imagem vão para um **modelo com visão do painel** (o último usado fica lembrado em `conhecimento.modelo_leitura`), de 4 em 4 páginas, até 40 páginas.
+  - O modelo transcreve em Markdown. Em faturas, contas e documentos, começa por "Como é este documento" (layout e onde fica cada campo).
+  - O texto lido vira o conteúdo da versão, que segue para a indexação.
+- **Mascarar dados pessoais** (ligado por padrão no diálogo): tudo passa pelo modelo, e nome, CPF, RG, endereço, telefone e números de documento viram marcadores ([NOME], [CPF]…), mantendo formato e layout. O que está na base pode ser repetido pelos agentes a qualquer cliente.
+- **Revisão humana mantida:** a versão só é consultada depois de aprovada. A tela pede para conferir o texto lido em "Conteúdo" antes de aprovar e atualiza sozinha durante a leitura e a indexação. O arquivo original abre só para admin, e cada abertura vai para a auditoria.
+- **Chave da OpenAI:** sem `OPENAI_API_KEY` no `.env`, os embeddings da base e a análise de mídia (`OpenAiProvider`) usam a chave da conexão OpenAI do painel do tenant. Antes disso, a base não indexava nada neste ambiente.

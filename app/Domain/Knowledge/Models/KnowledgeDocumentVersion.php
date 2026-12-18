@@ -21,11 +21,19 @@ use Illuminate\Support\Carbon;
  * @property int $chunk_count
  * @property string|null $error
  * @property Carbon|null $approved_at
+ * @property string|null $source_name arquivo de origem (D-128)
+ * @property string|null $source_mime
+ * @property string|null $source_disk
+ * @property string|null $source_path
+ * @property array<string, mixed>|null $source_meta
  * @property-read KnowledgeDocument $document
  */
 class KnowledgeDocumentVersion extends DomainModel
 {
     use BelongsToTenant;
+
+    /** Arquivo anexado sendo lido (texto do PDF ou leitura por modelo com visão) antes de indexar. */
+    public const EXTRACTING = 'extracting';
 
     public const INDEXING = 'indexing';
 
@@ -38,11 +46,11 @@ class KnowledgeDocumentVersion extends DomainModel
     public const FAILED = 'failed';
 
     protected $fillable = ['tenant_id', 'document_id', 'version', 'content', 'content_sha256', 'status', 'embedding_model', 'chunk_count',
-        'error', 'created_by', 'approved_by', 'indexed_at', 'approved_at', 'retired_at'];
+        'error', 'created_by', 'approved_by', 'indexed_at', 'approved_at', 'retired_at', 'source_name', 'source_mime', 'source_disk', 'source_path', 'source_meta'];
 
     protected function casts(): array
     {
-        return ['version' => 'integer', 'chunk_count' => 'integer', 'indexed_at' => 'datetime', 'approved_at' => 'datetime', 'retired_at' => 'datetime'];
+        return ['version' => 'integer', 'chunk_count' => 'integer', 'indexed_at' => 'datetime', 'approved_at' => 'datetime', 'retired_at' => 'datetime', 'source_meta' => 'array'];
     }
 
     /** @return BelongsTo<KnowledgeDocument, $this> */

@@ -107,6 +107,7 @@ Testes HTTP com asserções do Inertia (`assertInertia`) em `/painel/{slug}`; `t
 | Assistente do painel: edita rascunho, confirmação publica, evento volta ao modelo, fluxo novo e ativação, erros de ferramenta e do modelo, só admin, conversas por pessoa | `Ai/AssistantTest` |
 | Anexos na conversa de teste: imagem e PDF viram imagem para modelo com visão, texto do PDF junto, miniatura, recusa de outro formato, apagar limpa os arquivos, modelo sem visão recebe só a etiqueta | `Ai/AgentsPanelTest` |
 | Supervisão nas conversas de teste (modo local): desligada por padrão, liga nas Configurações, revisão sem amostragem, retorno ao agente, correção na conversa ou atrasada, orientação no prompt do teste, bloqueada fora do modo local | `Ai/TestChatSupervisionTest` |
+| Arquivos na base: PDF com texto sem modelo, imagem lida por modelo com visão e máscara de dados pessoais, recusas, falha do modelo, arquivo original só para admin, chave da OpenAI do painel como alternativa ao .env | `Knowledge/KnowledgeFilesTest` |
 | `ane:check-production` (falhas, configuração completa, disco que devolve conteúdo diferente, tempo real, tenant pronto para responder) | `CheckProductionTest` |
 | Cabeçalhos de segurança, acesso ao Horizon, proxies confiáveis | `HardeningTest` |
 

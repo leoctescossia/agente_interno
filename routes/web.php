@@ -103,6 +103,7 @@ Route::middleware(HandleInertiaRequests::class)->group(function (): void {
             Route::post('/conhecimento', [KnowledgeController::class, 'store'])->name('panel.knowledge.store');
             Route::post('/conhecimento/versoes/{version}/aprovar', [KnowledgeController::class, 'approve'])->name('panel.knowledge.approve');
             Route::post('/conhecimento/versoes/{version}/aposentar', [KnowledgeController::class, 'retire'])->name('panel.knowledge.retire');
+            Route::get('/conhecimento/versoes/{version}/arquivo', [KnowledgeController::class, 'file'])->name('panel.knowledge.file');
 
             Route::get('/simulador', [SimulatorController::class, 'show'])->name('panel.simulator');
             Route::post('/simulador', [SimulatorController::class, 'send'])->middleware('throttle:60,1')->name('panel.simulator.send');
