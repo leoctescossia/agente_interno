@@ -234,3 +234,10 @@ it('Anthropic: erro da API vira LlmException com status', function () {
     expect(fn () => $driver->chat(connection(ProviderType::Anthropic), 'claude-opus-5-5', new ChatRequest('s', [ChatMessage::user('oi')]), new Capabilities))
         ->toThrow(fn (LlmException $e) => expect($e->httpStatus)->toBe(401)->and($e->retryable)->toBeFalse()->and($e->getMessage())->toContain('invalid x-api-key'));
 });
+
+it('OpenAI: chave de cache longa (mídia, rascunho) vai com no máximo 64 caracteres', function () {
+    $key = 'agente:rascunho-01a28464-63b9-78e1-925c-1b11d371f24b:xxxxxxxxxxxxxxxx';
+    $payload = (new OpenAiDriver)->payload('gpt-6', new ChatRequest('s', [ChatMessage::user('oi')], cacheKey: $key), new Capabilities(tools: true));
+
+    expect(strlen($payload['prompt_cache_key']))->toBe(64)->and($payload['prompt_cache_key'])->toStartWith('agente:rascunho-');
+});

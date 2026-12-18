@@ -13,6 +13,7 @@ use App\Domain\Ai\Providers\Contracts\ChatDriver;
 use App\Domain\Ai\Providers\ModelInfo;
 use App\Domain\Ai\Providers\Models\ProviderConnection;
 use App\Domain\Llm\LlmException;
+use App\Domain\Llm\PromptCacheKey;
 use Closure;
 
 /**
@@ -156,7 +157,7 @@ final class OpenAiDriver implements ChatDriver
             $payload['include'] = ['reasoning.encrypted_content'];
         }
         if ($request->cacheKey !== null) {
-            $payload['prompt_cache_key'] = $request->cacheKey;
+            $payload['prompt_cache_key'] = PromptCacheKey::fit($request->cacheKey);
         }
 
         return $payload;

@@ -2,6 +2,7 @@
 
 use App\Domain\Llm\LlmException;
 use App\Domain\Llm\LlmRequest;
+use App\Domain\Llm\PromptCacheKey;
 use App\Domain\Llm\Providers\OpenAiProvider;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
@@ -107,4 +108,20 @@ it('gera embeddings em lote na ordem dos textos e confere a dimensão', function
     expect($response->vectors)->toBe([[1.0, 0.0], [0.0, 1.0]])->and($response->inputTokens)->toBe(12);
 
     expect(fn () => (new OpenAiProvider)->embed(['a', 'b'], 'text-embedding-3-small', 3))->toThrow(LlmException::class, 'dimensão');
+});
+
+it('chave de cache maior que 64 caracteres vai encurtada e estável (a OpenAI recusa com 400)', function () {
+    $long = 'midia.classificacao:01a28a72-5ce7-7cb0-b13e-a3e76c056674:0123456789abcdef';
+    expect(strlen($long))->toBeGreaterThan(64)
+        ->and(strlen(PromptCacheKey::fit($long)))->toBe(64)
+        ->and(PromptCacheKey::fit($long))->toBe(PromptCacheKey::fit($long))
+        ->and(PromptCacheKey::fit($long))->toStartWith('midia.classificacao:')
+        ->and(PromptCacheKey::fit($long))->not->toBe(PromptCacheKey::fit($long.'x'))
+        ->and(PromptCacheKey::fit('curta'))->toBe('curta');
+
+    Http::fake(['api.openai.com/*' => ($this->ok)()]);
+    $request = new LlmRequest('interpreter', 'interpretacao', [['role' => 'user', 'text' => 'dados']],
+        ['type' => 'object', 'additionalProperties' => false, 'required' => ['ok'], 'properties' => ['ok' => ['type' => 'boolean']]], 'teste', [], $long);
+    (new OpenAiProvider)->generate($request, 'gpt-6.1-terra');
+    Http::assertSent(fn (Request $r) => strlen($r->data()['prompt_cache_key']) === 64);
 });

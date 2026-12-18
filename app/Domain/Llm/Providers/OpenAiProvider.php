@@ -10,6 +10,7 @@ use App\Domain\Llm\LlmException;
 use App\Domain\Llm\LlmRequest;
 use App\Domain\Llm\LlmResponse;
 use App\Domain\Llm\ModelCapabilities;
+use App\Domain\Llm\PromptCacheKey;
 use App\Domain\Tenancy\TenantContext;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
@@ -168,7 +169,7 @@ final class OpenAiProvider implements LlmProvider
             $caps->reasoningEffort ? $payload['reasoning'] = ['effort' => $slot['reasoning_effort']] : $dropped[] = 'reasoning_effort';
         }
         if ($request->cacheKey !== null) {
-            $caps->promptCacheKey ? $payload['prompt_cache_key'] = $request->cacheKey : $dropped[] = 'prompt_cache_key';
+            $caps->promptCacheKey ? $payload['prompt_cache_key'] = PromptCacheKey::fit($request->cacheKey) : $dropped[] = 'prompt_cache_key';
         }
         if ($dropped !== []) {
             Log::debug('llm.parametros_removidos', ['modelo' => $model, 'parametros' => $dropped]);

@@ -360,3 +360,7 @@ Enquanto a resposta é gerada, o botão de enviar vira ■ parar, como no ChatGP
   - Turno rodando: `TurnCancellation` (cache, 15 min) é conferido em `RunState::checkGuards` antes de cada passo e de novo depois do último modelo. A chamada ao modelo já em andamento termina, mas nada mais roda e nada é entregue.
   - A execução fica `descartada`. A parada nunca segue pela saída de erro do nó.
 - **Direto com o agente:** o navegador cancela a espera e chama `POST /agentes/{agent}/testar/parar` com o `request_id`. O servidor guarda só a mensagem da pessoa, sem a resposta.
+
+### D-135 — Chave de cache da OpenAI com no máximo 64 caracteres (18/12/2026)
+
+Problema real: uma fatura em PDF enviada pela conversa de teste falhou na leitura. A OpenAI respondeu 400: *"Invalid 'prompt_cache_key': string too long… maximum length 64"*, porque as chaves de mídia (`midia.classificacao:{id}:{hash}`) passavam do limite. `PromptCacheKey::fit()` mantém chaves de até 64 caracteres; as maiores viram prefixo legível + hash, com exatamente 64 e estáveis, então o cache continua valendo. A regra vale nos dois caminhos da OpenAI: `OpenAiProvider` (mídia) e `OpenAiDriver` (agentes).
