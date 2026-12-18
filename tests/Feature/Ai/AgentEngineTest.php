@@ -337,8 +337,76 @@ it('nó Mídia aplica aos dados os campos lidos do documento, com fonte document
     // Na seção de arquivos os agentes recebem só o resumo (o que foi lido); o valor chega como dado do cliente, com a fonte.
     $input = $flow->driver->requests[0]['request']->messages[0]->text;
     $files = explode('# Conversa até agora', explode('# Arquivos recebidos neste turno', $input)[1])[0];
-    expect($files)->toContain('campos_lidos')->not->toContain('ANA LIMA')->not->toContain('529')
+    expect($files)->toContain('campos_lidos')->toContain('validacoes')->not->toContain('ANA LIMA')->not->toContain('529')
         ->and($input)->toContain('ANA LIMA [documento]');
+});
+
+it('fatura em PDF aplica campos numéricos e data ao contexto com fonte documento e resume por arquivo', function () {
+    $ref = now()->format('m/Y');
+    $due = now()->addDays(5)->format('d/m/Y');
+    $dueIso = now()->addDays(5)->toDateString();
+
+    $flow = ($this->flow)(function (array $graph) {
+        $graph['fields'][] = ['key' => 'titular_nome', 'label' => 'Titular da conta', 'type' => 'texto', 'pii' => true];
+        $graph['fields'][] = ['key' => 'unidade_consumidora', 'label' => 'Unidade consumidora', 'type' => 'texto'];
+        $graph['fields'][] = ['key' => 'grupo_subgrupo', 'label' => 'Grupo/subgrupo', 'type' => 'texto'];
+        $graph['fields'][] = ['key' => 'mes_referencia', 'label' => 'Mês de referência', 'type' => 'texto'];
+        $graph['fields'][] = ['key' => 'vencimento', 'label' => 'Vencimento', 'type' => 'data'];
+        $graph['fields'][] = ['key' => 'valor_total', 'label' => 'Valor total', 'type' => 'numero'];
+        $graph['params'] = ['fatura.idade_max_meses' => 3];
+        $graph['nodes'][] = ['id' => 'midia', 'type' => 'midia', 'position' => ['x' => 0, 'y' => 0], 'data' => [
+            'documentos' => ['fatura_energia' => ['campos_obrigatorios' => ['titular_nome', 'unidade_consumidora', 'grupo_subgrupo', 'mes_referencia', 'vencimento', 'valor_total']]],
+        ]];
+        $graph['nodes'][0]['data']['retomar_responsavel'] = false;
+        foreach ($graph['edges'] as &$edge) {
+            if ($edge['id'] === 'e_start') {
+                $edge['target'] = 'midia';
+            }
+        }
+        $graph['edges'][] = ['id' => 'm', 'source' => 'midia', 'target' => 'a_recepcao', 'type' => 'fluxo'];
+
+        return $graph;
+    });
+    $flow->driver->push(AgentFlow::out(['mensagens' => ['Recebi sua fatura!']]));
+
+    $media = new MediaScenario($this, $this->tenant, $this->key);
+    $pdf = S::textPdf([
+        ['CONTA DE ENERGIA - DISTRIBUIDORA FICTICIA', 'Titular: MARIA DE TESTE', 'Unidade consumidora: 123456789', 'Grupo: B - B1'],
+        ['Referencia: '.$ref, 'Vencimento: '.$due, 'Valor total: 556,40', 'Consumo: 522 kWh'],
+    ]);
+    $this->llm->push('midia.classificacao', Fake::classification('fatura_energia', 0.9))
+        ->push('midia.classificacao', Fake::classification('fatura_energia', 0.9));
+    $this->llm->push('midia.extracao', Fake::extraction([
+        'titular_nome' => ['MARIA DE TESTE', 0.95],
+        'unidade_consumidora' => ['123456789', 0.95],
+        'grupo_subgrupo' => ['B - B1', 0.95],
+        'mes_referencia' => [$ref, 0.95],
+        'vencimento' => [$due, 0.95],
+        'valor_total' => ['556,40', 0.95],
+        'consumo_kwh' => ['522', 0.95],
+    ]));
+    [$message, $attachment] = $media->upload($pdf, 'conta.pdf', 'document');
+    $media->analyze($attachment);
+    $id = $message['turn_id'];
+    $this->travel(5)->seconds();
+    ($this->as)(fn () => app(TurnOrchestrator::class)->run($id));
+
+    $state = ($this->state)();
+    expect($state->field('titular_nome')->valor)->toBe('MARIA DE TESTE')
+        ->and($state->field('titular_nome')->fonte->value)->toBe('documento')
+        ->and($state->field('valor_total')->valor)->toBe(556.4)
+        ->and($state->field('consumo_kwh')->valor)->toBe(522)
+        ->and($state->field('vencimento')->valor)->toBe($dueIso);
+
+    $input = $flow->driver->requests[0]['request']->messages[0]->text;
+    expect($input)->toContain('# Dados do cliente')
+        ->toContain('MARIA DE TESTE [documento]')
+        ->toContain('556.4 [documento]')
+        ->toContain($dueIso.' [documento]');
+    $files = explode('# Conversa até agora', explode('# Arquivos recebidos neste turno', $input)[1])[0];
+    expect(substr_count($files, '"situacao"'))->toBe(1) // página 2 do PDF não vira outro arquivo
+        ->and($files)->toContain('"validacoes"')->toContain('"valida":true')->toContain('"idade_fatura"')
+        ->and($files)->not->toContain('MARIA DE TESTE')->not->toContain('556');
 });
 
 it('falha técnica na leitura do arquivo chega ao agente como erro do sistema, não como arquivo ruim', function () {
@@ -425,5 +493,60 @@ it('não publica grafo com problemas e marca prompts desatualizados quando a viz
         $version = $service->publish($flow->workflow, 'teste');
         expect($version->version)->toBe(2)
             ->and(Agent::query()->where('prompt_outdated', true)->count())->toBe(2);
+    });
+});
+
+it('impedimento de baixa renda lido da fatura prevalece sobre a negativa do cliente e encerra sem oferta', function () {
+    $flow = ($this->flow)(function (array $graph) {
+        $graph['fields'][] = ['key' => 'baixa_renda', 'label' => 'Baixa renda', 'type' => 'texto'];
+        $graph['fields'][] = ['key' => 'titular_nome', 'label' => 'Titular', 'type' => 'texto', 'pii' => true];
+        $graph['nodes'][] = ['id' => 'midia', 'type' => 'midia', 'position' => ['x' => 0, 'y' => 0], 'data' => [
+            'mapa' => ['baixa_renda' => 'baixa_renda', 'titular_nome' => 'titular_nome'],
+            'documentos' => ['fatura_energia' => ['campos_obrigatorios' => ['titular_nome']]],
+        ]];
+        $graph['nodes'][0]['data']['retomar_responsavel'] = false;
+        foreach ($graph['edges'] as &$edge) {
+            if ($edge['id'] === 'e_start') {
+                $edge['target'] = 'midia';
+            }
+        }
+        $graph['edges'][] = ['id' => 'm', 'source' => 'midia', 'target' => 'a_recepcao', 'type' => 'fluxo'];
+
+        return $graph;
+    });
+    // O modelo até tenta seguir/oferecer e confirmar a negativa do cliente; a guarda do backend impede.
+    $flow->driver->push(AgentFlow::out([
+        'acao' => 'transferir', 'transferir_para' => 'especialista',
+        'mensagens' => ['Tem o benefício de Desconto Social ativo. Isso tudo certo?'],
+        'dados' => [AgentFlow::field('baixa_renda', 'Não recebo baixa renda')],
+    ]));
+
+    $this->llm->push('midia.classificacao', Fake::classification('fatura_energia', 0.95));
+    $this->llm->push('midia.extracao', Fake::extraction([
+        'titular_nome' => ['LEO DA SILVA', 0.95],
+        'baixa_renda' => ['Desconto Social', 0.93],
+    ]));
+    $media = new MediaScenario($this, $this->tenant, $this->key);
+    [$message, $attachment] = $media->upload(S::jpeg(S::card(['CONTA DE LUZ'])), text: 'não recebo baixa renda, pode seguir com a oferta');
+    $media->analyze($attachment);
+    $id = $message['turn_id'];
+    $this->travel(5)->seconds();
+    ($this->as)(fn () => app(TurnOrchestrator::class)->run($id));
+
+    $state = ($this->state)();
+    expect($state->field('baixa_renda')->valor)->toBe('Desconto Social')
+        ->and($state->field('baixa_renda')->fonte->value)->toBe('documento')
+        ->and(($this->as)(fn () => Conversation::query()->sole()->status))->toBe(ConversationStatus::Encerrada)
+        ->and(($this->replies)(0))->toBe([[App\Domain\Media\DocumentImpediments::message(['baixa_renda'], 'LEO DA SILVA')]])
+        ->and($flow->driver->requests)->toHaveCount(1); // não houve passagem de vez nem nova oferta
+
+    ($this->as)(function () {
+        $execution = Execution::query()->sole();
+        expect($execution->transfers)->toBe(0)
+            ->and($execution->output['acao'] ?? $execution->final_agent_key)->not->toBeNull()
+            ->and(ExecutionEvent::query()->where('execution_id', $execution->id)->where('type', 'impedimento.dado_recusado')->sole()->payload['campos'])
+            ->toBe(['baixa_renda'])
+            ->and(ExecutionEvent::query()->where('execution_id', $execution->id)->where('type', 'impedimento.documental')->sole()->payload)
+            ->toMatchArray(['motivos' => ['baixa_renda'], 'acao_original' => 'transferir', 'transferir_para' => 'especialista']);
     });
 });

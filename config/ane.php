@@ -206,6 +206,7 @@ return [
         'midia.classificacao_confianca_min' => 0.6,
         'midia.campo_confianca_min' => 0.7,
         'midia.max_passadas' => 1,
+        'midia.consenso_leituras' => 1, // leituras independentes por documento (2–3 = consenso; padrão 1)
         'midia.fator_divergencia_texto' => 0.5,
         'qualidade.foco_min' => 40,
         'qualidade.foco_critico' => 12,

@@ -117,7 +117,7 @@ final class DocumentValidator
             $found = match ($definitions[$name]['tipo'] ?? 'texto') {
                 'documento', 'codigo' => ($d = (string) preg_replace('/\D/', '', $value)) !== '' && str_contains($digits, $d),
                 'valor', 'numero' => self::number($value) !== null && str_contains($plain, self::fold($value)),
-                default => str_contains($plain, self::fold($value)),
+                default => self::containsText($plain, $value),
             };
 
             $fields[$name]['confirmado_por_texto'] = $found;
@@ -139,6 +139,34 @@ final class DocumentValidator
         $normalized = str_contains($clean, ',') ? str_replace(['.', ','], ['', '.'], $clean) : $clean;
 
         return is_numeric($normalized) ? (float) $normalized : null;
+    }
+
+    /**
+     * Valores multilinha/multicoluna (ex.: endereço quebrado em linhas, débitos separados por `;`)
+     * podem vir remontados pelo modelo fora da ordem contígua do texto do PDF. Confirma quando o
+     * valor inteiro aparece ou quando cada trecho (linha/segmento) aparece no texto.
+     */
+    private static function containsText(string $plain, string $value): bool
+    {
+        if (str_contains($plain, self::fold($value))) {
+            return true;
+        }
+
+        $parts = array_values(array_filter(
+            array_map('trim', preg_split('/[\r\n;]+/', $value) ?: []),
+            fn (string $part) => $part !== '',
+        ));
+        if (count($parts) < 2) {
+            return false;
+        }
+
+        foreach ($parts as $part) {
+            if (! str_contains($plain, self::fold($part))) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static function fold(string $text): string

@@ -234,6 +234,10 @@ final class AgentTurnHandler implements TurnHandler
      */
     private static function mediaSummary(array $events): array
     {
+        // Páginas de continuação do mesmo documento (ex.: página 2 de um PDF) não são arquivos
+        // separados: os campos e validações ficam na página principal, e listá-las vazias confunde.
+        $events = array_values(array_filter($events, fn (array $e) => ($e['sinais']['parte_de'] ?? null) === null));
+
         return array_map(fn (array $e) => [
             // falha_tecnica: o sistema não conseguiu ler (modelo fora, erro de chamada); o arquivo pode estar ótimo.
             'situacao' => match (true) {
@@ -245,6 +249,7 @@ final class AgentTurnHandler implements TurnHandler
             'subtipo' => $e['subtipo'],
             'lado' => $e['lado'],
             'problemas' => $e['problemas'],
+            'validacoes' => $e['validacoes'],
             'campos_lidos' => array_keys(array_filter((array) $e['campos'], fn ($f) => is_array($f) && ($f['valor'] ?? null) !== null)),
             'analise_falhou' => (bool) ($e['sinais']['falha_analise'] ?? false),
         ], $events);

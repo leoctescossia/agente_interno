@@ -25,7 +25,7 @@ final class VisionExtractor
      * @param  array{nome: string, campos: array<string, array{descricao: string, tipo: string}>}|null  $custom  tipo cadastrado no nó Mídia (D-123)
      * @return array{campos: array<string, array{valor: string|null, confianca: float, legivel: bool}>, schema_version: int}
      */
-    public function extract(string $type, array $jpegs, ?array $only, LlmCallContext $context, ?string $focus = null, ?array $custom = null): array
+    public function extract(string $type, array $jpegs, ?array $only, LlmCallContext $context, ?string $focus = null, ?array $custom = null, ?string $variant = null): array
     {
         $schema = $custom === null ? $this->schemas->get($type) : null;
         $available = $custom['campos'] ?? $schema->definition['campos'] ?? [];
@@ -33,19 +33,25 @@ final class VisionExtractor
 
         $descriptions = implode("\n", array_map(fn ($f) => "- $f: {$available[$f]['descricao']}", $fields));
         $prompt = $this->prompts->get('media.extracao');
+        $system = $prompt->content;
+        if ($variant !== null) {
+            // Leitura independente: instrução no início muda o prefixo e o cacheKey força chamada separada.
+            $system = "[Reconferência independente `$variant`: transcreva a imagem de novo, conferindo cada "
+                ."campo pelo que está visível, sem presumir a leitura anterior.]\n\n".$system;
+        }
 
         $response = $this->llm->call(new LlmRequest(
             slot: 'media',
             purpose: 'midia.extracao',
             messages: [
-                ['role' => 'system', 'text' => $prompt->content],
+                ['role' => 'system', 'text' => $system],
                 ['role' => 'system', 'text' => 'Documento: '.($custom !== null ? "{$custom['nome']} ($type)" : $type)."\nCampos a transcrever:\n$descriptions"],
                 ['role' => 'user', 'text' => $focus ?? 'Transcreva os campos das imagens anexadas.'],
             ],
             schema: self::schema($fields),
             schemaName: 'extracao',
             images: array_map(fn (string $jpeg) => ['data_uri' => 'data:image/jpeg;base64,'.base64_encode($jpeg), 'detail' => 'high'], $jpegs),
-            cacheKey: 'midia.extracao:'.$prompt->id.':'.$type,
+            cacheKey: 'midia.extracao:'.$prompt->id.':'.$type.($variant !== null ? ':'.$variant : ''),
             promptVersionIds: [$prompt->id],
         ), $context);
 

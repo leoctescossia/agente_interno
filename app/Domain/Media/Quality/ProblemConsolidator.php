@@ -17,9 +17,10 @@ final class ProblemConsolidator
      * @param  array<string, array<string, mixed>>  $fields  {valor, confianca, legivel, ...}
      * @param  list<string>  $required  campos obrigatórios (declarados pelo fluxo)
      * @param  list<string>  $customTypes  tipos cadastrados no nó Mídia, tratados como documento (D-123)
+     * @param  bool  $fromPdf  página gerada do PDF (não é foto: não pode sair cortada)
      * @return list<string>
      */
-    public function consolidate(?array $metrics, array $classification, array $fields, array $required, ParameterSnapshot $p, array $customTypes = []): array
+    public function consolidate(?array $metrics, array $classification, array $fields, array $required, ParameterSnapshot $p, array $customTypes = [], bool $fromPdf = false): array
     {
         $problems = [];
         $model = (array) ($classification['qualidade'] ?? []);
@@ -41,8 +42,8 @@ final class ProblemConsolidator
             }
         }
 
-        // Só foto pode sair cortada: página de PDF é gerada do próprio arquivo (sem métricas de câmera).
-        if ($metrics !== null && ($model['cortado'] ?? false) && ! ($model['cantos_visiveis'] ?? true)) {
+        // Só foto pode sair cortada: página de PDF é gerada do próprio arquivo, sem cantos de papel.
+        if (! $fromPdf && ($model['cortado'] ?? false) && ! ($model['cantos_visiveis'] ?? true)) {
             $problems[] = MediaProblem::CORTADO;
         }
 

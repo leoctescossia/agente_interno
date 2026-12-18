@@ -7,6 +7,7 @@ use App\Domain\Conversation\Models\Conversation;
 use App\Domain\Conversation\Models\MessageAttachment;
 use App\Domain\Llm\LlmCallContext;
 use App\Domain\Llm\Models\LlmCall;
+use App\Domain\Media\Consensus\MediaConsensus;
 use App\Domain\Media\Fetch\AttachmentFetcher;
 use App\Domain\Media\Image\HeicConverter;
 use App\Domain\Media\Image\ImageToolkit;
@@ -233,7 +234,7 @@ final class MediaPipeline
                 $low = $this->pdfs->render($path, $page, (int) config('ane.media.pdf_dpi_low'));
                 $high = $this->pdfs->render($path, $page, (int) config('ane.media.pdf_dpi_high'));
                 $text = $this->pdfs->text($path, $page);
-                $units[] = new MediaUnit($page, $low, fn () => $high, $text !== '' ? $text : null, $this->metrics->measure($this->images->load($low)));
+                $units[] = new MediaUnit($page, $low, fn () => $high, $text !== '' ? $text : null, $this->metrics->measure($this->images->load($low)), true);
             }
 
             return $units;
@@ -260,11 +261,23 @@ final class MediaPipeline
 
             if (! isset($analysis->stages['classificacao'])) {
                 $context = new LlmCallContext($attachment->conversation_id, null, $analysis->id);
+                $readings = [];
                 $classification = $this->classifier->classify($unit->low, 'low', $context, $custom);
                 if ($classification['confianca'] < $minConfidence) {
                     $classification = $this->classifier->classify($unit->high(), 'high', $context, $custom);
                 }
                 $classification = $this->reinforceWithText($classification, $unit->text);
+                $readings[] = $classification;
+
+                // Reconferência independente (2–3 leituras): cada leitura extra tem instrução,
+                // resolução alta e cacheKey próprios, e o backend vota/consolida a classificação.
+                $readingCount = max(1, (int) $params->get('midia.consenso_leituras'));
+                for ($i = 1; $i < $readingCount; $i++) {
+                    $reading = $this->classifier->classify($unit->high(), 'high', $context, $custom, 'revisor_'.$i);
+                    $readings[] = $this->reinforceWithText($reading, $unit->text);
+                }
+                $consensus = MediaConsensus::classification($readings);
+                $classification = $consensus['classification'];
 
                 $analysis->fill([
                     'classification' => $classification['tipo'],
@@ -274,7 +287,7 @@ final class MediaPipeline
                     'quality' => ['metricas' => $unit->metrics, 'modelo' => $classification['qualidade']],
                     'signals' => [...$analysis->signals, 'texto_instrucional_detectado' => $classification['texto_instrucional_detectado'],
                         'foto_de_tela' => (bool) ($classification['qualidade']['foto_de_tela'] ?? false)],
-                    'stages' => [...$analysis->stages, 'classificacao' => $classification],
+                    'stages' => [...$analysis->stages, 'classificacao' => $classification, 'classificacao_consenso' => $consensus['meta']],
                 ])->save();
             }
             $analyses[$unit->page] = [$analysis, $unit];
@@ -312,6 +325,7 @@ final class MediaPipeline
                 $isPrimary && in_array($analysis->classification, $documentTypes, true) ? self::stringList($config['campos_obrigatorios'] ?? []) : [],
                 $params,
                 array_keys($custom),
+                $unit->fromPdf,
             );
             if ($analysis->classification !== null && ! in_array($analysis->classification, $documentTypes, true) && $classification['confianca'] < $minConfidence) {
                 $problems[] = MediaProblem::BAIXA_CONFIANCA;
@@ -350,8 +364,18 @@ final class MediaPipeline
         $context = new LlmCallContext($primary->conversation_id, null, $primary->id);
         $only = isset($config['campos']) ? self::stringList($config['campos']) : null;
         $images = array_map(fn ($pair) => $pair[1]->high(), $pages);
+        $readingCount = max(1, (int) $params->get('midia.consenso_leituras'));
+        $readings = [];
         $result = $this->extractor->extract($type, $images, $only, $context, null, $custom);
-        $fields = $result['campos'];
+        $readings[] = $result['campos'];
+        for ($i = 1; $i < $readingCount; $i++) {
+            $retry = $this->extractor->extract($type, $images, $only, $context, null, $custom, 'revisor_'.$i);
+            $readings[] = $retry['campos'];
+        }
+        // Consenso dos campos entre as leituras independentes (votação + impedimentos conservadores).
+        $fieldConsensus = MediaConsensus::fields($readings);
+        $fields = $fieldConsensus['fields'];
+        $impediments = $fieldConsensus['impedimentos'];
 
         $text = implode("\n", array_filter(array_map(fn ($pair) => $pair[1]->text, $pages)));
         $usesText = mb_strlen($text) >= (int) config('ane.media.pdf_min_text_chars');
@@ -362,7 +386,7 @@ final class MediaPipeline
 
         // Segunda passada: campos obrigatórios ausentes ou duvidosos; sem obrigatórios declarados,
         // só campos LIDOS com confiança baixa (campo que não existe no documento não é relido).
-        $passes = 1;
+        $passes = $readingCount;
         $declared = isset($config['campos_obrigatorios']);
         $required = $declared ? self::stringList($config['campos_obrigatorios']) : array_keys($fields);
         $minField = (float) $params->get('midia.campo_confianca_min');
@@ -375,6 +399,11 @@ final class MediaPipeline
             $retry = $this->extractor->extract($type, $images, $weak, $context, 'Releia com atenção SOMENTE estes campos: '.implode(', ', $weak).'.', $custom);
             $passes++;
             foreach ($retry['campos'] as $name => $field) {
+                // Impedimento já confirmado pelo consenso não é apagado/trocado por uma nova leitura.
+                if (in_array($name, DocumentImpediments::CAMPOS, true)
+                    && DocumentImpediments::fromFields([$name => $fields[$name] ?? null], true) !== []) {
+                    continue;
+                }
                 if ($usesText) {
                     $field = $this->validator->crossCheck([$name => $field], $definitions, $text, (float) $params->get('midia.fator_divergencia_texto'))[$name];
                 }
@@ -383,6 +412,13 @@ final class MediaPipeline
                 }
             }
         }
+        $isInvoice = $type === 'fatura_energia';
+        if ($isInvoice) {
+            $impediments = DocumentImpediments::order([
+                ...$impediments,
+                ...DocumentImpediments::fromFields($fields, true),
+            ]);
+        }
 
         $maxAge = $params->get('fatura.idade_max_meses');
         $primary->update([
@@ -390,7 +426,15 @@ final class MediaPipeline
             'validations' => $custom !== null ? $this->validator->validateCustom($fields, $custom['campos']) : $this->validator->validate($type, $fields, now(), $maxAge !== null ? (int) $maxAge : null),
             'text_layer_used' => $usesText,
             'passes' => $passes,
-            'stages' => [...$primary->stages, 'extracao' => ['schema_version' => $result['schema_version'], 'passadas' => $passes]],
+            'signals' => $isInvoice ? [...$primary->signals, 'impedimentos' => $impediments] : $primary->signals,
+            'stages' => [...$primary->stages,
+                'extracao' => [
+                    'schema_version' => $result['schema_version'],
+                    'passadas' => $passes,
+                    'consenso' => [...$fieldConsensus['meta'], 'impedimentos' => $impediments],
+                ],
+                ...($isInvoice ? ['impedimentos' => ['motivos' => $impediments]] : []),
+            ],
         ]);
     }
 

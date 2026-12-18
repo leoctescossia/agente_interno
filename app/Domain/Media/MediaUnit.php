@@ -19,6 +19,7 @@ final class MediaUnit
         private readonly Closure $highLoader,
         public readonly ?string $text,
         public readonly ?array $metrics,
+        public readonly bool $fromPdf = false,
     ) {}
 
     public function high(): string

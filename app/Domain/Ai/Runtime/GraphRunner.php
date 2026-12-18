@@ -7,6 +7,7 @@ use App\Domain\Conversation\Models\Message;
 use App\Domain\Knowledge\Tools\KnowledgeSearchTool;
 use App\Domain\Knowledge\Tools\ToolRunner;
 use App\Domain\Llm\Models\OutputRule;
+use App\Domain\Media\Validation\DocumentValidator;
 use App\Domain\Memory\FieldValidator;
 use App\Domain\Memory\FieldValue;
 use App\Domain\Memory\Fonte;
@@ -261,7 +262,13 @@ final class GraphRunner
                     || (float) ($field['confianca'] ?? 0) < $minConfidence) {
                     continue;
                 }
-                $check = $this->fields->validate($run->graph->fieldDefinition($target), $field['valor']);
+                $definition = $run->graph->fieldDefinition($target);
+                $value = $field['valor'];
+                // Extração transcreve números no formato brasileiro ("556,40"); o validador do campo espera número.
+                if (is_string($value) && in_array($definition['type'], ['number', 'integer'], true)) {
+                    $value = DocumentValidator::number($value) ?? $value;
+                }
+                $check = $this->fields->validate($definition, $value);
                 if (! $check['ok']) {
                     continue;
                 }

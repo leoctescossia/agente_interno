@@ -2,6 +2,8 @@
 
 namespace App\Domain\Memory;
 
+use App\Domain\Media\DocumentImpediments;
+
 /**
  * Regras de sobrescrita dos campos do estado (ARCHITECTURE §10, §7 do prompt):
  *
@@ -30,6 +32,13 @@ final class StateMutator
             $ws->setField($campo, $new, $origin, 'novo_valor');
 
             return null;
+        }
+
+        // Impedimento lido da fatura prevalece mesmo que o cliente negue (pode ter o benefício sem saber).
+        if (in_array($campo, DocumentImpediments::CAMPOS, true) && $current->fonte === Fonte::Documento && $new->fonte !== Fonte::Documento) {
+            $ws->reject($campo, $new, $origin, 'recusada:impedimento_documental_prevalece');
+
+            return self::EVENT_DIVERGENCIA;
         }
 
         if ($current->sameValueAs($new)) {

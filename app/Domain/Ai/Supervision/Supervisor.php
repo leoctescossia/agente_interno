@@ -26,6 +26,8 @@ use App\Domain\Knowledge\Tools\KnowledgeSearchTool;
 use App\Domain\Knowledge\Tools\ToolContext;
 use App\Domain\Knowledge\Tools\ToolRunner;
 use App\Domain\Llm\LlmException;
+use App\Domain\Media\Models\MediaAnalysis;
+use App\Domain\Memory\FieldValue;
 use App\Domain\Memory\StateRepository;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -288,11 +290,77 @@ final class Supervisor
         $out = self::agentsSection($supervised);
 
         $conversation = Conversation::query()->find($execution->conversation_id);
+        $state = null;
         if ($conversation !== null) {
             $state = $this->states->load($conversation);
             $out[] = '';
             $out[] = '# Situação';
             $out[] = '- Etapa do cliente depois do turno: '.($execution->etapa ?? $state->etapa() ?? 'não classificada');
+        }
+
+        if ($state !== null) {
+            $out[] = '';
+            $out[] = '# Dados do cliente (estado depois do turno; a fonte entre colchetes indica de onde veio)';
+            if ($state->dados === []) {
+                $out[] = '(nenhum dado do cliente no estado)';
+            }
+            foreach ($state->dados as $campo => $raw) {
+                if (! is_array($raw)) {
+                    continue;
+                }
+                $field = FieldValue::fromArray($raw);
+                $value = is_scalar($field->valor) || $field->valor === null
+                    ? ($field->valor === null ? '—' : (is_bool($field->valor) ? ($field->valor ? 'sim' : 'não') : (string) $field->valor))
+                    : (string) json_encode($field->valor, JSON_UNESCAPED_UNICODE);
+                $out[] = "- `$campo`: ".mb_substr($value, 0, 500)." [{$field->fonte->value}]";
+            }
+        }
+
+        $media = $this->mediaBrief($execution->conversation_id, $turn->id);
+        if ($media !== []) {
+            $out[] = '';
+            $out[] = '# Análises de mídia deste turno (arquivos enviados pelo cliente)';
+            $out[] = 'Campos com fonte documento foram lidos do arquivo do cliente. Um impedimento documental '
+                .'(baixa renda/desconto social, energia injetada/gerada) prevalece sobre a negativa do cliente e o '
+                .'atendimento deve encerrar sem oferta, mesmo que o cliente diga que não possui o benefício.';
+            foreach ($media as $analysis) {
+                $tipo = (string) ($analysis->classification ?? 'desconhecido');
+                $status = $analysis->status === MediaAnalysis::REJECTED ? 'rejeitado' : 'analisado';
+                $out[] = "- Arquivo: $tipo ($status), página {$analysis->page}";
+                $consensoClass = $analysis->stages['classificacao_consenso'] ?? null;
+                if (is_array($consensoClass)) {
+                    $out[] = '  Consenso da classificação: '.mb_substr((string) json_encode([
+                        'tipo' => $consensoClass['tipo'] ?? $tipo,
+                        'votos' => $consensoClass['votos'] ?? null,
+                        'total' => $consensoClass['total'] ?? null,
+                        'concordancia' => $consensoClass['concordancia'] ?? null,
+                        'unanimidade' => $consensoClass['unanimidade'] ?? null,
+                    ], JSON_UNESCAPED_UNICODE), 0, 400);
+                }
+                $consensoCampos = $analysis->stages['extracao']['consenso'] ?? null;
+                if (is_array($consensoCampos)) {
+                    $out[] = '  Consenso da extração: '.mb_substr((string) json_encode([
+                        'leituras' => $consensoCampos['leituras'] ?? null,
+                        'impedimentos' => $consensoCampos['impedimentos'] ?? null,
+                    ], JSON_UNESCAPED_UNICODE), 0, 400);
+                }
+                $impedimentos = $analysis->signals['impedimentos'] ?? null;
+                if (is_array($impedimentos) && $impedimentos !== []) {
+                    $out[] = '  Impedimentos detectados na fatura: '.implode(', ', array_map('strval', $impedimentos));
+                }
+                $fields = [];
+                foreach ((array) ($analysis->fields ?? []) as $name => $field) {
+                    if (is_array($field) && ($field['valor'] ?? null) !== null) {
+                        $fields[$name] = ['valor' => $field['valor'], 'confianca' => $field['confianca'] ?? null, 'legivel' => $field['legivel'] ?? false];
+                    }
+                }
+                if ($fields !== []) {
+                    $out[] = '  Campos lidos: '.mb_substr((string) json_encode($fields, JSON_UNESCAPED_UNICODE), 0, 3000);
+                }
+                if ($analysis->validations !== []) {
+                    $out[] = '  Validações: '.mb_substr((string) json_encode($analysis->validations, JSON_UNESCAPED_UNICODE), 0, 1200);
+                }
+            }
         }
 
         $messages = Message::query()->where('conversation_id', $execution->conversation_id)
@@ -329,6 +397,25 @@ final class Supervisor
         }
 
         return implode("\n", [...$out, ...self::memorySection($supervisor, $supervised)]);
+    }
+
+    /**
+     * Análises de mídia aplicadas neste turno (sem as páginas de continuação, que só apontam para
+     * a principal). Inclui valores lidos e consenso para o supervisor não confundir dado
+     * documental com invenção do agente.
+     *
+     * @return list<MediaAnalysis>
+     */
+    private function mediaBrief(string $conversationId, string $turnId): array
+    {
+        return MediaAnalysis::query()
+            ->where('conversation_id', $conversationId)
+            ->where('applied_turn_id', $turnId)
+            ->whereIn('status', [MediaAnalysis::ANALYZED, MediaAnalysis::REJECTED])
+            ->orderBy('created_at')->orderBy('page')
+            ->get()
+            ->filter(fn (MediaAnalysis $a) => ($a->signals['parte_de'] ?? null) === null)
+            ->values()->all();
     }
 
     /**

@@ -18,13 +18,18 @@ final class VisionClassifier
      * @param  array<string, array{nome: string, descricao: string}>  $custom  tipos cadastrados no nó Mídia (D-123)
      * @return array{tipo: string, confianca: float, subtipo: string|null, lado: string|null, qualidade: array<string, bool>, texto_instrucional_detectado: bool}
      */
-    public function classify(string $jpeg, string $detail, LlmCallContext $context, array $custom = []): array
+    public function classify(string $jpeg, string $detail, LlmCallContext $context, array $custom = [], ?string $variant = null): array
     {
         $prompt = $this->prompts->get('media.classificacao');
         $system = $prompt->content;
         if ($custom !== []) {
             $system .= "\n\nTipos de documento adicionais desta operação (use a chave em `tipo`; prefira-os a outro_documento quando a imagem for um deles):\n"
                 .implode("\n", array_map(fn (string $key, array $t) => "- $key: {$t['nome']}. {$t['descricao']}", array_keys($custom), $custom));
+        }
+        if ($variant !== null) {
+            // Leitura independente: instrução no início muda o prefixo e o cacheKey força chamada separada.
+            $system = "[Reconferência independente `$variant`: avalie a imagem de novo, pelo seu próprio julgamento, "
+                ."sem presumir a classificação de outra leitura.]\n\n".$system;
         }
         $types = [...self::TYPES, ...array_keys($custom)];
         $response = $this->llm->call(new LlmRequest(
@@ -34,7 +39,8 @@ final class VisionClassifier
             schema: self::schema(array_keys($custom)),
             schemaName: 'classificacao',
             images: [['data_uri' => 'data:image/jpeg;base64,'.base64_encode($jpeg), 'detail' => $detail === 'high' ? 'high' : 'low']],
-            cacheKey: 'midia.classificacao:'.$prompt->id.($custom !== [] ? ':'.substr(hash('sha256', $system), 0, 16) : ''),
+            cacheKey: 'midia.classificacao:'.$prompt->id.($custom !== [] ? ':'.substr(hash('sha256', $system), 0, 16) : '')
+                .($variant !== null ? ':'.$variant : ''),
             promptVersionIds: [$prompt->id],
         ), $context);
 

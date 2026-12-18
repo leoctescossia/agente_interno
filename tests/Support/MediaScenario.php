@@ -21,14 +21,18 @@ final class MediaScenario
 {
     public function __construct(public readonly TestCase $test, public readonly Tenant $tenant, public readonly string $key) {}
 
-    /** @param array<string, mixed>|null $documents configuração `documentos` do nó Mídia do fluxo ativo */
-    public static function make(TestCase $test, array $client, ?array $documents = null): self
+    /**
+     * @param  array<string, mixed>|null  $documents  configuração `documentos` do nó Mídia do fluxo ativo
+     * @param  array<string, mixed>  $params  parâmetros do fluxo ativo
+     */
+    public static function make(TestCase $test, array $client, ?array $documents = null, array $params = []): self
     {
         $scenario = new self($test, $client['tenant'], $client['key']);
-        if ($documents !== null) {
-            $scenario->as(function () use ($documents) {
+        if ($documents !== null || $params !== []) {
+            $scenario->as(function () use ($documents, $params) {
                 $graph = Graph::starter();
-                $graph['nodes'][] = ['id' => 'midia', 'type' => 'midia', 'position' => ['x' => 300, 'y' => 120], 'data' => ['documentos' => $documents]];
+                $graph['nodes'][] = ['id' => 'midia', 'type' => 'midia', 'position' => ['x' => 300, 'y' => 120], 'data' => ['documentos' => $documents ?? []]];
+                $graph['params'] = $params;
                 $workflow = Workflow::create(['name' => 'Mídia', 'graph' => $graph]);
                 $version = WorkflowVersion::create(['workflow_id' => $workflow->id, 'version' => 1, 'graph' => $graph, 'published_by' => 'teste']);
                 $workflow->forceFill(['published_version_id' => $version->id, 'active' => true])->save();

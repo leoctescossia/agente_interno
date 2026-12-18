@@ -212,3 +212,40 @@ it('painel: cria supervisor, configura quem ele supervisiona, lista revisões e 
     $this->post($base.'/agentes/'.$clara->id.'/retornos/'.$feedback->id.'/alternar')->assertRedirect();
     expect($feedback->fresh()->active)->toBeFalse()->and($feedback->fresh()->archived_by)->not->toBeNull();
 });
+
+it('supervisora recebe os dados do cliente e o consenso/análise de mídia do turno com impedimento documental', function () {
+    // Turno 1: dado comum confirmado pelo cliente fica no estado da conversa.
+    $this->flow->driver->push(AgentFlow::out([
+        'mensagens' => ['Oi, Ana!'],
+        'dados' => [AgentFlow::field('nome_cliente', 'Ana')],
+    ]));
+    $this->flow->driver->push(review(['avaliacao' => 'ok', 'nota' => 9, 'retornos' => [], 'correcao_cliente' => []]));
+    ($this->say)('sou Ana');
+    ($this->supervise)();
+
+    // Turno 2: fatura com Desconto Social lido de arquivo do cliente.
+    $this->llm->push('midia.classificacao', Tests\Support\FakeLlmProvider::classification('fatura_energia', 0.95));
+    $this->llm->push('midia.extracao', Tests\Support\FakeLlmProvider::extraction([
+        'titular_nome' => ['ANA LIMA', 0.95],
+        'baixa_renda' => ['Desconto Social', 0.93],
+    ]));
+    $media = new Tests\Support\MediaScenario($this, $this->tenant, $this->key);
+    [$message, $attachment] = $media->upload(Tests\Support\SyntheticMedia::jpeg(Tests\Support\SyntheticMedia::card(['CONTA DE LUZ'])), text: 'segue minha conta');
+    $media->analyze($attachment);
+    $this->flow->driver->push(AgentFlow::out(['mensagens' => ['Qualquer oferta']]));
+    $this->flow->driver->push(review(['avaliacao' => 'grave', 'nota' => 2, 'resumo' => 'Ofertou mesmo com impedimento documental.']));
+    $this->travel(5)->seconds();
+    ($this->as)(fn () => app(TurnOrchestrator::class)->run($message['turn_id']));
+    ($this->supervise)();
+
+    // Pedidos do driver: 0 agente turno1, 1 supervisora turno1, 2 agente turno2, 3 supervisora turno2.
+    $brief = $this->flow->driver->requests[3]['request']->messages[0]->text;
+    expect($brief)->toContain('# Dados do cliente')
+        ->toContain('`nome_cliente`: Ana [confirmado]')
+        ->toContain('# Análises de mídia deste turno')
+        ->toContain('Consenso da classificação')
+        ->toContain('Consenso da extração')
+        ->toContain('Impedimentos detectados na fatura: baixa_renda')
+        ->toContain('"baixa_renda":{"valor":"Desconto Social"')
+        ->toContain('prevalece sobre a negativa do cliente');
+});

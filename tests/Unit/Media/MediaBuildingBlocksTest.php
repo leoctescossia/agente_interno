@@ -86,6 +86,22 @@ it('cruza com o texto do PDF: confirma o que está no texto e rebaixa o que dive
         ->and($out['titular_nome']['confianca'])->toBe(0.4);
 });
 
+it('confirma campo multilinha/multicoluna quando cada trecho aparece no texto do PDF', function () {
+    $fields = [
+        'endereco' => ['valor' => "EST MUN JOSE CANDIDO PEREIRA 300\nLOTEAMENTO RESIDENCIAL ANDRADE /\nPINDAMONHANGABA - SP\nCEP: 12400-000", 'confianca' => 0.99, 'legivel' => true],
+        'indicacao_debito' => ['valor' => 'REAVISO DE DÉBITO; Multa Ref.: Set/26; Juros de Mora Ref.: Set/26', 'confianca' => 0.99, 'legivel' => true],
+    ];
+    $defs = ['endereco' => ['descricao' => '', 'tipo' => 'texto'], 'indicacao_debito' => ['descricao' => '', 'tipo' => 'texto']];
+    $text = "ALESSANDRA TEBERGA PIORINO\nEST MUN JOSÉ CANDIDO PEREIRA 300\n0.000.642.324.004-87\nLOTEAMENTO RESIDENCIAL ANDRADE /\nPINDAMONHANGABA - SP\nCEP: 12400-000\nREAVISO DE DÉBITO\nMulta Ref.: Set/26\nJuros de Mora Ref.: Set/26";
+
+    $out = (new DocumentValidator)->crossCheck($fields, $defs, $text, 0.5);
+
+    expect($out['endereco']['confirmado_por_texto'])->toBeTrue()
+        ->and($out['endereco']['confianca'])->toBe(0.99)
+        ->and($out['indicacao_debito']['confirmado_por_texto'])->toBeTrue()
+        ->and($out['indicacao_debito']['confianca'])->toBe(0.99);
+});
+
 it('remove metadados sem perda (JPEG EXIF/GPS e PNG tEXt)', function () {
     $jpeg = S::jpegWithOrientation(S::card(), 6);
     $png = S::png(S::card(), ['GPS' => '-5.79,-35.20']);

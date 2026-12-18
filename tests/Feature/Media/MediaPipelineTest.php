@@ -101,6 +101,19 @@ it('fatura em PDF com texto: páginas juntas numa extração, cruzamento com o t
         ->and($p2->signals['parte_de'])->toBe($p1->id);
 });
 
+it('página de PDF não é marcada como cortada pelo modelo (não tem cantos de papel)', function () {
+    $s = MediaScenario::make($this, $this->makeClient(), ['fatura_energia' => ['campos_obrigatorios' => ['titular_nome']]]);
+    $pdf = S::textPdf([['CONTA DE ENERGIA - DISTRIBUIDORA FICTICIA', 'Titular: MARIA DE TESTE']]);
+    $this->llm->push('midia.classificacao', Fake::classification('fatura_energia', 0.9, null, null, ['cortado' => true, 'cantos_visiveis' => false]));
+    $this->llm->push('midia.extracao', Fake::extraction(['titular_nome' => ['MARIA DE TESTE', 0.9]]));
+
+    [, $attachment] = $s->upload($pdf, 'conta.pdf', 'document');
+    $analysis = $s->analyses($s->analyze($attachment))->sole();
+
+    expect($analysis->problems)->toBe([])
+        ->and($analysis->validations['fatura'])->toBe(['valida' => true, 'motivos' => []]);
+});
+
 it('segunda passada só para campos obrigatórios com confiança baixa', function () {
     $s = MediaScenario::make($this, $this->makeClient(), ['fatura_energia' => ['campos_obrigatorios' => ['titular_nome', 'unidade_consumidora']]]);
     $this->llm->push('midia.classificacao', Fake::classification('fatura_energia', 0.9));
@@ -297,4 +310,48 @@ it('o validador do fluxo recusa documento cadastrado inválido', function () {
     ]]]];
     $messages = $this->s->as(fn () => implode(' | ', array_column(app(GraphValidator::class)->problems(Graph::fromArray($graph)), 'message')));
     expect($messages)->toContain('reservada')->toContain('sem nome')->toContain('1 a 30 campos');
+});
+
+it('reconferência da fatura com 3 leituras independentes: cache próprio, consenso e impedimento preservado', function () {
+    $s = MediaScenario::make($this, $this->makeClient(),
+        ['fatura_energia' => ['campos_obrigatorios' => ['titular_nome']]],
+        ['midia.consenso_leituras' => 3]);
+    $this->llm->push('midia.classificacao', Fake::classification('fatura_energia', 0.9))
+        ->push('midia.classificacao', Fake::classification('fatura_energia', 0.88))
+        ->push('midia.classificacao', Fake::classification('fatura_energia', 0.92));
+    $this->llm->push('midia.extracao', Fake::extraction([
+        'titular_nome' => ['MARIA DE TESTE', 0.95],
+        'baixa_renda' => ['Não', 0.8],
+    ]));
+    $this->llm->push('midia.extracao', Fake::extraction([
+        'titular_nome' => ['MARIA DE TESTE', 0.9],
+        'baixa_renda' => [null, 0.0],
+    ]));
+    $this->llm->push('midia.extracao', Fake::extraction([
+        'titular_nome' => ['MARIA DE TESTE', 0.92],
+        'baixa_renda' => ['Desconto Social', 0.7],
+    ]));
+
+    [, $attachment] = $s->upload(S::jpeg(S::card(['CONTA DE LUZ'])));
+    $analysis = $s->analyses($s->analyze($attachment))->sole();
+
+    $classRequests = $this->llm->requests('midia.classificacao');
+    $extractRequests = $this->llm->requests('midia.extracao');
+    expect($classRequests)->toHaveCount(3)
+        ->and(array_unique(array_map(fn ($r) => $r->cacheKey, $classRequests)))->toHaveCount(3)
+        ->and($classRequests[0]->images[0]['detail'])->toBe('low')
+        ->and($classRequests[1]->images[0]['detail'])->toBe('high')
+        ->and($classRequests[1]->messages[0]['text'])->toContain('Reconferência independente')
+        ->and($extractRequests)->toHaveCount(3)
+        ->and(array_unique(array_map(fn ($r) => $r->cacheKey, $extractRequests)))->toHaveCount(3)
+        ->and($extractRequests[1]->messages[0]['text'])->toContain('Reconferência independente')
+        ->and($analysis->classification)->toBe('fatura_energia')
+        ->and($analysis->stages['classificacao_consenso']['votos'])->toBe(3)
+        ->and($analysis->stages['classificacao_consenso']['unanimidade'])->toBeTrue()
+        ->and($analysis->stages['extracao']['consenso']['leituras'])->toBe(3)
+        ->and($analysis->fields['baixa_renda']['valor'])->toBe('Desconto Social')
+        ->and($analysis->stages['extracao']['consenso']['campos']['baixa_renda']['impedimento']['forcado'])->toBeTrue()
+        ->and($analysis->signals['impedimentos'])->toBe(['baixa_renda'])
+        ->and($analysis->stages['extracao']['consenso']['impedimentos'])->toBe(['baixa_renda'])
+        ->and($analysis->passes)->toBe(3);
 });

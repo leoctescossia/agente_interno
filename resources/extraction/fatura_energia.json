@@ -13,6 +13,7 @@
     "consumo_kwh": { "descricao": "Consumo do mês em kWh, só números", "tipo": "numero" },
     "energia_injetada_kwh": { "descricao": "Energia injetada em kWh, se constar", "tipo": "numero" },
     "creditos": { "descricao": "Saldo de créditos de energia, se constar" },
-    "indicacao_debito": { "descricao": "Indicação de débito anterior ou fatura em atraso, se constar" }
+    "indicacao_debito": { "descricao": "Indicação de débito anterior ou fatura em atraso, se constar" },
+    "baixa_renda": { "descricao": "Indicação de baixa renda, tarifa social ou desconto social na fatura (ex.: Baixa Renda, Desconto Social, Tarifa Social, NIS, Luz do Povo, ou aviso de cancelamento do benefício); transcreva o trecho, se constar" }
   }
 }

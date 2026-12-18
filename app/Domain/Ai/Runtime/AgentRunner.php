@@ -27,6 +27,7 @@ final class AgentRunner
     public function __construct(
         private readonly ChatGateway $gateway,
         private readonly ToolRunner $tools,
+        private readonly ImpedimentGuard $guard,
     ) {}
 
     /** @throws ExecutionError */
@@ -63,6 +64,7 @@ final class AgentRunner
             }
             try {
                 [$output, $calls] = $this->converse($run, $agent, $model, $step, $system, $input, $contract['schema'], $consults, $transferKeys);
+                $output = $this->guard->guard($run, $output);
                 $this->finish($run, $step, $model, $calls, output: $output);
 
                 return $output;
