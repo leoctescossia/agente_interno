@@ -1,5 +1,5 @@
 import { Link, usePage } from '@inertiajs/react';
-import { Activity, AlertTriangle, ArrowUp, FileText, Loader2, Paperclip, Plus, Workflow, X } from 'lucide-react';
+import { Activity, AlertTriangle, ArrowUp, FileText, Loader2, Paperclip, Plus, Square, Workflow, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { AgentAvatar, type AgentShape } from '@/components/AgentAvatar';
 import { Badge, Button } from '@/components/ui';
@@ -84,6 +84,7 @@ export function FlowTestChat({ agent, url }: { agent: { id: string; name: string
         if (file) body.append('file', file);
         setSending(true);
         setError(null);
+        setStoppedNote(false);
         const { ok, data } = await postForm<FlowState & { message?: string; errors?: Record<string, string[]> }>(`${url}/testes-fluxo`, body);
         setSending(false);
         if (!ok) {
@@ -97,6 +98,21 @@ export function FlowTestChat({ agent, url }: { agent: { id: string; name: string
         setKey(data.conversationKey);
         setState(data);
     };
+
+    // Parar: se o fluxo ainda espera (mensagens ou anexos), descarta na hora; se já roda, para no próximo passo.
+    const [stopping, setStopping] = useState(false);
+    const [stoppedNote, setStoppedNote] = useState(false);
+    const stop = async () => {
+        if (!key) return;
+        setStopping(true);
+        const { ok, data } = await sendJson<FlowState>('POST', `${url}/testes-fluxo/${encodeURIComponent(key)}/parar`);
+        if (ok) setState(data);
+        setStoppedNote(true);
+        setStopping(false);
+    };
+    useEffect(() => {
+        if (!waiting) setStopping(false);
+    }, [waiting]);
 
     const flow = state?.flow ?? null;
 
@@ -165,7 +181,9 @@ export function FlowTestChat({ agent, url }: { agent: { id: string; name: string
                         <Loader2 className="size-3.5 animate-spin" /> O fluxo está trabalhando (leitura de arquivos e agentes)…
                     </div>
                 ) : null}
-                {!waiting && state?.lastError ? (
+                {stoppedNote && !waiting ? <p className="text-xs text-muted">Execução parada: a resposta não foi enviada.</p> : null}
+                {waiting && stopping ? <p className="text-xs text-muted">Parando… a chamada ao modelo em andamento termina e nada mais roda.</p> : null}
+                {!waiting && state?.lastError && !stoppedNote ? (
                     <p className="flex items-center gap-1.5 text-xs text-danger">
                         <AlertTriangle className="size-3.5" /> Último turno falhou: {state.lastError}
                     </p>
@@ -226,14 +244,27 @@ export function FlowTestChat({ agent, url }: { agent: { id: string; name: string
                         placeholder="Mensagem do cliente (pelo fluxo ativo)"
                         className="max-h-40 min-h-9 flex-1 resize-none bg-transparent py-2 text-sm outline-none placeholder:text-faint"
                     />
-                    <button
-                        type="submit"
-                        disabled={(!draft.trim() && !file) || waiting}
-                        aria-label="Enviar"
-                        className="flex size-9 items-center justify-center rounded-full bg-bubble-me text-bubble-me-fg transition disabled:opacity-30"
-                    >
-                        <ArrowUp className="size-4" />
-                    </button>
+                    {waiting && key ? (
+                        <button
+                            type="button"
+                            onClick={() => void stop()}
+                            disabled={stopping}
+                            aria-label="Parar execução"
+                            title="Parar execução"
+                            className="flex size-9 items-center justify-center rounded-full bg-bubble-me text-bubble-me-fg transition disabled:opacity-50"
+                        >
+                            {stopping ? <Loader2 className="size-4 animate-spin" /> : <Square className="size-3.5 fill-current" />}
+                        </button>
+                    ) : (
+                        <button
+                            type="submit"
+                            disabled={(!draft.trim() && !file) || waiting}
+                            aria-label="Enviar"
+                            className="flex size-9 items-center justify-center rounded-full bg-bubble-me text-bubble-me-fg transition disabled:opacity-30"
+                        >
+                            <ArrowUp className="size-4" />
+                        </button>
+                    )}
                 </div>
             </form>
         </div>

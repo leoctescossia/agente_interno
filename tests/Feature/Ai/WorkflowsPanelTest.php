@@ -5,6 +5,7 @@ use App\Domain\Ai\Runtime\Models\ExecutionStep;
 use App\Domain\Ai\Workflows\Models\Workflow;
 use App\Domain\Ai\Workflows\Models\WorkflowVersion;
 use App\Domain\Conversation\Models\Turn;
+use App\Domain\Conversation\Turn\TurnCancellation;
 use App\Domain\Conversation\Turn\TurnOrchestrator;
 use App\Domain\Memory\Models\StateEvent;
 use App\Domain\Panel\Models\AuditLog;
@@ -13,6 +14,7 @@ use App\Domain\Tenancy\TenantContext;
 use App\Jobs\DryRunTurnJob;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\Support\AgentFlow;
 use Tests\Support\Panel;
@@ -262,4 +264,60 @@ it('falha ao gravar o resultado do turno conta como falha, com espera, e não ro
         ->and($turn->error)->toContain('teste_recusa')
         ->and($turn->status->value)->not->toBe('processing')
         ->and($turn->readyAt()->isFuture())->toBeTrue(); // espera o backoff
+});
+
+it('parar na conversa de teste pelo fluxo: antes de rodar descarta na hora; rodando, não responde', function () {
+    Queue::fake();
+    $agent = $this->flow->agents['recepcao'];
+    $url = "{$this->base}/agentes/{$agent->id}/testes-fluxo";
+
+    // 1) Ainda juntando mensagens: descarta na hora, o fluxo nem roda.
+    $key = $this->actingAs($this->admin)->post($url, ['text' => 'oi'])->json('conversationKey');
+    $this->actingAs($this->reader)->postJson("{$url}/{$key}/parar")->assertForbidden();
+    $this->actingAs($this->admin)->postJson("{$url}/{$key}/parar")->assertOk()->assertJsonPath('stopped', true)->assertJsonPath('waiting', false);
+    $first = $this->asTenant($this->tenant, fn () => Turn::query()->sole());
+    expect($first->status->value)->toBe('discarded');
+    $this->travel(5)->seconds();
+    $this->asTenant($this->tenant, fn () => app(TurnOrchestrator::class)->run($first->id));
+    expect($this->asTenant($this->tenant, fn () => Execution::query()->count()))->toBe(0);
+
+    // 2) Parada pedida enquanto o modelo respondia: a execução fica descartada e nada é entregue.
+    $this->flow->driver->push(function () {
+        TurnCancellation::request($this->asTenant($this->tenant, fn () => Turn::query()->where('status', 'processing')->sole()->id));
+
+        return AgentFlow::out(['mensagens' => ['não deveria sair']]);
+    });
+    $this->actingAs($this->admin)->post($url, ['text' => 'de novo', 'chave' => $key])->assertOk();
+    $second = $this->asTenant($this->tenant, fn () => Turn::query()->where('id', '!=', $first->id)->sole());
+    $this->travel(5)->seconds();
+    $this->asTenant($this->tenant, fn () => app(TurnOrchestrator::class)->run($second->id));
+
+    $state = $this->actingAs($this->admin)->getJson("{$url}/{$key}")->assertOk()->assertJsonPath('waiting', false)->assertJsonPath('executionStatus', 'descartada')->json();
+    expect(collect($state['messages'])->where('direction', 'out'))->toBeEmpty()
+        ->and($second->fresh()->status->value)->toBe('committed')
+        ->and($this->flow->driver->requests)->toHaveCount(1);
+});
+
+it('parada pedida antes de um passo encerra o fluxo sem chamar o modelo nem seguir a saída de erro', function () {
+    $turnId = $this->postMessage($this->key, $this->messagePayload(['text' => 'oi']))->json('turn_id');
+    TurnCancellation::request($turnId);
+    $this->travel(5)->seconds();
+    $this->asTenant($this->tenant, fn () => app(TurnOrchestrator::class)->run($turnId));
+
+    $execution = $this->asTenant($this->tenant, fn () => Execution::query()->sole());
+    expect($execution->status)->toBe('descartada')
+        ->and($this->flow->driver->requests)->toBeEmpty();
+});
+
+it('parar na conversa direta com o agente não guarda a resposta', function () {
+    $agent = $this->flow->agents['recepcao'];
+    $requestId = (string) Str::uuid();
+    $this->flow->driver->push(function () use ($agent, $requestId) {
+        $this->actingAs($this->admin)->postJson("{$this->base}/agentes/{$agent->id}/testar/parar", ['request_id' => $requestId])->assertOk();
+
+        return AgentFlow::out(['mensagens' => ['tarde demais']]);
+    });
+
+    $this->actingAs($this->admin)->post("{$this->base}/agentes/{$agent->id}/testar", ['text' => 'oi', 'request_id' => $requestId])
+        ->assertOk()->assertJsonPath('stopped', true)->assertJsonCount(1, 'messages')->assertJsonPath('messages.0.text', 'oi');
 });

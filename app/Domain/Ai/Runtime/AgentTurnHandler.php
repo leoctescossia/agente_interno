@@ -12,6 +12,7 @@ use App\Domain\Ai\Workflows\Models\WorkflowVersion;
 use App\Domain\Ai\Workflows\WorkflowRepository;
 use App\Domain\Conversation\Enums\ConversationStatus;
 use App\Domain\Conversation\Models\Message;
+use App\Domain\Conversation\Turn\TurnCancellation;
 use App\Domain\Conversation\Turn\TurnContext;
 use App\Domain\Conversation\Turn\TurnFailed;
 use App\Domain\Conversation\Turn\TurnHandler;
@@ -93,7 +94,7 @@ final class AgentTurnHandler implements TurnHandler
         try {
             $this->runner->run($run);
         } catch (ExecutionError $e) {
-            $recorder->finish(Execution::FAILED, $this->summary($run, error: $e->getMessage()));
+            $recorder->finish($e->reason === ExecutionError::CANCELLED ? Execution::DISCARDED : Execution::FAILED, $this->summary($run, error: $e->getMessage()));
             if (in_array($e->reason, self::RETRYABLE, true)) {
                 throw new TurnFailed($e->getMessage(), $e->reason);
             }
@@ -101,6 +102,12 @@ final class AgentTurnHandler implements TurnHandler
             return new TurnResult(audit: ['decision' => ['execution_id' => $execution->id, 'erro' => $e->reason]], workflowVersionId: $version->id);
         }
 
+        // Parada pedida enquanto o último modelo respondia: não entrega nada.
+        if (TurnCancellation::requested($context->turn->id)) {
+            $recorder->finish(Execution::DISCARDED, $this->summary($run, error: 'Parada pedida no painel.'));
+
+            return new TurnResult(audit: ['decision' => ['execution_id' => $execution->id, 'erro' => ExecutionError::CANCELLED]], workflowVersionId: $version->id);
+        }
         $messages = $this->packer->pack($run->drafts, $params);
         $recorder->finish($messages !== [] ? Execution::OK : Execution::NO_REPLY, $this->summary($run, $messages !== [] ? array_map(fn ($m) => $m->text, $messages) : []));
 

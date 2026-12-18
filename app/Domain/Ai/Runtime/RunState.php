@@ -3,6 +3,7 @@
 namespace App\Domain\Ai\Runtime;
 
 use App\Domain\Ai\Workflows\Graph;
+use App\Domain\Conversation\Turn\TurnCancellation;
 use App\Domain\Conversation\Turn\TurnContext;
 use App\Domain\Knowledge\Tools\ToolContext;
 use App\Domain\Memory\StateWorkspace;
@@ -111,6 +112,9 @@ final class RunState
     /** @throws ExecutionError */
     public function checkGuards(?string $nodeId): void
     {
+        if (TurnCancellation::requested($this->turn->turn->id)) {
+            throw new ExecutionError(ExecutionError::CANCELLED, 'Parada pedida no painel.', $nodeId);
+        }
         // Em tratamento de erro (saída `erro`), a contingência ganha uma folga para resolver o turno.
         $grace = $this->error !== null;
         if ($this->steps >= (int) $this->params->get('execucao.max_passos') + ($grace ? 2 : 0)) {

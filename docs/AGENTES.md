@@ -350,3 +350,13 @@ Problema real: uma mensagem na conversa de teste rodou o fluxo mais de 15 vezes,
 
 - `state_events.origin` passou para 80 caracteres (as chaves de agente têm até 60).
 - Exceção no commit do turno agora passa por `fail()`: conta como falha, com espera e limite (`ane.turn.max_failures`), em vez de repetir o job imediatamente.
+
+### D-134 — Botão parar nas conversas de teste (18/12/2026)
+
+Enquanto a resposta é gerada, o botão de enviar vira ■ parar, como no ChatGPT e no Claude.
+
+- **Pelo fluxo:** `POST /agentes/{agent}/testes-fluxo/{chave}/parar` chama `Simulator::stop()`.
+  - Turno ainda juntando mensagens ou esperando anexos: fica `discarded` na hora, e o fluxo nem roda.
+  - Turno rodando: `TurnCancellation` (cache, 15 min) é conferido em `RunState::checkGuards` antes de cada passo e de novo depois do último modelo. A chamada ao modelo já em andamento termina, mas nada mais roda e nada é entregue.
+  - A execução fica `descartada`. A parada nunca segue pela saída de erro do nó.
+- **Direto com o agente:** o navegador cancela a espera e chama `POST /agentes/{agent}/testar/parar` com o `request_id`. O servidor guarda só a mensagem da pessoa, sem a resposta.

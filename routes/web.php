@@ -60,6 +60,8 @@ Route::middleware(HandleInertiaRequests::class)->group(function (): void {
             Route::post('/agentes/{agent}/publicar', [AgentController::class, 'publish'])->name('panel.agents.publish');
             Route::post('/agentes/{agent}/versoes/{version}/restaurar', [AgentController::class, 'restore'])->name('panel.agents.restore');
             Route::post('/agentes/{agent}/testar', [AgentController::class, 'test'])->middleware('throttle:30,1')->name('panel.agents.test');
+            Route::post('/agentes/{agent}/testar/parar', [AgentController::class, 'stopTest'])->name('panel.agents.test.stop');
+            Route::post('/agentes/{agent}/testes-fluxo/{key}/parar', [AgentController::class, 'stopFlowTest'])->name('panel.agents.flow-test.stop');
             Route::post('/agentes/{agent}/testes-fluxo', [AgentController::class, 'flowTest'])->middleware('throttle:30,1')->name('panel.agents.flow-test');
             Route::get('/agentes/{agent}/testes-fluxo/{key?}', [AgentController::class, 'flowTestState'])->name('panel.agents.flow-test.state');
             Route::get('/agentes/{agent}/testes/{chat?}', [AgentController::class, 'testChats'])->name('panel.agents.test-chats');

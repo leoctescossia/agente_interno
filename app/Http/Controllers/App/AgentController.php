@@ -18,6 +18,7 @@ use App\Domain\Ai\Supervision\Models\AgentFeedback;
 use App\Domain\Ai\Supervision\Models\SupervisionReview;
 use App\Domain\Ai\Supervision\TestSupervision;
 use App\Domain\Ai\Workflows\WorkflowRepository;
+use App\Domain\Conversation\Turn\TurnCancellation;
 use App\Domain\Llm\LlmException;
 use App\Domain\Panel\AuditLogger;
 use App\Domain\Panel\LineDiff;
@@ -276,6 +277,7 @@ final class AgentController
         abort_unless($user->canOperate(), 403);
         $data = $request->validate([
             'chat_id' => ['nullable', 'string'],
+            'request_id' => ['nullable', 'uuid'],
             'text' => ['nullable', 'string', 'max:8000'],
             'file' => ['nullable', 'file', 'max:'.(int) ceil((int) config('ane.media.max_upload_bytes') / 1024)],
         ]);
@@ -307,6 +309,13 @@ final class AgentController
             $chat->cost_micros += (int) $result->costMicros;
         } catch (LlmException $e) {
             $reply = ['id' => (string) Str::uuid7(), 'role' => 'assistant', 'text' => $e->getMessage(), 'error' => true, 'at' => now()->toIso8601String()];
+        }
+        // A pessoa clicou em parar enquanto o modelo respondia: guarda só a mensagem dela.
+        if (isset($data['request_id']) && TurnCancellation::requested((string) $data['request_id'])) {
+            $chat->messages = array_slice($messages, -AgentTestChat::MAX_MESSAGES);
+            $chat->save();
+
+            return response()->json(['chat' => self::testChat($chat), 'messages' => $chat->messages, 'reviews' => [], 'supervision' => false, 'stopped' => true]);
         }
         $chat->messages = array_slice([...$messages, $reply], -AgentTestChat::MAX_MESSAGES);
         $chat->save();
@@ -377,6 +386,28 @@ final class AgentController
         $simulator->send($key, $data['text'] ?? null, $file, $user, $model->id);
 
         return response()->json([...$simulator->state($key), 'flow' => $this->activeFlow($workflows, $agent)]);
+    }
+
+    /** Botão parar da conversa direta com o agente (pelo id do pedido em andamento). */
+    public function stopTest(Request $request, string $agent): JsonResponse
+    {
+        $this->find($agent);
+        abort_unless($this->user($request)->canOperate(), 403);
+        $data = $request->validate(['request_id' => ['required', 'uuid']]);
+        TurnCancellation::request($data['request_id']);
+
+        return response()->json(['ok' => true]);
+    }
+
+    /** Botão parar da conversa de teste pelo fluxo. */
+    public function stopFlowTest(Request $request, string $agent, string $key, Simulator $simulator, WorkflowRepository $workflows): JsonResponse
+    {
+        $this->find($agent);
+        abort_unless($this->user($request)->canOperate(), 403);
+        abort_unless((bool) preg_match('/^'.Simulator::ACCOUNT.':[a-z0-9]{12}$/', $key), 404);
+        $stopped = $simulator->stop($key);
+
+        return response()->json([...$simulator->state($key), 'flow' => $this->activeFlow($workflows, $agent), 'stopped' => $stopped]);
     }
 
     /** Sem chave: só diz se há fluxo ativo com este agente (a aba de teste passa por ele quando há). */

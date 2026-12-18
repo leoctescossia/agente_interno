@@ -1,5 +1,5 @@
 import { Link, router, useForm, usePage } from '@inertiajs/react';
-import { AlertTriangle, ArrowUp, BadgeCheck, Brain, ChevronDown, FileText, History, Loader2, Paperclip, Plus, RotateCcw, Send, Sparkles, Star, Trash2, Wrench, X } from 'lucide-react';
+import { AlertTriangle, ArrowUp, BadgeCheck, Brain, ChevronDown, FileText, History, Loader2, Paperclip, Plus, RotateCcw, Send, Sparkles, Square, Star, Trash2, Wrench, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AGENT_COLORS, AGENT_SHAPES, AgentAvatar, type AgentShape } from '@/components/AgentAvatar';
 import { Dialog } from '@/components/Dialog';
@@ -408,6 +408,8 @@ interface ChatEntry {
     latencyMs?: number;
     costMicros?: number | null;
     error?: boolean;
+    /** Marcador local de resposta interrompida pelo botão parar (não é salvo). */
+    stopped?: boolean;
     attachment?: { name: string; kind: 'imagem' | 'pdf'; pages: number; totalPages: number } | null;
 }
 
@@ -488,6 +490,17 @@ function TestChat({ agent, url }: { agent: AgentDetail; url: string }) {
     const [pending, setPending] = useState<{ messageId: string; until: number } | null>(null);
     const fileRef = useRef<HTMLInputElement>(null);
     const endRef = useRef<HTMLDivElement>(null);
+    // Pedido em andamento: o botão parar cancela a espera e avisa o servidor para não guardar a resposta.
+    const running = useRef<{ id: string; controller: AbortController } | null>(null);
+    const stop = () => {
+        const current = running.current;
+        if (!current) return;
+        running.current = null;
+        current.controller.abort();
+        void sendJson('POST', `${url}/testar/parar`, { request_id: current.id });
+        setBusy(false);
+        setEntries((cur) => [...cur, { role: 'assistant', text: 'Resposta interrompida.', stopped: true }]);
+    };
     // Revisões da supervisão ficam num painel ao lado, fora da conversa (a escolha de mostrar fica salva).
     const [showPanel, setShowPanel] = useState(() => (typeof window === 'undefined' ? true : window.localStorage.getItem('ane.teste.painelSupervisao') !== '0'));
     const [focused, setFocused] = useState<string | null>(null);
@@ -545,15 +558,28 @@ function TestChat({ agent, url }: { agent: AgentDetail; url: string }) {
         if (chatId) body.append('chat_id', chatId);
         body.append('text', text);
         if (file) body.append('file', file);
+        const requestId = crypto.randomUUID();
+        body.append('request_id', requestId);
+        const controller = new AbortController();
+        running.current = { id: requestId, controller };
         setEntries((cur) => [...cur, { role: 'user', text, attachment: file ? { name: file.name, kind: file.type === 'application/pdf' ? 'pdf' : 'imagem', pages: 0, totalPages: 0 } : null }]);
         setDraft('');
         setFile(null);
         if (fileRef.current) fileRef.current.value = '';
         setBusy(true);
-        const { data } = await postForm<{ chat?: TestChatRef; messages?: ChatEntry[]; supervision?: boolean; message?: string; errors?: Record<string, string[]> }>(
-            `${url}/testar`,
-            body,
-        );
+        let response;
+        try {
+            response = await postForm<{ chat?: TestChatRef; messages?: ChatEntry[]; supervision?: boolean; stopped?: boolean; message?: string; errors?: Record<string, string[]> }>(
+                `${url}/testar`,
+                body,
+                controller.signal,
+            );
+        } catch {
+            return; // parado pela pessoa (o servidor descarta a resposta)
+        }
+        if (running.current?.id !== requestId) return;
+        running.current = null;
+        const { data } = response;
         setBusy(false);
         if (data.chat && data.messages) {
             setChatId(data.chat.id);
@@ -625,7 +651,7 @@ function TestChat({ agent, url }: { agent: AgentDetail; url: string }) {
                             <div
                                 className={cn(
                                     'max-w-[80%] rounded-3xl px-4 py-2.5 text-sm whitespace-pre-wrap',
-                                    e.error ? 'bg-danger/10 text-danger' : e.origin === 'supervisao' ? 'border border-success/40 bg-success/5' : 'bg-bubble',
+                                    e.error ? 'bg-danger/10 text-danger' : e.stopped ? 'border border-dashed border-line text-faint italic' : e.origin === 'supervisao' ? 'border border-success/40 bg-success/5' : 'bg-bubble',
                                 )}
                             >
                                 {e.error ? <AlertTriangle className="mr-1.5 inline size-4" /> : null}
@@ -720,14 +746,26 @@ function TestChat({ agent, url }: { agent: AgentDetail; url: string }) {
                         placeholder={`Mensagem para ${agent.name}`}
                         className="max-h-40 min-h-9 flex-1 resize-none bg-transparent py-2 text-sm outline-none placeholder:text-faint"
                     />
-                    <button
-                        type="submit"
-                        disabled={(!draft.trim() && !file) || busy}
-                        aria-label="Enviar"
-                        className="flex size-9 items-center justify-center rounded-full bg-bubble-me text-bubble-me-fg transition disabled:opacity-30"
-                    >
-                        <ArrowUp className="size-4" />
-                    </button>
+                    {busy ? (
+                        <button
+                            type="button"
+                            onClick={stop}
+                            aria-label="Parar resposta"
+                            title="Parar resposta"
+                            className="flex size-9 items-center justify-center rounded-full bg-bubble-me text-bubble-me-fg transition"
+                        >
+                            <Square className="size-3.5 fill-current" />
+                        </button>
+                    ) : (
+                        <button
+                            type="submit"
+                            disabled={!draft.trim() && !file}
+                            aria-label="Enviar"
+                            className="flex size-9 items-center justify-center rounded-full bg-bubble-me text-bubble-me-fg transition disabled:opacity-30"
+                        >
+                            <ArrowUp className="size-4" />
+                        </button>
+                    )}
                 </div>
             </form>
             </div>

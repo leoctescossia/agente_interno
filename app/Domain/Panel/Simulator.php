@@ -3,12 +3,15 @@
 namespace App\Domain\Panel;
 
 use App\Domain\Ai\Runtime\Models\Execution;
+use App\Domain\Conversation\Enums\MessageStatus;
+use App\Domain\Conversation\Enums\TurnStatus;
 use App\Domain\Conversation\IngestResult;
 use App\Domain\Conversation\MessageIngestor;
 use App\Domain\Conversation\Models\Conversation;
 use App\Domain\Conversation\Models\Message;
 use App\Domain\Conversation\Models\MessageAttachment;
 use App\Domain\Conversation\Models\Turn;
+use App\Domain\Conversation\Turn\TurnCancellation;
 use App\Domain\Memory\StateRepository;
 use App\Domain\Tenancy\ApiKeys;
 use App\Domain\Tenancy\Models\ApiClient;
@@ -90,6 +93,28 @@ final class Simulator
     /**
      * @param  string|null  $draftAgentId  agente cujo RASCUNHO roda no fluxo (conversa de teste do agente)
      */
+    /**
+     * Para o turno em aberto da conversa: se ainda está juntando mensagens ou esperando anexos,
+     * é descartado na hora; se o fluxo já está rodando, para no próximo passo e não responde.
+     */
+    public function stop(string $conversationKey): bool
+    {
+        $conversation = Conversation::query()->where('conversation_key', $conversationKey)->first();
+        $turn = $conversation === null ? null : Turn::query()->where('conversation_id', $conversation->id)
+            ->whereIn('status', [TurnStatus::Collecting, TurnStatus::Processing])->orderByDesc('created_at')->first();
+        if ($turn === null) {
+            return false;
+        }
+        TurnCancellation::request($turn->id);
+        $discarded = Turn::query()->whereKey($turn->id)->where('status', TurnStatus::Collecting)
+            ->update(['status' => TurnStatus::Discarded, 'finished_at' => now(), 'error' => 'Parada pedida no painel.']);
+        if ($discarded > 0) {
+            Message::query()->where('turn_id', $turn->id)->where('direction', Message::DIRECTION_IN)->update(['status' => MessageStatus::NoReply]);
+        }
+
+        return true;
+    }
+
     public function send(string $conversationKey, ?string $text, ?UploadedFile $file, User $user, ?string $draftAgentId = null): IngestResult
     {
         $payload = [

@@ -64,7 +64,8 @@ final class GraphRunner
                 $run->checkGuards($nodeId);
                 $nodeId = $this->execute($run, $node);
             } catch (ExecutionError $e) {
-                $errorExit = $e->isGuard() && $run->error !== null ? null : $run->graph->next($e->nodeId ?? $nodeId, Graph::ERROR);
+                // Parada pedida no painel nunca segue pela saída de erro: encerra o turno.
+                $errorExit = $e->reason === ExecutionError::CANCELLED || ($e->isGuard() && $run->error !== null) ? null : $run->graph->next($e->nodeId ?? $nodeId, Graph::ERROR);
                 if ($errorExit === null || $run->error !== null) {
                     throw $e;
                 }

@@ -25,6 +25,9 @@ final class ExecutionError extends RuntimeException
 
     public const CONFIG = 'configuracao';
 
+    /** Parada pedida no painel (botão parar da conversa de teste). */
+    public const CANCELLED = 'parada';
+
     public function __construct(public readonly string $reason, string $message, public readonly ?string $nodeId = null)
     {
         parent::__construct($message);
@@ -33,6 +36,6 @@ final class ExecutionError extends RuntimeException
     /** Proteções globais do turno: não adianta seguir por outra saída. */
     public function isGuard(): bool
     {
-        return in_array($this->reason, [self::MAX_STEPS, self::MAX_COST, self::MAX_TIME], true);
+        return in_array($this->reason, [self::MAX_STEPS, self::MAX_COST, self::MAX_TIME, self::CANCELLED], true);
     }
 }
