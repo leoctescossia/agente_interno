@@ -41,6 +41,6 @@ it('cadastra documento, indexa, aprova, cria nova versão e aposenta pelo painel
     expect($version->fresh()->status)->toBe(KnowledgeDocumentVersion::RETIRED)
         ->and(AuditLog::query()->where('action', 'knowledge')->count())->toBe(4);
 
-    $this->post($this->base, ['title' => 'X', 'category' => 'Categoria Ruim', 'content' => 'x'])->assertSessionHasErrors('category');
+    $this->post($this->base, ['title' => 'X', 'category' => '!!!', 'content' => 'x'])->assertSessionHasErrors('category');
     $this->actingAs(Panel::user(Role::Operador, tenant: $this->tenant))->post($this->base, ['title' => 'X', 'category' => 'faq', 'content' => 'x'])->assertForbidden();
 });

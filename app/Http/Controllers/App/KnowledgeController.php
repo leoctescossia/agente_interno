@@ -19,6 +19,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Response as HttpResponse;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Inertia\Response;
 use InvalidArgumentException;
@@ -77,6 +78,7 @@ final class KnowledgeController
     public function store(Request $request): RedirectResponse
     {
         $this->ensureAdmin($request);
+        $request->merge(['category' => self::normalizeCategory((string) $request->input('category', ''))]);
         $data = $request->validate([
             'document_id' => ['nullable', 'uuid'],
             'title' => ['required', 'string', 'max:200'],
@@ -85,7 +87,7 @@ final class KnowledgeController
             'file' => ['nullable', 'file', 'max:'.(int) floor((int) config('ane.knowledge.max_file_bytes') / 1024)],
             'reader_model_id' => ['nullable', 'uuid'],
             'mask' => ['nullable', 'boolean'],
-        ]);
+        ], self::MESSAGES);
         $document = ($data['document_id'] ?? null) !== null ? KnowledgeDocument::query()->whereKey($data['document_id'])->firstOrFail() : null;
         $file = $request->file('file');
         $actor = AuditLogger::actor($this->user($request));
@@ -113,13 +115,14 @@ final class KnowledgeController
     public function storeBatchFile(Request $request): JsonResponse
     {
         $this->ensureAdmin($request);
+        $request->merge(['category' => self::normalizeCategory((string) $request->input('category', ''))]);
         $data = $request->validate([
             'title' => ['nullable', 'string', 'max:200'],
             'category' => ['required', 'string', 'max:60', 'regex:/^[a-z0-9_]+(:[a-z0-9_]+)?$/'],
             'file' => ['required', 'file', 'max:'.(int) floor((int) config('ane.knowledge.max_file_bytes') / 1024)],
             'reader_model_id' => ['nullable', 'uuid'],
             'mask' => ['nullable', 'boolean'],
-        ]);
+        ], self::MESSAGES);
         $file = $request->file('file');
         abort_unless($file instanceof UploadedFile, 422);
         $data['title'] = filled($data['title'] ?? null) ? (string) $data['title'] : self::titleFromFilename($file->getClientOriginalName());
@@ -132,6 +135,22 @@ final class KnowledgeController
             'arquivo' => $version->source_name, 'lote' => true]);
 
         return response()->json(['documentId' => $version->document_id, 'title' => $data['title'], 'status' => $version->status]);
+    }
+
+    private const MESSAGES = [
+        'category.required' => 'Informe a categoria (ex.: informativo, prompt, fatura_energia).',
+        'category.regex' => 'Categoria inválida: use letras, números e _ (ex.: informativo, prompt, fatura_energia).',
+        'file.max' => 'Arquivo grande demais.',
+        'file.uploaded' => 'O arquivo não chegou ao servidor (grande demais para o limite do PHP?).',
+    ];
+
+    /** "Prompts da Ane" → "prompts_da_ane"; "Playbook: Objeções" → "playbook:objecoes". */
+    public static function normalizeCategory(string $category): string
+    {
+        $parts = explode(':', Str::lower(Str::ascii(trim($category))), 2);
+        $parts = array_map(fn (string $p) => trim((string) preg_replace('/[^a-z0-9]+/', '_', $p), '_'), $parts);
+
+        return implode(':', array_filter($parts, fn (string $p) => $p !== ''));
     }
 
     /** "fatura_cemig-2026 (1).pdf" → "fatura cemig-2026 (1)". */

@@ -36,6 +36,32 @@ interface FileOptions {
 const METHOD: Record<string, string> = { texto_do_pdf: 'texto do PDF', leitura_por_modelo: 'lido pelo modelo', misto: 'texto do PDF + modelo' };
 
 /** Categorias sugeridas (livres: letras minúsculas, números e _, com subcategoria opcional após ":"). */
+/** Mesma regra do servidor: "Prompts da Ane" → "prompts_da_ane". */
+function normalizeCategory(value: string): string {
+    return value
+        .trim()
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .split(':')
+        .slice(0, 2)
+        .map((p) => p.replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, ''))
+        .filter(Boolean)
+        .join(':');
+}
+
+function CategoryHint({ value }: { value: string }) {
+    const normalized = normalizeCategory(value);
+    if (!value.trim()) return <span className="text-danger">Informe a categoria.</span>;
+    return normalized !== value ? (
+        <span>
+            Será salva como <code className="font-mono">{normalized}</code>
+        </span>
+    ) : (
+        <span>ex.: informativo, prompt, fatura_energia</span>
+    );
+}
+
 const CATEGORIES = ['faq', 'informativo', 'prompt', 'fatura_energia', 'documento_identidade', 'playbook:objecoes'];
 
 interface Props extends FileOptions {
@@ -269,7 +295,7 @@ function DocumentDialog({
                     <Field label="Título" error={form.errors.title}>
                         <Input value={form.data.title} onChange={(e) => form.setData('title', e.target.value)} />
                     </Field>
-                    <Field label="Categoria" error={form.errors.category} hint="ex.: informativo, fatura_energia">
+                    <Field label="Categoria" error={form.errors.category} hint={<CategoryHint value={form.data.category} />}>
                         <Input list="kb-categories" value={form.data.category} onChange={(e) => form.setData('category', e.target.value)} />
                         <datalist id="kb-categories">
                             {CATEGORIES.map((c) => (
@@ -375,6 +401,9 @@ function BatchDialog({ open, onClose, base, fileOptions }: { open: boolean; onCl
     };
     const update = (index: number, patch: Partial<BatchItem>) => setItems((cur) => cur.map((item, i) => (i === index ? { ...item, ...patch } : item)));
 
+    const retryFailed = () => setItems((cur) => cur.map((i) => (i.status === 'erro' && i.file.size <= maxBytes ? { ...i, status: 'pendente', message: undefined } : i)));
+    const failed = items.filter((i) => i.status === 'erro' && i.file.size <= maxBytes).length;
+
     const run = async () => {
         setRunning(true);
         for (const [index, item] of items.entries()) {
@@ -383,7 +412,7 @@ function BatchDialog({ open, onClose, base, fileOptions }: { open: boolean; onCl
             const body = new FormData();
             body.append('file', item.file);
             body.append('title', item.title);
-            body.append('category', category);
+            body.append('category', normalizeCategory(category));
             if (modelId) body.append('reader_model_id', modelId);
             body.append('mask', mask ? '1' : '0');
             const { ok, data } = await postForm<{ documentId?: string; message?: string; errors?: Record<string, string[]> }>(`${base}/lote`, body);
@@ -409,7 +438,7 @@ function BatchDialog({ open, onClose, base, fileOptions }: { open: boolean; onCl
         >
             <div className="space-y-4">
                 <div className="grid gap-4 sm:grid-cols-2">
-                    <Field label="Categoria (para todos)" hint="ex.: informativo, fatura_energia">
+                    <Field label="Categoria (para todos)" hint={<CategoryHint value={category} />}>
                         <Input list="kb-categories-batch" value={category} onChange={(e) => setCategory(e.target.value)} disabled={running} />
                         <datalist id="kb-categories-batch">
                             {CATEGORIES.map((c) => (
@@ -488,12 +517,17 @@ function BatchDialog({ open, onClose, base, fileOptions }: { open: boolean; onCl
                 ) : null}
                 <div className="flex items-center justify-end gap-2">
                     {done ? <span className="mr-auto text-xs text-muted">{`${sent} de ${items.length} enviados. A leitura e a indexação continuam em segundo plano.`}</span> : null}
+                    {!running && failed > 0 ? (
+                        <Button variant="secondary" onClick={retryFailed}>
+                            Tentar de novo os {failed} com erro
+                        </Button>
+                    ) : null}
                     {done ? (
                         <Button variant="secondary" onClick={close}>
                             Fechar
                         </Button>
                     ) : null}
-                    <Button onClick={() => void run()} disabled={running || !category || !items.some((i) => i.status === 'pendente')}>
+                    <Button onClick={() => void run()} disabled={running || !normalizeCategory(category) || !items.some((i) => i.status === 'pendente')}>
                         {running ? <Loader2 className="size-4 animate-spin" /> : null}
                         {running ? 'Enviando…' : `Enviar ${items.filter((i) => i.status === 'pendente').length} arquivo(s)`}
                     </Button>

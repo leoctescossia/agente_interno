@@ -58,7 +58,7 @@ export const Input = forwardRef<HTMLInputElement, React.InputHTMLAttributes<HTML
     );
 });
 
-export function Field({ label, error, hint, children }: { label: string; error?: string; hint?: string; children: React.ReactNode }) {
+export function Field({ label, error, hint, children }: { label: string; error?: string; hint?: React.ReactNode; children: React.ReactNode }) {
     return (
         <label className="block space-y-1.5">
             <span className="text-[13px] font-medium text-fg">{label}</span>

@@ -128,3 +128,13 @@ it('envio em lote: cada arquivo vira um documento, com título do nome do arquiv
     Queue::assertPushed(ReadKnowledgeFileJob::class, 2);
     $this->actingAs(Panel::user(Role::Operador, tenant: $this->tenant))->postJson($url, ['file' => $pdf('a.pdf'), 'category' => 'faq'])->assertForbidden();
 });
+
+it('a categoria é ajustada ao formato (maiúsculas, espaços e acentos)', function () {
+    $pdf = UploadedFile::fake()->createWithContent('p.pdf', SyntheticMedia::textPdf([['PROMPT']]));
+    $this->actingAs($this->admin)->postJson("{$this->base}/lote", ['file' => $pdf, 'category' => ' Prompts da Ane '])->assertOk();
+    $this->actingAs($this->admin)->post($this->base, ['title' => 'Objeções', 'category' => 'Playbook: Objeções', 'content' => 'texto'])->assertSessionHas('status');
+    expect(KnowledgeDocument::query()->orderBy('created_at')->pluck('category')->all())->toBe(['prompts_da_ane', 'playbook:objecoes']);
+
+    $this->actingAs($this->admin)->postJson("{$this->base}/lote", ['file' => $pdf, 'category' => '!!!'])
+        ->assertStatus(422)->assertJsonPath('errors.category.0', 'Informe a categoria (ex.: informativo, prompt, fatura_energia).');
+});
