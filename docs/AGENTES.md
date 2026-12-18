@@ -310,3 +310,11 @@ Pedido do usuário: anexar PDFs e imagens à base (informativos, prompts, fatura
 - **Mascarar dados pessoais** (ligado por padrão no diálogo): tudo passa pelo modelo, e nome, CPF, RG, endereço, telefone e números de documento viram marcadores ([NOME], [CPF]…), mantendo formato e layout. O que está na base pode ser repetido pelos agentes a qualquer cliente.
 - **Revisão humana mantida:** a versão só é consultada depois de aprovada. A tela pede para conferir o texto lido em "Conteúdo" antes de aprovar e atualiza sozinha durante a leitura e a indexação. O arquivo original abre só para admin, e cada abertura vai para a auditoria.
 - **Chave da OpenAI:** sem `OPENAI_API_KEY` no `.env`, os embeddings da base e a análise de mídia (`OpenAiProvider`) usam a chave da conexão OpenAI do painel do tenant. Antes disso, a base não indexava nada neste ambiente.
+
+### D-129 — Envio em lote na base de conhecimento (18/12/2026)
+
+Pedido do usuário: anexar vários arquivos de uma vez.
+
+- **Botão "Lote"** na Base de conhecimento. Categoria, modelo de leitura e máscara de dados pessoais valem para todos. Cada arquivo vira um **documento novo**, com o título vindo do nome do arquivo (editável antes de enviar), e segue o fluxo da D-128: leitura, indexação e aprovação de cada um.
+- **Um arquivo por requisição** (`POST conhecimento/lote`, JSON), na ordem, com o andamento de cada arquivo na tela. Assim o limite de envio (`post_max_size` de 25 MB, `client_max_body_size` do nginx) vale por arquivo e não pelo lote inteiro. Um erro num arquivo não para os outros. São até 50 arquivos por lote, com até 20 MB cada (`ane.knowledge.max_file_bytes`, igual ao `upload_max_filesize` do `docker/php.ini`).
+- **Ambiente local:** o PHP do sistema limitava uploads a 2 MB. O servidor de desenvolvimento passa a subir com `PHP_INI_SCAN_DIR=":$PWD/docker"`, que aplica o `docker/php.ini` (README).

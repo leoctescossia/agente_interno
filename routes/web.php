@@ -101,6 +101,7 @@ Route::middleware(HandleInertiaRequests::class)->group(function (): void {
             Route::get('/conhecimento', [KnowledgeController::class, 'index'])->name('panel.knowledge');
             Route::get('/conhecimento/{document}', [KnowledgeController::class, 'index'])->name('panel.knowledge.show');
             Route::post('/conhecimento', [KnowledgeController::class, 'store'])->name('panel.knowledge.store');
+            Route::post('/conhecimento/lote', [KnowledgeController::class, 'storeBatchFile'])->middleware('throttle:120,1')->name('panel.knowledge.batch');
             Route::post('/conhecimento/versoes/{version}/aprovar', [KnowledgeController::class, 'approve'])->name('panel.knowledge.approve');
             Route::post('/conhecimento/versoes/{version}/aposentar', [KnowledgeController::class, 'retire'])->name('panel.knowledge.retire');
             Route::get('/conhecimento/versoes/{version}/arquivo', [KnowledgeController::class, 'file'])->name('panel.knowledge.file');

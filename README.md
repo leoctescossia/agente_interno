@@ -42,7 +42,9 @@ php artisan ane:client:create demo "n8n" --callback=https://seu-sistema/callback
 php artisan ane:user:create voce@empresa.com "Seu Nome" --role=admin --pii   # mostra a senha UMA vez
 
 npm install && npm run build      # painel React (ou `npm run dev` durante o desenvolvimento)
-php artisan serve --port=8080     # API e painel em http://127.0.0.1:8080/painel (login em /entrar)
+PHP_INI_SCAN_DIR=":$PWD/docker" php artisan serve --port=8080   # API e painel em http://127.0.0.1:8080/painel (login em /entrar)
+                                  # o PHP_INI_SCAN_DIR aplica o docker/php.ini (uploads de até 20 MB, como em produção);
+                                  # sem ele, o PHP do sistema costuma limitar uploads a 2 MB
 php artisan reverb:start          # tempo real do painel (porta 8081)
 php artisan horizon               # filas: turns, media, deliveries, knowledge, default (dry-run)
 php artisan schedule:work         # sweepers (rede de segurança da fila)

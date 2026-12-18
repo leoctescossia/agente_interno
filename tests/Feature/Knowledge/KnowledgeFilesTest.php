@@ -5,6 +5,7 @@ use App\Domain\Ai\Providers\Models\ProviderConnection;
 use App\Domain\Ai\Providers\Models\ProviderModel;
 use App\Domain\Ai\Providers\ProviderType;
 use App\Domain\Knowledge\KnowledgeFileReader;
+use App\Domain\Knowledge\Models\KnowledgeDocument;
 use App\Domain\Knowledge\Models\KnowledgeDocumentVersion;
 use App\Domain\Llm\LlmException;
 use App\Domain\Llm\Providers\OpenAiProvider;
@@ -110,4 +111,20 @@ it('sem OPENAI_API_KEY no .env, mídia e base usam a chave da conexão OpenAI do
 
     config(['ane.llm.openai.api_key' => 'sk-do-env']);
     expect(OpenAiProvider::credentials()[0])->toBe('sk-do-env');
+});
+
+it('envio em lote: cada arquivo vira um documento, com título do nome do arquivo, e erros vêm por arquivo', function () {
+    $url = "{$this->base}/lote";
+    $pdf = fn (string $name) => UploadedFile::fake()->createWithContent($name, SyntheticMedia::textPdf([['DOCUMENTO '.$name]]));
+
+    $this->actingAs($this->admin)->postJson($url, ['file' => $pdf('fatura_cemig_2026.pdf'), 'category' => 'fatura_energia', 'mask' => 0])
+        ->assertOk()->assertJsonPath('title', 'fatura cemig 2026')->assertJsonPath('status', KnowledgeDocumentVersion::EXTRACTING);
+    $this->actingAs($this->admin)->postJson($url, ['file' => $pdf('outro.pdf'), 'title' => 'Informativo de adesão', 'category' => 'informativo'])
+        ->assertOk()->assertJsonPath('title', 'Informativo de adesão');
+    $this->actingAs($this->admin)->postJson($url, ['file' => UploadedFile::fake()->createWithContent('x.txt', 'oi'), 'category' => 'informativo'])
+        ->assertStatus(422)->assertJsonPath('message', 'Envie um PDF ou uma imagem (JPG, PNG, WEBP, HEIC).');
+
+    expect(KnowledgeDocument::query()->orderBy('created_at')->pluck('title')->all())->toBe(['fatura cemig 2026', 'Informativo de adesão']);
+    Queue::assertPushed(ReadKnowledgeFileJob::class, 2);
+    $this->actingAs(Panel::user(Role::Operador, tenant: $this->tenant))->postJson($url, ['file' => $pdf('a.pdf'), 'category' => 'faq'])->assertForbidden();
 });

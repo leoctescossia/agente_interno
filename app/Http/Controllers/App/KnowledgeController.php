@@ -13,6 +13,7 @@ use App\Domain\Media\Image\ImageToolkit;
 use App\Domain\Media\MediaProblem;
 use App\Domain\Panel\AuditLogger;
 use App\Http\Controllers\App\Concerns\PanelContext;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response as HttpResponse;
@@ -64,6 +65,7 @@ final class KnowledgeController
             'maxChars' => (int) config('ane.knowledge.max_document_chars'),
             'maxFileMb' => (int) floor((int) config('ane.knowledge.max_file_bytes') / 1024 / 1024),
             'maxFilePages' => (int) config('ane.knowledge.max_file_pages'),
+            'maxBatchFiles' => (int) config('ane.knowledge.max_batch_files'),
             'readerModels' => ProviderModel::query()->where('enabled', true)->orderBy('label')->get()
                 ->filter(fn (ProviderModel $m) => $m->caps()->vision)->map(fn (ProviderModel $m) => ['id' => $m->id, 'label' => $m->label])->values(),
             'readerModelId' => $this->tenant()->setting('conhecimento.modelo_leitura'),
@@ -102,6 +104,42 @@ final class KnowledgeController
         return redirect($this->panelUrl('conhecimento/'.$version->document_id))->with('status', $version->status === KnowledgeDocumentVersion::EXTRACTING
             ? "Versão {$version->version} cadastrada: lendo o arquivo. Depois da leitura e da indexação, confira o texto e aprove."
             : "Versão {$version->version} cadastrada ({$version->status}). Aprove depois que a indexação terminar.");
+    }
+
+    /**
+     * Envio em lote (D-129): a tela manda um arquivo por requisição (cada um vira um documento novo,
+     * com o título tirado do nome do arquivo) e mostra o andamento de cada um.
+     */
+    public function storeBatchFile(Request $request): JsonResponse
+    {
+        $this->ensureAdmin($request);
+        $data = $request->validate([
+            'title' => ['nullable', 'string', 'max:200'],
+            'category' => ['required', 'string', 'max:60', 'regex:/^[a-z0-9_]+(:[a-z0-9_]+)?$/'],
+            'file' => ['required', 'file', 'max:'.(int) floor((int) config('ane.knowledge.max_file_bytes') / 1024)],
+            'reader_model_id' => ['nullable', 'uuid'],
+            'mask' => ['nullable', 'boolean'],
+        ]);
+        $file = $request->file('file');
+        abort_unless($file instanceof UploadedFile, 422);
+        $data['title'] = filled($data['title'] ?? null) ? (string) $data['title'] : self::titleFromFilename($file->getClientOriginalName());
+        try {
+            $version = $this->storeFile($file, $data, AuditLogger::actor($this->user($request)), null);
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+        $this->audit->log(AuditLogger::KNOWLEDGE, $version, null, ['acao' => 'nova_versao', 'documento' => $data['title'], 'versao' => $version->version,
+            'arquivo' => $version->source_name, 'lote' => true]);
+
+        return response()->json(['documentId' => $version->document_id, 'title' => $data['title'], 'status' => $version->status]);
+    }
+
+    /** "fatura_cemig-2026 (1).pdf" → "fatura cemig-2026 (1)". */
+    public static function titleFromFilename(string $name): string
+    {
+        $title = trim((string) preg_replace('/[_\s]+/u', ' ', pathinfo($name, PATHINFO_FILENAME)));
+
+        return mb_substr($title !== '' ? $title : 'Arquivo', 0, 200);
     }
 
     /** @param array<string, mixed> $data */

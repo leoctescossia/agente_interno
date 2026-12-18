@@ -1,5 +1,5 @@
 import { Link, router, useForm, usePage } from '@inertiajs/react';
-import { Archive, BadgeCheck, BookOpen, FilePlus2, FileText, Loader2 } from 'lucide-react';
+import { AlertTriangle, Archive, BadgeCheck, BookOpen, CheckCircle2, FilePlus2, FileText, Files, Loader2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Dialog } from '@/components/Dialog';
 import { Empty, Json } from '@/components/data';
@@ -8,6 +8,7 @@ import { Badge, Button, Field, Input, Segmented, Select, Textarea } from '@/comp
 import { AppLayout } from '@/layouts/AppLayout';
 import { cn } from '@/lib/cn';
 import { dateTime } from '@/lib/format';
+import { postForm } from '@/lib/http';
 
 interface Version {
     id: string;
@@ -29,6 +30,7 @@ interface FileOptions {
     readerModelId: string | null;
     maxFileMb: number;
     maxFilePages: number;
+    maxBatchFiles: number;
 }
 
 const METHOD: Record<string, string> = { texto_do_pdf: 'texto do PDF', leitura_por_modelo: 'lido pelo modelo', misto: 'texto do PDF + modelo' };
@@ -55,6 +57,7 @@ export default function KnowledgeIndex({ documents, selected, maxChars, canEdit,
     const { tenant } = usePage().props;
     const base = `/painel/${tenant?.slug}/conhecimento`;
     const [editor, setEditor] = useState<'new' | 'version' | null>(null);
+    const [batchOpen, setBatchOpen] = useState(false);
     const [viewing, setViewing] = useState<Version | null>(null);
     // Enquanto um arquivo é lido ou uma versão é indexada, atualiza a cada 3 s.
     const busy = selected?.versions.some((v) => v.status === 'extracting' || v.status === 'indexing') ?? false;
@@ -71,9 +74,14 @@ export default function KnowledgeIndex({ documents, selected, maxChars, canEdit,
                     <div className="flex items-center justify-between px-4 pt-4 pb-2">
                         <h1 className="text-base font-semibold">Base de conhecimento</h1>
                         {canEdit ? (
-                            <Button size="sm" onClick={() => setEditor('new')}>
-                                <FilePlus2 className="size-4" /> Novo
-                            </Button>
+                            <div className="flex gap-1.5">
+                                <Button variant="secondary" size="sm" onClick={() => setBatchOpen(true)} title="Vários arquivos de uma vez">
+                                    <Files className="size-4" /> Lote
+                                </Button>
+                                <Button size="sm" onClick={() => setEditor('new')}>
+                                    <FilePlus2 className="size-4" /> Novo
+                                </Button>
+                            </div>
                         ) : null}
                     </div>
                     <p className="px-4 pb-3 text-xs text-muted">Usada pelo nó Base de conhecimento e pela ferramenta dos agentes. Só versões aprovadas são consultadas.</p>
@@ -189,6 +197,7 @@ export default function KnowledgeIndex({ documents, selected, maxChars, canEdit,
                 fileOptions={fileOptions}
                 document={editor === 'version' && selected ? { id: selected.id, title: selected.title, category: selected.category, content: selected.versions[0]?.content ?? '' } : null}
             />
+            <BatchDialog open={batchOpen} onClose={() => setBatchOpen(false)} base={base} fileOptions={fileOptions} />
             <Dialog open={viewing !== null} onOpenChange={(o) => !o && setViewing(null)} title={viewing ? `v${viewing.version}` : ''} className="max-w-3xl">
                 {viewing ? <Json value={viewing.content} className="max-h-[60vh] font-sans text-sm" /> : null}
             </Dialog>
@@ -322,6 +331,174 @@ function DocumentDialog({
                     </Button>
                 </div>
             </form>
+        </Dialog>
+    );
+}
+
+interface BatchItem {
+    file: File;
+    title: string;
+    status: 'pendente' | 'enviando' | 'enviado' | 'erro';
+    message?: string;
+    documentId?: string;
+}
+
+const ACCEPT = 'application/pdf,image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif';
+
+/** Envio em lote: um arquivo por requisição; cada arquivo vira um documento (título do nome do arquivo, editável). */
+function BatchDialog({ open, onClose, base, fileOptions }: { open: boolean; onClose: () => void; base: string; fileOptions: FileOptions }) {
+    const [items, setItems] = useState<BatchItem[]>([]);
+    const [category, setCategory] = useState('informativo');
+    const [modelId, setModelId] = useState(fileOptions.readerModelId ?? fileOptions.readerModels[0]?.id ?? '');
+    const [mask, setMask] = useState(true);
+    const [running, setRunning] = useState(false);
+    const maxBytes = fileOptions.maxFileMb * 1024 * 1024;
+    const done = items.length > 0 && items.every((i) => i.status === 'enviado' || i.status === 'erro');
+    const sent = items.filter((i) => i.status === 'enviado').length;
+
+    const add = (files: FileList | null) => {
+        const list = Array.from(files ?? []);
+        setItems((cur) =>
+            [
+                ...cur,
+                ...list.map((file): BatchItem => {
+                    const tooBig = file.size > maxBytes;
+                    return {
+                        file,
+                        title: file.name.replace(/\.[^.]+$/, '').replace(/[_\s]+/g, ' ').trim(),
+                        status: tooBig ? 'erro' : 'pendente',
+                        message: tooBig ? `maior que ${fileOptions.maxFileMb} MB` : undefined,
+                    };
+                }),
+            ].slice(0, fileOptions.maxBatchFiles),
+        );
+    };
+    const update = (index: number, patch: Partial<BatchItem>) => setItems((cur) => cur.map((item, i) => (i === index ? { ...item, ...patch } : item)));
+
+    const run = async () => {
+        setRunning(true);
+        for (const [index, item] of items.entries()) {
+            if (item.status !== 'pendente') continue;
+            update(index, { status: 'enviando' });
+            const body = new FormData();
+            body.append('file', item.file);
+            body.append('title', item.title);
+            body.append('category', category);
+            if (modelId) body.append('reader_model_id', modelId);
+            body.append('mask', mask ? '1' : '0');
+            const { ok, data } = await postForm<{ documentId?: string; message?: string; errors?: Record<string, string[]> }>(`${base}/lote`, body);
+            update(index, ok ? { status: 'enviado', documentId: data.documentId } : { status: 'erro', message: Object.values(data.errors ?? {})[0]?.[0] ?? data.message ?? 'falhou' });
+        }
+        setRunning(false);
+        router.reload({ only: ['documents'] });
+    };
+
+    const close = () => {
+        if (running) return;
+        setItems([]);
+        onClose();
+    };
+
+    return (
+        <Dialog
+            open={open}
+            onOpenChange={(o) => !o && close()}
+            title="Enviar arquivos em lote"
+            description="Cada arquivo vira um documento novo, com as mesmas opções. Depois da leitura e da indexação, confira e aprove cada um."
+            className="max-w-3xl"
+        >
+            <div className="space-y-4">
+                <div className="grid gap-4 sm:grid-cols-2">
+                    <Field label="Categoria (para todos)" hint="ex.: informativo, fatura_energia">
+                        <Input list="kb-categories-batch" value={category} onChange={(e) => setCategory(e.target.value)} disabled={running} />
+                        <datalist id="kb-categories-batch">
+                            {CATEGORIES.map((c) => (
+                                <option key={c} value={c} />
+                            ))}
+                        </datalist>
+                    </Field>
+                    <Field label="Modelo que lê imagens">
+                        <Select value={modelId} onChange={(e) => setModelId(e.target.value)} disabled={running}>
+                            {fileOptions.readerModels.length === 0 ? <option value="">Nenhum modelo com leitura de imagem habilitado</option> : null}
+                            {fileOptions.readerModels.map((m) => (
+                                <option key={m.id} value={m.id}>
+                                    {m.label}
+                                </option>
+                            ))}
+                        </Select>
+                    </Field>
+                </div>
+                <div className="flex items-start gap-3 rounded-2xl bg-surface-2 p-3">
+                    <Switch checked={mask} onChange={setMask} label="Mascarar dados pessoais" disabled={running} />
+                    <div className="text-sm">
+                        <p className="font-medium">Mascarar dados pessoais</p>
+                        <p className="text-xs text-muted">Recomendado para faturas e documentos de identidade de pessoas reais. Desligue para informativos e prompts da empresa.</p>
+                    </div>
+                </div>
+                <Field
+                    label={`Arquivos (${items.length}/${fileOptions.maxBatchFiles})`}
+                    hint={`PDF ou imagem, até ${fileOptions.maxFileMb} MB cada. Pode selecionar vários de uma vez ou adicionar em mais de uma escolha.`}
+                >
+                    <Input
+                        type="file"
+                        multiple
+                        accept={ACCEPT}
+                        disabled={running || items.length >= fileOptions.maxBatchFiles}
+                        onChange={(e) => {
+                            add(e.target.files);
+                            e.target.value = '';
+                        }}
+                    />
+                </Field>
+                {items.length > 0 ? (
+                    <ul className="scroll-thin max-h-72 space-y-1.5 overflow-y-auto">
+                        {items.map((item, index) => (
+                            <li key={index} className="flex items-center gap-2 rounded-2xl border border-line px-3 py-2">
+                                {item.status === 'enviando' ? (
+                                    <Loader2 className="size-4 shrink-0 animate-spin text-muted" />
+                                ) : item.status === 'enviado' ? (
+                                    <CheckCircle2 className="size-4 shrink-0 text-success" />
+                                ) : item.status === 'erro' ? (
+                                    <AlertTriangle className="size-4 shrink-0 text-danger" />
+                                ) : (
+                                    <FileText className="size-4 shrink-0 text-muted" />
+                                )}
+                                <div className="min-w-0 flex-1">
+                                    {item.status === 'pendente' && !running ? (
+                                        <Input className="h-8 text-sm" value={item.title} onChange={(e) => update(index, { title: e.target.value })} aria-label={`Título de ${item.file.name}`} />
+                                    ) : item.documentId ? (
+                                        <Link href={`${base}/${item.documentId}`} className="block truncate text-sm text-accent hover:underline">
+                                            {item.title}
+                                        </Link>
+                                    ) : (
+                                        <span className="block truncate text-sm">{item.title}</span>
+                                    )}
+                                    <span className="block truncate text-[11px] text-faint">
+                                        {item.file.name} · {(item.file.size / 1024 / 1024).toFixed(1)} MB{item.message ? ` · ${item.message}` : ''}
+                                    </span>
+                                </div>
+                                {!running && item.status !== 'enviado' ? (
+                                    <button type="button" aria-label="Tirar da lista" onClick={() => setItems((cur) => cur.filter((_, i) => i !== index))}>
+                                        <X className="size-4 text-muted" />
+                                    </button>
+                                ) : null}
+                            </li>
+                        ))}
+                    </ul>
+                ) : null}
+                <div className="flex items-center justify-end gap-2">
+                    {done ? <span className="mr-auto text-xs text-muted">{`${sent} de ${items.length} enviados. A leitura e a indexação continuam em segundo plano.`}</span> : null}
+                    {done ? (
+                        <Button variant="secondary" onClick={close}>
+                            Fechar
+                        </Button>
+                    ) : null}
+                    <Button onClick={() => void run()} disabled={running || !category || !items.some((i) => i.status === 'pendente')}>
+                        {running ? <Loader2 className="size-4 animate-spin" /> : null}
+                        {running ? 'Enviando…' : `Enviar ${items.filter((i) => i.status === 'pendente').length} arquivo(s)`}
+                    </Button>
+                </div>
+            </div>
         </Dialog>
     );
 }

@@ -174,7 +174,8 @@ return [
         'overlap_chars' => 250,
         'max_document_chars' => 400_000,
         // Arquivos (PDF e imagens) anexados à base (D-128): lidos por um modelo com visão do painel.
-        'max_file_bytes' => 25 * 1024 * 1024,
+        'max_file_bytes' => 20 * 1024 * 1024, // = upload_max_filesize do docker/php.ini
+        'max_batch_files' => 50, // envio em lote: um arquivo por requisição, cada um vira um documento
         'max_file_pages' => 40,
         'pages_per_call' => 4,
         'read_dpi' => 150,
