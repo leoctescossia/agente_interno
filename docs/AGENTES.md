@@ -335,3 +335,12 @@ Problema real: um passo do assistente pelo plano do Claude passou dos 100 s do C
 
 - **Tempo por pedido:** `ChatRequest.timeoutS` (o Claude Code respeita). O assistente usa `ane.claude_code.long_timeout_s` (`ANE_CLAUDE_CODE_LONG_TIMEOUT_S`, padrão 300 s). O resto continua com `timeout_s` (100 s). O estouro vira uma mensagem clara, não mais "falha inesperada".
 - **Contexto encurtado** (`PanelAssistant::compact`): fora das 6 mensagens mais recentes, resultados de ferramenta com mais de 2500 caracteres e textos longos nos argumentos (como um prompt já aplicado) são cortados, com a nota "chame a ferramenta de novo se precisar". As mensagens recentes vão inteiras.
+
+### D-132 — Conversa de teste pelo fluxo ativo (18/12/2026)
+
+Problema real: o fluxo "Análise de arquivos" estava ativo, mas as faturas enviadas na Conversa de teste da Mariana não rodaram o fluxo, porque essa conversa fala direto com o rascunho do agente (`AgentTester`). O histórico de execuções ficou vazio.
+
+- A aba "Conversa de teste" ganhou dois modos: **Só o agente (rascunho)**, o comportamento anterior, e **Pelo fluxo ativo**.
+- O modo "pelo fluxo" usa o `Simulator`, o mesmo caminho da API: ingestão, nó de mídia, agentes **publicados**, supervisão e execução no histórico. As rotas são `POST /agentes/{agent}/testes-fluxo` e `GET /agentes/{agent}/testes-fluxo/{chave}`, só para operador ou admin.
+- A tela mostra o fluxo e a versão, avisa se o agente não está no fluxo, mostra o estado de cada anexo (lendo, lido, recusado) e tem o link "ver execução".
+- `Simulator::state()` agora atende o Simulador e a conversa de teste.

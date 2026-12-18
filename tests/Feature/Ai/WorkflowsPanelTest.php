@@ -186,3 +186,36 @@ it('o editor e a lista de fluxos mostram as execuções do fluxo; mensagens sem 
             ->where('unrun.0.error', fn ($e) => str_contains($e, 'Nenhum fluxo ativo'))
             ->etc());
 });
+
+it('a conversa de teste do agente pelo fluxo ativo segue o caminho real e vira execução', function () {
+    Queue::fake();
+    $agent = $this->flow->agents['recepcao'];
+    $url = "{$this->base}/agentes/{$agent->id}/testes-fluxo";
+    $this->flow->driver->push(AgentFlow::out(['mensagens' => ['Recebi sua fatura!']]));
+
+    $this->actingAs($this->reader)->post($url, ['text' => 'oi'])->assertForbidden();
+    $state = $this->actingAs($this->admin)->post($url, ['text' => 'segue a fatura'])->assertOk()
+        ->assertJsonPath('flow.includesAgent', true)
+        ->assertJsonPath('flow.version', 1)
+        ->assertJsonPath('waiting', true)
+        ->json();
+    expect($state['conversationKey'])->toStartWith('simulador:');
+
+    $turn = $this->asTenant($this->tenant, fn () => Turn::query()->sole());
+    $this->travel(5)->seconds();
+    $this->asTenant($this->tenant, fn () => app(TurnOrchestrator::class)->run($turn->id));
+
+    $after = $this->actingAs($this->admin)->getJson("{$url}/{$state['conversationKey']}")->assertOk()
+        ->assertJsonPath('waiting', false)
+        ->assertJsonPath('executionStatus', 'ok')
+        ->json();
+    expect(collect($after['messages'])->pluck('text')->all())->toBe(['segue a fatura', 'Recebi sua fatura!']);
+    $this->actingAs($this->admin)->get("{$this->base}/fluxos/{$this->flow->workflow->id}")
+        ->assertInertia(fn (Assert $page) => $page->has('executions', 1)->etc());
+
+    // Mesma conversa continua com a chave; chave inválida não abre; sem fluxo ativo avisa.
+    $this->actingAs($this->admin)->getJson("{$url}/qualquer-coisa")->assertNotFound();
+    $this->asTenant($this->tenant, fn () => $this->flow->workflow->forceFill(['active' => false])->save());
+    $this->actingAs($this->admin)->postJson($url, ['text' => 'oi', 'chave' => $state['conversationKey']])->assertStatus(422)
+        ->assertJsonPath('errors.text.0', fn ($m) => str_contains($m, 'Nenhum fluxo ativo'));
+});

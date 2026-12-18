@@ -21,6 +21,7 @@ use App\Domain\Ai\Workflows\WorkflowRepository;
 use App\Domain\Llm\LlmException;
 use App\Domain\Panel\AuditLogger;
 use App\Domain\Panel\LineDiff;
+use App\Domain\Panel\Simulator;
 use App\Domain\Tenancy\Models\Tenant;
 use App\Domain\Tenancy\TenantContext;
 use App\Jobs\ManagerRunJob;
@@ -347,6 +348,59 @@ final class AgentController
         }
 
         return response()->json(['chats' => $query->orderByDesc('updated_at')->limit(30)->get()->map(fn (AgentTestChat $c) => self::testChat($c))->values()]);
+    }
+
+    /**
+     * Conversa de teste PELO FLUXO ATIVO: a mensagem segue o mesmo caminho de um cliente real
+     * (ingestão → nó de mídia → agentes publicados → resposta) e vira execução no histórico.
+     */
+    public function flowTest(Request $request, string $agent, Simulator $simulator, WorkflowRepository $workflows): JsonResponse
+    {
+        $this->find($agent);
+        $user = $this->user($request);
+        abort_unless($user->canOperate(), 403);
+        $data = $request->validate([
+            'chave' => ['nullable', 'string', 'regex:/^'.Simulator::ACCOUNT.':[a-z0-9]{12}$/'],
+            'text' => ['nullable', 'string', 'max:'.(int) config('ane.messages.max_text_chars')],
+            'file' => ['nullable', 'file', 'max:'.(int) ceil((int) config('ane.media.max_upload_bytes') / 1024)],
+        ]);
+        $file = $request->file('file');
+        $file = $file instanceof UploadedFile ? $file : null;
+        if (blank($data['text'] ?? null) && $file === null) {
+            throw ValidationException::withMessages(['text' => 'Escreva uma mensagem ou anexe um arquivo.']);
+        }
+        if ($workflows->activeVersion() === null) {
+            throw ValidationException::withMessages(['text' => 'Nenhum fluxo ativo publicado: ative um fluxo para testar por ele.']);
+        }
+        $key = $data['chave'] ?? Simulator::newConversationKey();
+        $simulator->send($key, $data['text'] ?? null, $file, $user);
+
+        return response()->json([...$simulator->state($key), 'flow' => $this->activeFlow($workflows, $agent)]);
+    }
+
+    public function flowTestState(Request $request, string $agent, string $key, Simulator $simulator, WorkflowRepository $workflows): JsonResponse
+    {
+        $this->find($agent);
+        abort_unless($this->user($request)->canOperate(), 403);
+        abort_unless((bool) preg_match('/^'.Simulator::ACCOUNT.':[a-z0-9]{12}$/', $key), 404);
+
+        return response()->json([...$simulator->state($key), 'flow' => $this->activeFlow($workflows, $agent)]);
+    }
+
+    /** @return array<string, mixed>|null */
+    private function activeFlow(WorkflowRepository $workflows, string $agent): ?array
+    {
+        $version = $workflows->activeVersion();
+        if ($version === null) {
+            return null;
+        }
+
+        return [
+            'id' => $version->workflow_id,
+            'name' => $version->workflow->name,
+            'version' => $version->version,
+            'includesAgent' => in_array($agent, $version->toGraph()->agentIds(), true),
+        ];
     }
 
     public function deleteTestChat(Request $request, string $agent, string $chat, TestAttachments $attachments): JsonResponse

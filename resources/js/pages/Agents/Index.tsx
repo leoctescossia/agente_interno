@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AGENT_COLORS, AGENT_SHAPES, AgentAvatar, type AgentShape } from '@/components/AgentAvatar';
 import { Dialog } from '@/components/Dialog';
 import { Switch } from '@/components/Switch';
+import { FlowTestChat } from '@/components/FlowTestChat';
 import { type Review, SupervisionReviewCard, VERDICT } from '@/components/SupervisionReview';
 import { Badge, Button, Field, IconButton, Input, Segmented, Select, Textarea } from '@/components/ui';
 import { AppLayout } from '@/layouts/AppLayout';
@@ -281,7 +282,7 @@ function AgentWorkspace(props: Props & { agent: AgentDetail; base: string; tab: 
                     />
                 </header>
                 <div className="min-h-0 flex-1">
-                    {tab === 'conversa' ? <TestChat agent={agent} url={url} /> : null}
+                    {tab === 'conversa' ? <TestModes agent={agent} url={url} /> : null}
                     {tab === 'prompt' ? <PromptTab {...props} url={url} /> : null}
                     {tab === 'config' ? <ConfigTab {...props} url={url} /> : null}
                     {tab === 'retornos' ? <FeedbackTab agent={agent} url={url} canEdit={canEdit} /> : null}
@@ -439,6 +440,35 @@ function TestAttachmentView({ attachment, src }: { attachment: NonNullable<ChatE
                     ? ` · ${attachment.totalPages} pág.${attachment.totalPages > attachment.pages ? ` (só as ${attachment.pages} primeiras vão como imagem)` : ''}`
                     : ''}
             </span>
+        </div>
+    );
+}
+
+/** Conversa de teste: direto com o rascunho do agente, ou pelo fluxo ativo (caminho real, vira execução). */
+function TestModes({ agent, url }: { agent: AgentDetail; url: string }) {
+    const [mode, setMode] = useState<'agente' | 'fluxo'>(() => (typeof window !== 'undefined' && window.localStorage.getItem('ane.teste.modo') === 'fluxo' ? 'fluxo' : 'agente'));
+    const choose = (value: 'agente' | 'fluxo') => {
+        setMode(value);
+        window.localStorage.setItem('ane.teste.modo', value);
+    };
+    return (
+        <div className="flex h-full flex-col">
+            <div className="flex items-center gap-3 border-b border-line px-6 py-2">
+                <Segmented
+                    value={mode}
+                    onChange={choose}
+                    options={[
+                        { value: 'agente', label: 'Só o agente (rascunho)' },
+                        { value: 'fluxo', label: 'Pelo fluxo ativo' },
+                    ]}
+                />
+                <span className="text-xs text-muted">
+                    {mode === 'agente'
+                        ? 'Conversa direto com o rascunho, sem o fluxo: não lê arquivos pelo nó de mídia e não entra no histórico de execuções.'
+                        : 'Mesmo caminho de um cliente real: nó de mídia, agentes publicados e supervisão. Cada resposta vira uma execução.'}
+                </span>
+            </div>
+            <div className="min-h-0 flex-1">{mode === 'agente' ? <TestChat agent={agent} url={url} /> : <FlowTestChat agent={agent} url={url} />}</div>
         </div>
     );
 }
