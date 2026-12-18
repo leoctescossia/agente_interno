@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AGENT_COLORS, AGENT_SHAPES, AgentAvatar, type AgentShape } from '@/components/AgentAvatar';
 import { Dialog } from '@/components/Dialog';
 import { Switch } from '@/components/Switch';
-import { type Review, SupervisionReviewCard } from '@/components/SupervisionReview';
+import { type Review, SupervisionReviewCard, VERDICT } from '@/components/SupervisionReview';
 import { Badge, Button, Field, IconButton, Input, Segmented, Select, Textarea } from '@/components/ui';
 import { AppLayout } from '@/layouts/AppLayout';
 import { cn } from '@/lib/cn';
@@ -455,6 +455,19 @@ function TestChat({ agent, url }: { agent: AgentDetail; url: string }) {
     const [pending, setPending] = useState<{ messageId: string; until: number } | null>(null);
     const fileRef = useRef<HTMLInputElement>(null);
     const endRef = useRef<HTMLDivElement>(null);
+    // Revisões da supervisão ficam num painel ao lado, fora da conversa (a escolha de mostrar fica salva).
+    const [showPanel, setShowPanel] = useState(() => (typeof window === 'undefined' ? true : window.localStorage.getItem('ane.teste.painelSupervisao') !== '0'));
+    const [focused, setFocused] = useState<string | null>(null);
+    const togglePanel = (value: boolean) => {
+        setShowPanel(value);
+        window.localStorage.setItem('ane.teste.painelSupervisao', value ? '1' : '0');
+    };
+    const focusReview = (id: string) => {
+        togglePanel(true);
+        setFocused(id);
+        window.setTimeout(() => document.getElementById(`revisao-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 50);
+    };
+    const hasSupervision = reviews.length > 0 || pending !== null;
 
     useEffect(() => endRef.current?.scrollIntoView({ behavior: 'smooth' }), [entries, busy]);
 
@@ -531,6 +544,11 @@ function TestChat({ agent, url }: { agent: AgentDetail; url: string }) {
     return (
         <div className="flex h-full flex-col">
             <div className="flex items-center gap-2 border-b border-line px-6 py-2.5">
+                {hasSupervision ? (
+                    <Button variant={showPanel ? 'secondary' : 'ghost'} size="sm" className="order-last ml-auto" onClick={() => togglePanel(!showPanel)} title="Mostrar ou esconder as revisões">
+                        <BadgeCheck className={cn('size-4', pending && 'animate-pulse')} /> Supervisão{reviews.length > 0 ? ` (${reviews.length})` : ''}
+                    </Button>
+                ) : null}
                 <Select className="h-8 max-w-sm flex-1 text-[13px]" value={chatId ?? ''} onChange={(e) => void open(e.target.value || null)}>
                     <option value="">Nova conversa</option>
                     {chats.map((c) => (
@@ -548,6 +566,8 @@ function TestChat({ agent, url }: { agent: AgentDetail; url: string }) {
                     </IconButton>
                 ) : null}
             </div>
+            <div className="flex min-h-0 flex-1">
+            <div className="flex min-w-0 flex-1 flex-col">
             <div className="scroll-thin flex-1 space-y-3 overflow-y-auto px-6 py-6">
                 {entries.length === 0 ? (
                     <div className="flex h-full flex-col items-center justify-center text-center">
@@ -581,14 +601,28 @@ function TestChat({ agent, url }: { agent: AgentDetail; url: string }) {
                             {e.latencyMs !== undefined ? <span className="px-2 text-[11px] text-faint">{`${ms(e.latencyMs)} · ${usd(e.costMicros ?? null)}`}</span> : null}
                             {reviews
                                 .filter((r) => e.id && r.messageId === e.id)
-                                .map((r) => (
-                                    <div key={r.id} className="mt-1 w-full max-w-[90%] rounded-3xl border border-dashed border-line px-4 py-3">
-                                        <SupervisionReviewCard review={r} showExecution={false} />
-                                    </div>
-                                ))}
+                                .map((r) => {
+                                    const verdict = r.verdict ? VERDICT[r.verdict] : null;
+                                    return (
+                                        <button
+                                            key={r.id}
+                                            type="button"
+                                            onClick={() => focusReview(r.id)}
+                                            title="Ver a revisão no painel da supervisão"
+                                            className={cn(
+                                                'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] text-muted hover:bg-surface-2',
+                                                verdict?.tone === 'danger' ? 'border-danger/40' : verdict?.tone === 'warning' ? 'border-warning/40' : 'border-line',
+                                            )}
+                                        >
+                                            <BadgeCheck className={cn('size-3', verdict?.tone === 'danger' ? 'text-danger' : verdict?.tone === 'warning' ? 'text-warning' : 'text-success')} />
+                                            {r.supervisor.name.split(',')[0]} · {r.status === 'falhou' ? 'falhou' : `${verdict?.label ?? ''}${r.score !== null ? ` ${r.score}/10` : ''}`}
+                                            {r.feedbacks.length > 0 ? ` · ${r.feedbacks.length} retorno${r.feedbacks.length > 1 ? 's' : ''}` : ''}
+                                        </button>
+                                    );
+                                })}
                             {pending && e.id === pending.messageId ? (
-                                <span className="flex items-center gap-1.5 px-2 text-[11px] text-muted">
-                                    <BadgeCheck className="size-3 animate-pulse" /> A supervisão está revisando esta resposta…
+                                <span className="flex items-center gap-1 px-2 text-[11px] text-faint">
+                                    <BadgeCheck className="size-3 animate-pulse" /> revisando…
                                 </span>
                             ) : null}
                         </div>
@@ -663,6 +697,39 @@ function TestChat({ agent, url }: { agent: AgentDetail; url: string }) {
                     </button>
                 </div>
             </form>
+            </div>
+            {showPanel && hasSupervision ? (
+                <aside className="scroll-thin flex w-[380px] shrink-0 flex-col overflow-y-auto border-l border-line">
+                    <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-line bg-bg/95 px-4 py-2.5 backdrop-blur">
+                        <BadgeCheck className="size-4 text-muted" />
+                        <span className="flex-1 text-sm font-semibold">Supervisão desta conversa</span>
+                        <IconButton label="Esconder painel" onClick={() => togglePanel(false)} className="border-0">
+                            <X className="size-4" />
+                        </IconButton>
+                    </div>
+                    <div className="space-y-4 p-4">
+                        {pending ? (
+                            <p className="flex items-center gap-1.5 text-xs text-muted">
+                                <BadgeCheck className="size-3.5 animate-pulse" /> Revisando a última resposta…
+                            </p>
+                        ) : null}
+                        {[...reviews].reverse().map((r) => {
+                            const reviewed = entries.find((x) => x.id === r.messageId);
+                            return (
+                                <div
+                                    key={r.id}
+                                    id={`revisao-${r.id}`}
+                                    className={cn('rounded-3xl border p-3 transition', focused === r.id ? 'border-accent ring-2 ring-accent/30' : 'border-line')}
+                                >
+                                    {reviewed ? <p className="mb-2 line-clamp-2 border-l-2 border-line pl-2 text-xs text-faint italic">{reviewed.text}</p> : null}
+                                    <SupervisionReviewCard review={r} showExecution={false} />
+                                </div>
+                            );
+                        })}
+                    </div>
+                </aside>
+            ) : null}
+            </div>
         </div>
     );
 }
