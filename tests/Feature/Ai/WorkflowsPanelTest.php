@@ -1,6 +1,7 @@
 <?php
 
 use App\Domain\Ai\Runtime\Models\Execution;
+use App\Domain\Ai\Runtime\Models\ExecutionStep;
 use App\Domain\Ai\Workflows\Models\Workflow;
 use App\Domain\Ai\Workflows\Models\WorkflowVersion;
 use App\Domain\Conversation\Models\Turn;
@@ -187,11 +188,14 @@ it('o editor e a lista de fluxos mostram as execuções do fluxo; mensagens sem 
             ->etc());
 });
 
-it('a conversa de teste do agente pelo fluxo ativo segue o caminho real e vira execução', function () {
+it('a conversa de teste do agente no fluxo ativo passa sempre pelo fluxo, com o rascunho dele', function () {
     Queue::fake();
     $agent = $this->flow->agents['recepcao'];
     $url = "{$this->base}/agentes/{$agent->id}/testes-fluxo";
+    $this->asTenant($this->tenant, fn () => $agent->forceFill(['prompt' => 'RASCUNHO-NOVO: peça a fatura.'])->save());
     $this->flow->driver->push(AgentFlow::out(['mensagens' => ['Recebi sua fatura!']]));
+
+    $this->actingAs($this->admin)->getJson($url)->assertOk()->assertJsonPath('flow.includesAgent', true);
 
     $this->actingAs($this->reader)->post($url, ['text' => 'oi'])->assertForbidden();
     $state = $this->actingAs($this->admin)->post($url, ['text' => 'segue a fatura'])->assertOk()
@@ -210,8 +214,18 @@ it('a conversa de teste do agente pelo fluxo ativo segue o caminho real e vira e
         ->assertJsonPath('executionStatus', 'ok')
         ->json();
     expect(collect($after['messages'])->pluck('text')->all())->toBe(['segue a fatura', 'Recebi sua fatura!']);
+    // O agente testado rodou com o rascunho; o passo fica sem versão publicada.
+    expect($this->flow->driver->requests[0]['request']->system)->toContain('RASCUNHO-NOVO')
+        ->and($this->asTenant($this->tenant, fn () => ExecutionStep::query()->where('agent_id', $agent->id)->value('agent_version_id')))->toBeNull();
+
+    // Cliente real (fora do simulador), mesmo pedindo rascunho no contexto: versão publicada.
+    $this->flow->driver->push(AgentFlow::out(['mensagens' => ['Oi!']]));
+    $real = $this->postMessage($this->key, $this->messagePayload(['text' => 'oi', 'context' => ['rascunho_agente' => $agent->id]]))->json('turn_id');
+    $this->travel(5)->seconds();
+    $this->asTenant($this->tenant, fn () => app(TurnOrchestrator::class)->run($real));
+    expect($this->flow->driver->requests[1]['request']->system)->not->toContain('RASCUNHO-NOVO');
     $this->actingAs($this->admin)->get("{$this->base}/fluxos/{$this->flow->workflow->id}")
-        ->assertInertia(fn (Assert $page) => $page->has('executions', 1)->etc());
+        ->assertInertia(fn (Assert $page) => $page->has('executions', 2)->etc());
 
     // Mesma conversa continua com a chave; chave inválida não abre; sem fluxo ativo avisa.
     $this->actingAs($this->admin)->getJson("{$url}/qualquer-coisa")->assertNotFound();

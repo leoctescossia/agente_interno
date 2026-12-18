@@ -67,6 +67,15 @@ final class Supervisor
                 $out[$agent->key] = $version;
             }
         }
+        // Passos com o rascunho (conversa de teste pelo fluxo): supervisiona o rascunho.
+        $drafts = ExecutionStep::query()->where('execution_id', $execution->id)->whereIn('agent_id', $supervisedIds)
+            ->whereNull('agent_version_id')->where('node_type', 'agente')->pluck('agent_id')->unique()->all();
+        foreach ($drafts as $agentId) {
+            $agent = $agents->get($agentId);
+            if ($agent !== null && ! isset($out[$agent->key])) {
+                $out[$agent->key] = $agent->draftVersion();
+            }
+        }
 
         return $out;
     }

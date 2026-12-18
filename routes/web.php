@@ -61,7 +61,7 @@ Route::middleware(HandleInertiaRequests::class)->group(function (): void {
             Route::post('/agentes/{agent}/versoes/{version}/restaurar', [AgentController::class, 'restore'])->name('panel.agents.restore');
             Route::post('/agentes/{agent}/testar', [AgentController::class, 'test'])->middleware('throttle:30,1')->name('panel.agents.test');
             Route::post('/agentes/{agent}/testes-fluxo', [AgentController::class, 'flowTest'])->middleware('throttle:30,1')->name('panel.agents.flow-test');
-            Route::get('/agentes/{agent}/testes-fluxo/{key}', [AgentController::class, 'flowTestState'])->name('panel.agents.flow-test.state');
+            Route::get('/agentes/{agent}/testes-fluxo/{key?}', [AgentController::class, 'flowTestState'])->name('panel.agents.flow-test.state');
             Route::get('/agentes/{agent}/testes/{chat?}', [AgentController::class, 'testChats'])->name('panel.agents.test-chats');
             Route::delete('/agentes/{agent}/testes/{chat}', [AgentController::class, 'deleteTestChat'])->name('panel.agents.test-chats.delete');
             Route::get('/agentes/{agent}/testes/{chat}/anexos/{message}/{page}', [AgentController::class, 'testAttachment'])->whereNumber(['message', 'page'])->name('panel.agents.test-chats.attachment');

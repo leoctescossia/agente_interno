@@ -336,11 +336,10 @@ Problema real: um passo do assistente pelo plano do Claude passou dos 100 s do C
 - **Tempo por pedido:** `ChatRequest.timeoutS` (o Claude Code respeita). O assistente usa `ane.claude_code.long_timeout_s` (`ANE_CLAUDE_CODE_LONG_TIMEOUT_S`, padrão 300 s). O resto continua com `timeout_s` (100 s). O estouro vira uma mensagem clara, não mais "falha inesperada".
 - **Contexto encurtado** (`PanelAssistant::compact`): fora das 6 mensagens mais recentes, resultados de ferramenta com mais de 2500 caracteres e textos longos nos argumentos (como um prompt já aplicado) são cortados, com a nota "chame a ferramenta de novo se precisar". As mensagens recentes vão inteiras.
 
-### D-132 — Conversa de teste pelo fluxo ativo (18/12/2026)
+### D-132 — Conversa de teste passa pelo fluxo ativo (18/12/2026)
 
-Problema real: o fluxo "Análise de arquivos" estava ativo, mas as faturas enviadas na Conversa de teste da Mariana não rodaram o fluxo, porque essa conversa fala direto com o rascunho do agente (`AgentTester`). O histórico de execuções ficou vazio.
+Problema real: o fluxo "Análise de arquivos" estava ativo, mas as faturas enviadas na Conversa de teste da Mariana não rodaram o fluxo. Essa conversa falava direto com o rascunho do agente (`AgentTester`), e o histórico de execuções ficou vazio.
 
-- A aba "Conversa de teste" ganhou dois modos: **Só o agente (rascunho)**, o comportamento anterior, e **Pelo fluxo ativo**.
-- O modo "pelo fluxo" usa o `Simulator`, o mesmo caminho da API: ingestão, nó de mídia, agentes **publicados**, supervisão e execução no histórico. As rotas são `POST /agentes/{agent}/testes-fluxo` e `GET /agentes/{agent}/testes-fluxo/{chave}`, só para operador ou admin.
-- A tela mostra o fluxo e a versão, avisa se o agente não está no fluxo, mostra o estado de cada anexo (lendo, lido, recusado) e tem o link "ver execução".
-- `Simulator::state()` agora atende o Simulador e a conversa de teste.
+- **Regra:** se o agente está no fluxo ativo, a Conversa de teste dele passa **sempre** pelo fluxo, sem opção de pular. O caminho é o de um cliente real: gatilho, nó de mídia, agentes, supervisão e execução no histórico. Se o agente não está em nenhum fluxo ativo, a conversa continua direto com o rascunho, com um aviso na tela.
+- **Rascunho no fluxo:** o agente testado roda com o **rascunho** (`Agent::draftVersion()`, versão sem id); os demais agentes rodam com a versão publicada. O pedido vai no contexto da mensagem (`rascunho_agente`). Ele só vale em conversas `simulador:`: clientes reais sempre usam a versão publicada, mesmo que o contexto peça outra coisa (há teste para isso). Os passos com rascunho ficam com `agent_version_id` nulo, e a supervisão revisa o rascunho.
+- **Rotas:** `GET /agentes/{agent}/testes-fluxo[/{chave}]` e `POST /agentes/{agent}/testes-fluxo`. A tela usa o `Simulator`, cujo `state()` atende também o Simulador.

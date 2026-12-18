@@ -106,7 +106,8 @@ export function FlowTestChat({ agent, url }: { agent: { id: string; name: string
                 <Workflow className="size-4" />
                 {flow ? (
                     <span>
-                        Fluxo ativo: <b className="text-fg">{flow.name}</b> v{flow.version} · usa as versões <b>publicadas</b> dos agentes
+                        Passando pelo fluxo ativo <b className="text-fg">{flow.name}</b> v{flow.version} · {agent.name} com o <b>rascunho</b>, os demais agentes com a versão
+                        publicada · cada resposta vira uma execução
                     </span>
                 ) : (
                     <span className="text-danger">Nenhum fluxo ativo publicado.</span>

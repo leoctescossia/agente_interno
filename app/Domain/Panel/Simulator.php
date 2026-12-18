@@ -84,14 +84,20 @@ final class Simulator
             ?? $this->keys->issue($this->tenants->tenant(), $name)['client'];
     }
 
-    public function send(string $conversationKey, ?string $text, ?UploadedFile $file, User $user): IngestResult
+    /** Contexto da mensagem que pede o rascunho de um agente no fluxo (só vale em conversas do simulador). */
+    public const DRAFT_CONTEXT = 'rascunho_agente';
+
+    /**
+     * @param  string|null  $draftAgentId  agente cujo RASCUNHO roda no fluxo (conversa de teste do agente)
+     */
+    public function send(string $conversationKey, ?string $text, ?UploadedFile $file, User $user, ?string $draftAgentId = null): IngestResult
     {
         $payload = [
             'message_id' => 'sim-'.Str::uuid7(),
             'conversation_key' => $conversationKey,
             'timestamp' => now()->toIso8601String(),
             'text' => filled($text) ? $text : null,
-            'context' => ['simulador' => AuditLogger::actor($user)],
+            'context' => array_filter(['simulador' => AuditLogger::actor($user), self::DRAFT_CONTEXT => $draftAgentId]),
         ];
 
         $files = [];

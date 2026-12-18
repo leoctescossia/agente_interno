@@ -22,6 +22,7 @@ use App\Domain\Memory\HistoryLoader;
 use App\Domain\Memory\StateChange;
 use App\Domain\Memory\StateRepository;
 use App\Domain\Memory\StateWorkspace;
+use App\Domain\Panel\Simulator;
 
 /**
  * Turno com a plataforma de agentes (substitui o motor YAML): executa o grafo do fluxo ativo e devolve
@@ -82,7 +83,7 @@ final class AgentTurnHandler implements TurnHandler
             ws: $ws,
             recorder: $recorder,
             tools: new ToolContext($params, $context->conversation->id, $context->turn->id),
-            agents: $this->loadAgents($graph),
+            agents: $this->loadAgents($graph, self::draftAgentId($context)),
             media: self::mediaSummary($details),
             mediaDetails: $details,
             history: $this->history->forTurn($context->turn, (int) $params->get('historico.interacoes')),
@@ -128,17 +129,38 @@ final class AgentTurnHandler implements TurnHandler
     }
 
     /**
+     * Agente cujo rascunho roda no fluxo: só em conversas do simulador (teste no painel), pedido
+     * pela conversa de teste do agente. Conversas de clientes sempre usam a versão publicada.
+     */
+    private static function draftAgentId(TurnContext $context): ?string
+    {
+        if (! str_starts_with($context->conversation->conversation_key, Simulator::ACCOUNT.':')) {
+            return null;
+        }
+        foreach ($context->messages->reverse() as $message) {
+            $id = $message->caller_context[Simulator::DRAFT_CONTEXT] ?? null;
+            if (is_string($id)) {
+                return $id;
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * Agentes do grafo, com a versão publicada e os modelos habilitados.
      *
      * @return array<string, LoadedAgent>
      */
-    private function loadAgents(Graph $graph): array
+    private function loadAgents(Graph $graph, ?string $draftAgentId = null): array
     {
         $loaded = [];
         $agents = Agent::query()->whereIn('id', $graph->agentIds())->whereNull('archived_at')->get()->keyBy('id');
         $versions = AgentVersion::query()->whereIn('id', $agents->pluck('published_version_id')->filter())->get()->keyBy('id');
-        $models = ProviderModel::query()->with('connection')->where('enabled', true)
-            ->whereIn('id', $versions->pluck('provider_model_id')->merge($versions->pluck('fallback_model_id'))->filter())->get()->keyBy('id');
+        $draft = $draftAgentId !== null ? $agents->get($draftAgentId)?->draftVersion() : null;
+        $modelIds = $versions->pluck('provider_model_id')->merge($versions->pluck('fallback_model_id'))
+            ->push($draft?->provider_model_id, $draft?->fallback_model_id)->filter();
+        $models = ProviderModel::query()->with('connection')->where('enabled', true)->whereIn('id', $modelIds)->get()->keyBy('id');
 
         $guidance = [];
         $feedbacks = AgentFeedback::query()->whereIn('agent_id', $agents->keys())->where('active', true)
@@ -151,7 +173,9 @@ final class AgentTurnHandler implements TurnHandler
 
         foreach ($graph->nodesOfType('agente') as $node) {
             $agent = $agents->get((string) ($node['data']['agent_id'] ?? ''));
-            $version = $agent !== null ? $versions->get((string) $agent->published_version_id) : null;
+            $version = $agent !== null && $draft !== null && $agent->id === $draftAgentId
+                ? $draft
+                : ($agent !== null ? $versions->get((string) $agent->published_version_id) : null);
             $model = $version !== null ? $models->get($version->provider_model_id) : null;
             if ($agent === null || $version === null || $model === null) {
                 continue; // o nó falha com erro de configuração quando for alcançado

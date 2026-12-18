@@ -1,5 +1,5 @@
 import { Link, router, useForm, usePage } from '@inertiajs/react';
-import { AlertTriangle, ArrowUp, BadgeCheck, Brain, ChevronDown, FileText, History, Paperclip, Plus, RotateCcw, Send, Sparkles, Star, Trash2, Wrench, X } from 'lucide-react';
+import { AlertTriangle, ArrowUp, BadgeCheck, Brain, ChevronDown, FileText, History, Loader2, Paperclip, Plus, RotateCcw, Send, Sparkles, Star, Trash2, Wrench, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AGENT_COLORS, AGENT_SHAPES, AgentAvatar, type AgentShape } from '@/components/AgentAvatar';
 import { Dialog } from '@/components/Dialog';
@@ -444,31 +444,34 @@ function TestAttachmentView({ attachment, src }: { attachment: NonNullable<ChatE
     );
 }
 
-/** Conversa de teste: direto com o rascunho do agente, ou pelo fluxo ativo (caminho real, vira execução). */
+/**
+ * Conversa de teste. Se o agente está no fluxo ativo, ela passa SEMPRE pelo fluxo (gatilho, leitura de
+ * arquivos, demais agentes, supervisão), com o rascunho deste agente; senão, fala direto com o rascunho.
+ */
 function TestModes({ agent, url }: { agent: AgentDetail; url: string }) {
-    const [mode, setMode] = useState<'agente' | 'fluxo'>(() => (typeof window !== 'undefined' && window.localStorage.getItem('ane.teste.modo') === 'fluxo' ? 'fluxo' : 'agente'));
-    const choose = (value: 'agente' | 'fluxo') => {
-        setMode(value);
-        window.localStorage.setItem('ane.teste.modo', value);
-    };
+    const [flow, setFlow] = useState<{ name: string; version: number; includesAgent: boolean } | null | undefined>(undefined);
+    useEffect(() => {
+        setFlow(undefined);
+        void sendJson<{ flow: { name: string; version: number; includesAgent: boolean } | null }>('GET', `${url}/testes-fluxo`).then(({ ok, data }) => setFlow(ok ? data.flow : null));
+    }, [url]);
+    if (flow === undefined) {
+        return (
+            <div className="flex h-full items-center justify-center text-sm text-muted">
+                <Loader2 className="mr-2 size-4 animate-spin" /> Verificando o fluxo ativo…
+            </div>
+        );
+    }
+    if (flow && flow.includesAgent) return <FlowTestChat agent={agent} url={url} />;
     return (
         <div className="flex h-full flex-col">
-            <div className="flex items-center gap-3 border-b border-line px-6 py-2">
-                <Segmented
-                    value={mode}
-                    onChange={choose}
-                    options={[
-                        { value: 'agente', label: 'Só o agente (rascunho)' },
-                        { value: 'fluxo', label: 'Pelo fluxo ativo' },
-                    ]}
-                />
-                <span className="text-xs text-muted">
-                    {mode === 'agente'
-                        ? 'Conversa direto com o rascunho, sem o fluxo: não lê arquivos pelo nó de mídia e não entra no histórico de execuções.'
-                        : 'Mesmo caminho de um cliente real: nó de mídia, agentes publicados e supervisão. Cada resposta vira uma execução.'}
-                </span>
+            <p className="border-b border-line px-6 py-2 text-xs text-muted">
+                {flow
+                    ? `${agent.name} não está no fluxo ativo (${flow.name}): a conversa vai direto para o rascunho, sem fluxo, e não entra no histórico de execuções.`
+                    : 'Nenhum fluxo ativo: a conversa vai direto para o rascunho, sem fluxo, e não entra no histórico de execuções.'}
+            </p>
+            <div className="min-h-0 flex-1">
+                <TestChat agent={agent} url={url} />
             </div>
-            <div className="min-h-0 flex-1">{mode === 'agente' ? <TestChat agent={agent} url={url} /> : <FlowTestChat agent={agent} url={url} />}</div>
         </div>
     );
 }

@@ -49,7 +49,7 @@ final class AgentRunner
             'node_type' => 'agente',
             'kind' => $kind,
             'agent_id' => $agent->agent->id,
-            'agent_version_id' => $agent->version->id,
+            'agent_version_id' => $agent->version->exists ? $agent->version->id : null,
             'provider_model_id' => $agent->model->id,
             'input' => ['contexto' => $input],
         ]);
@@ -90,7 +90,7 @@ final class AgentRunner
             'node_type' => 'agente',
             'kind' => 'consulta',
             'agent_id' => $target->agent->id,
-            'agent_version_id' => $target->version->id,
+            'agent_version_id' => $target->version->exists ? $target->version->id : null,
             'provider_model_id' => $target->model->id,
             'input' => ['de' => $from->key(), 'pergunta' => $question],
         ]);
@@ -106,7 +106,7 @@ final class AgentRunner
                     effort: $this->effort($target, $model),
                     showReasoning: $target->version->show_reasoning,
                     maxOutputTokens: min($target->version->max_output_tokens, 4096),
-                    cacheKey: 'agente:'.$target->version->id,
+                    cacheKey: 'agente:'.($target->version->exists ? $target->version->id : 'rascunho-'.$target->agent->id),
                 ));
                 $answer = trim($result->text);
                 $step->reasoning = $result->reasoning !== '' ? $result->reasoning : null;
@@ -148,7 +148,7 @@ final class AgentRunner
             effort: $this->effort($agent, $model),
             showReasoning: $agent->version->show_reasoning,
             maxOutputTokens: $agent->version->max_output_tokens,
-            cacheKey: 'agente:'.$agent->version->id,
+            cacheKey: 'agente:'.($agent->version->exists ? $agent->version->id : 'rascunho-'.$agent->agent->id),
         );
 
         $calls = [];

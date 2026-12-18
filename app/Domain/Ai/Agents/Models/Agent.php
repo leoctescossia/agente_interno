@@ -60,6 +60,15 @@ class Agent extends DomainModel
     public const VERSIONED = ['name', 'role', 'instructions', 'prompt_mode', 'prompt', 'provider_model_id', 'fallback_model_id',
         'effort', 'show_reasoning', 'max_output_tokens', 'tools', 'settings'];
 
+    /**
+     * O rascunho atual como versão não salva (sem id): usado nas conversas de teste pelo fluxo,
+     * para testar as edições antes de publicar. Nunca é usado com clientes reais.
+     */
+    public function draftVersion(): AgentVersion
+    {
+        return (new AgentVersion)->forceFill([...$this->only(self::VERSIONED), 'agent_id' => $this->id, 'version' => 0]);
+    }
+
     protected $fillable = ['tenant_id', 'key', 'kind', 'name', 'role', 'avatar_shape', 'avatar_color', 'favorite', 'instructions', 'prompt_mode', 'prompt',
         'provider_model_id', 'fallback_model_id', 'effort', 'show_reasoning', 'max_output_tokens', 'tools', 'settings', 'prompt_outdated'];
 

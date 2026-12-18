@@ -356,7 +356,7 @@ final class AgentController
      */
     public function flowTest(Request $request, string $agent, Simulator $simulator, WorkflowRepository $workflows): JsonResponse
     {
-        $this->find($agent);
+        $model = $this->find($agent);
         $user = $this->user($request);
         abort_unless($user->canOperate(), 403);
         $data = $request->validate([
@@ -373,15 +373,20 @@ final class AgentController
             throw ValidationException::withMessages(['text' => 'Nenhum fluxo ativo publicado: ative um fluxo para testar por ele.']);
         }
         $key = $data['chave'] ?? Simulator::newConversationKey();
-        $simulator->send($key, $data['text'] ?? null, $file, $user);
+        // O próprio agente roda com o RASCUNHO (o que está sendo testado); os demais, com a versão publicada.
+        $simulator->send($key, $data['text'] ?? null, $file, $user, $model->id);
 
         return response()->json([...$simulator->state($key), 'flow' => $this->activeFlow($workflows, $agent)]);
     }
 
-    public function flowTestState(Request $request, string $agent, string $key, Simulator $simulator, WorkflowRepository $workflows): JsonResponse
+    /** Sem chave: só diz se há fluxo ativo com este agente (a aba de teste passa por ele quando há). */
+    public function flowTestState(Request $request, string $agent, Simulator $simulator, WorkflowRepository $workflows, ?string $key = null): JsonResponse
     {
         $this->find($agent);
         abort_unless($this->user($request)->canOperate(), 403);
+        if ($key === null) {
+            return response()->json(['flow' => $this->activeFlow($workflows, $agent)]);
+        }
         abort_unless((bool) preg_match('/^'.Simulator::ACCOUNT.':[a-z0-9]{12}$/', $key), 404);
 
         return response()->json([...$simulator->state($key), 'flow' => $this->activeFlow($workflows, $agent)]);
