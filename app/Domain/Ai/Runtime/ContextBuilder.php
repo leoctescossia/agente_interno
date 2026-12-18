@@ -89,6 +89,11 @@ final class ContextBuilder
             foreach ($run->media as $media) {
                 $out[] = '- '.json_encode($media, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
             }
+            if (in_array('falha_tecnica', array_column($run->media, 'situacao'), true)) {
+                $out[] = 'Atenção: "situacao": "falha_tecnica" é um erro do NOSSO sistema ao ler o arquivo, não um problema do arquivo. '
+                    .'Não diga que a foto ou o documento está ilegível, borrado ou ruim e não peça uma foto melhor. '
+                    .'Diga com naturalidade que não conseguiu abrir o arquivo agora e peça para o cliente enviar o mesmo arquivo de novo.';
+            }
         }
 
         if ($run->knowledge !== []) {

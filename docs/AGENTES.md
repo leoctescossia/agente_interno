@@ -364,3 +364,11 @@ Enquanto a resposta é gerada, o botão de enviar vira ■ parar, como no ChatGP
 ### D-135 — Chave de cache da OpenAI com no máximo 64 caracteres (18/12/2026)
 
 Problema real: uma fatura em PDF enviada pela conversa de teste falhou na leitura. A OpenAI respondeu 400: *"Invalid 'prompt_cache_key': string too long… maximum length 64"*, porque as chaves de mídia (`midia.classificacao:{id}:{hash}`) passavam do limite. `PromptCacheKey::fit()` mantém chaves de até 64 caracteres; as maiores viram prefixo legível + hash, com exatamente 64 e estáveis, então o cache continua valendo. A regra vale nos dois caminhos da OpenAI: `OpenAiProvider` (mídia) e `OpenAiDriver` (agentes).
+
+### D-136 — Falha técnica na leitura de arquivo não vira "foto ilegível" (18/12/2026)
+
+Problema real: com a leitura do PDF falhando por erro nosso (D-135), a Mariana disse ao cliente que a fatura "não ficou legível" e pediu outra foto. Ela recebia só `analise_falhou: true`, sem explicação, e o prompt dela manda usar a mensagem de foto ilegível quando nada é lido.
+
+- O resumo de cada arquivo para os agentes ganhou `situacao`: `lido`, `com_problemas` (rejeitado ou com problemas de qualidade) ou `falha_tecnica`.
+- Com `falha_tecnica`, a seção "Arquivos recebidos" traz uma nota explícita: o erro é do sistema, não do arquivo. Não falar em ilegível ou ruim; pedir para reenviar o mesmo arquivo.
+- O detalhe técnico do erro não vai para o agente.

@@ -235,6 +235,12 @@ final class AgentTurnHandler implements TurnHandler
     private static function mediaSummary(array $events): array
     {
         return array_map(fn (array $e) => [
+            // falha_tecnica: o sistema não conseguiu ler (modelo fora, erro de chamada); o arquivo pode estar ótimo.
+            'situacao' => match (true) {
+                (bool) ($e['sinais']['falha_analise'] ?? false) => 'falha_tecnica',
+                $e['status'] === MediaAnalysis::REJECTED || (array) $e['problemas'] !== [] => 'com_problemas',
+                default => 'lido',
+            },
             'tipo' => $e['tipo'],
             'subtipo' => $e['subtipo'],
             'lado' => $e['lado'],

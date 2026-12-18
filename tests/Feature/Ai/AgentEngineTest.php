@@ -17,6 +17,7 @@ use App\Domain\Conversation\Turn\TurnOrchestrator;
 use App\Domain\Delivery\Models\Delivery;
 use App\Domain\Llm\LlmException;
 use App\Domain\Llm\Models\LlmCall;
+use App\Domain\Media\MediaPipeline;
 use App\Domain\Memory\StateRepository;
 use App\Events\ExecutionUpdated;
 use Illuminate\Support\Facades\Event;
@@ -338,6 +339,25 @@ it('nó Mídia aplica aos dados os campos lidos do documento, com fonte document
     $files = explode('# Conversa até agora', explode('# Arquivos recebidos neste turno', $input)[1])[0];
     expect($files)->toContain('campos_lidos')->not->toContain('ANA LIMA')->not->toContain('529')
         ->and($input)->toContain('ANA LIMA [documento]');
+});
+
+it('falha técnica na leitura do arquivo chega ao agente como erro do sistema, não como arquivo ruim', function () {
+    $flow = ($this->flow)();
+    $flow->driver->push(AgentFlow::out(['mensagens' => ['Não consegui abrir o arquivo agora, pode enviar de novo?']]));
+
+    $media = new MediaScenario($this, $this->tenant, $this->key);
+    [$message, $attachment] = $media->upload(S::jpeg(S::card()), text: 'segue a fatura');
+    ($this->as)(fn () => app(MediaPipeline::class)->fail($attachment, new RuntimeException('Provedor respondeu 400')));
+    $id = $message['turn_id'];
+    $this->travel(5)->seconds();
+    ($this->as)(fn () => app(TurnOrchestrator::class)->run($id));
+
+    $input = $flow->driver->requests[0]['request']->messages[0]->text;
+    $files = explode('# Conversa até agora', explode('# Arquivos recebidos neste turno', $input)[1])[0];
+    expect($files)->toContain('"situacao":"falha_tecnica"')
+        ->and($files)->toContain('erro do NOSSO sistema')
+        ->and($files)->toContain('enviar o mesmo arquivo de novo')
+        ->and($files)->not->toContain('Provedor respondeu'); // detalhe técnico não vai para o agente
 });
 
 it('limite de custo por turno interrompe a execução', function () {
