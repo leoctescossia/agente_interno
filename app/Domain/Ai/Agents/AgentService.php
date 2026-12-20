@@ -50,7 +50,7 @@ final class AgentService
         if ($agent->fallback_model_id !== null && ! (ProviderModel::query()->find($agent->fallback_model_id)->enabled ?? false)) {
             $errors['fallback_model_id'] = 'O modelo de contingência não está habilitado.';
         }
-        if ($agent->isSupervisor() && Agent::supervisionSettings($agent->settings)['supervisiona'] === []) {
+        if ($agent->isSupervisor() && ! $agent->isModelExpert() && Agent::supervisionSettings($agent->settings)['supervisiona'] === []) {
             $errors['supervision'] = Agent::supervisionSettings($agent->settings)['nivel'] === Agent::LEVEL_MANAGER
                 ? 'Escolha ao menos um supervisor para este gerente.'
                 : 'Escolha ao menos um agente de atendimento para este supervisor supervisionar.';

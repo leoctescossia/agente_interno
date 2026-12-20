@@ -105,6 +105,11 @@ class Agent extends DomainModel
 
     public const LEVEL_MANAGER = 'gerente';
 
+    /** Especialista em modelos de IA (D-161): confere periodicamente o modelo de todos os agentes e propõe trocas. */
+    public const LEVEL_MODEL_EXPERT = 'especialista_modelos';
+
+    public const LEVELS = [self::LEVEL_SUPERVISOR, self::LEVEL_MANAGER, self::LEVEL_MODEL_EXPERT];
+
     /** O que um gerente pode propor (sempre com aprovação humana). */
     public const MANAGER_PERMISSIONS = ['prompt', 'modelo', 'conhecimento', 'parametro', 'fluxo', 'editar_fluxos'];
 
@@ -118,9 +123,16 @@ class Agent extends DomainModel
         return $this->isSupervisor() && self::supervisionSettings($this->settings)['nivel'] === self::LEVEL_MANAGER;
     }
 
+    public function isModelExpert(): bool
+    {
+        return $this->isSupervisor() && self::supervisionSettings($this->settings)['nivel'] === self::LEVEL_MODEL_EXPERT;
+    }
+
     /**
      * Configuração de supervisão/gestão (settings do rascunho ou da versão publicada).
      * Supervisor: `supervisiona` são agentes de atendimento. Gerente: `supervisiona` são supervisores.
+     * Especialista em modelos: `supervisiona` fica vazio (ele confere todos os agentes); `relatorio` é a frequência
+     * da verificação e `sugerir_modelo` libera as propostas de troca.
      *
      * @param  array<string, mixed>  $settings
      * @return array{nivel: string, supervisiona: list<string>, amostragem: int, corrigir_cliente: bool, ajustar_atendente: bool, ajustes_por_dia: int, sugerir_modelo: bool, permissoes: list<string>, relatorio: string, repeticao: int}
@@ -132,7 +144,7 @@ class Agent extends DomainModel
         $report = $settings['relatorio'] ?? 'diario';
 
         return [
-            'nivel' => ($settings['nivel'] ?? null) === self::LEVEL_MANAGER ? self::LEVEL_MANAGER : self::LEVEL_SUPERVISOR,
+            'nivel' => in_array($settings['nivel'] ?? null, self::LEVELS, true) ? (string) $settings['nivel'] : self::LEVEL_SUPERVISOR,
             'supervisiona' => is_array($ids) ? array_values(array_filter($ids, 'is_string')) : [],
             'amostragem' => max(1, min(100, (int) ($settings['amostragem'] ?? 100))),
             'corrigir_cliente' => (bool) ($settings['corrigir_cliente'] ?? true),

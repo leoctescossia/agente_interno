@@ -30,6 +30,7 @@ use App\Domain\Panel\Simulator;
 use App\Domain\Tenancy\Models\Tenant;
 use App\Domain\Tenancy\TenantContext;
 use App\Jobs\ManagerRunJob;
+use App\Jobs\ModelExpertRunJob;
 use App\Jobs\SuperviseTestChatJob;
 use App\Jobs\SuperviseTurnJob;
 use App\Models\User;
@@ -119,20 +120,28 @@ final class AgentController
             'provider_model_id' => ['nullable', $this->enabledModelRule()],
             'instructions' => ['nullable', 'string', 'max:20000'],
             'kind' => ['nullable', Rule::in(Agent::KINDS)],
-            'level' => ['nullable', Rule::in([Agent::LEVEL_SUPERVISOR, Agent::LEVEL_MANAGER])],
+            'level' => ['nullable', Rule::in(Agent::LEVELS)],
         ]);
         $kind = $data['kind'] ?? Agent::KIND_SERVICE;
-        $manager = $kind === Agent::KIND_SUPERVISION && ($data['level'] ?? null) === Agent::LEVEL_MANAGER;
+        $level = $kind === Agent::KIND_SUPERVISION ? ($data['level'] ?? Agent::LEVEL_SUPERVISOR) : null;
+        $manager = $level === Agent::LEVEL_MANAGER;
         unset($data['level']);
-        // Supervisor e gerente começam com as instruções recomendadas da função (editáveis).
+        // Supervisor, gerente e especialista em modelos começam com as instruções recomendadas da função (editáveis).
         $instructions = trim((string) ($data['instructions'] ?? ''));
-        if ($instructions === '' && $kind === Agent::KIND_SUPERVISION) {
-            $instructions = trim((string) file_get_contents(resource_path('prompts/agentes.instrucoes_'.($manager ? 'gerente' : 'supervisor').'.md')));
+        if ($instructions === '' && $level !== null) {
+            $instructions = trim((string) file_get_contents(resource_path('prompts/agentes.instrucoes_'.match ($level) {
+                Agent::LEVEL_MANAGER => 'gerente', Agent::LEVEL_MODEL_EXPERT => 'especialista_modelos', default => 'supervisor',
+            }.'.md')));
         }
         $agent = $this->agents->create([...$data, 'kind' => $kind, 'role' => $data['role'] ?? '', 'instructions' => $instructions,
             // Supervisor nasce supervisionando todos os agentes de atendimento, conferindo a base e podendo corrigir o cliente.
             // Gerente nasce cuidando de todos os supervisores, com todas as permissões (sempre com aprovação) e relatório diário.
-            ...($kind === Agent::KIND_SUPERVISION ? [
+            // Especialista em modelos nasce conferindo todos os agentes uma vez por dia e podendo propor trocas (D-161).
+            ...($level === Agent::LEVEL_MODEL_EXPERT ? [
+                'settings' => ['nivel' => Agent::LEVEL_MODEL_EXPERT, 'supervisiona' => [], 'relatorio' => 'diario', 'sugerir_modelo' => true],
+                'tools' => [],
+            ] : []),
+            ...($level === Agent::LEVEL_MANAGER || $level === Agent::LEVEL_SUPERVISOR ? [
                 'settings' => $manager
                     ? ['nivel' => Agent::LEVEL_MANAGER, 'supervisiona' => $this->supervisorIds(), 'permissoes' => Agent::DEFAULT_MANAGER_PERMISSIONS, 'relatorio' => 'diario', 'repeticao' => 3]
                     : ['nivel' => Agent::LEVEL_SUPERVISOR, 'supervisiona' => Agent::query()->active()->where('kind', Agent::KIND_SERVICE)->pluck('id')->all(), 'amostragem' => 100, 'corrigir_cliente' => true, 'sugerir_modelo' => true],
@@ -171,7 +180,7 @@ final class AgentController
             'supervision.ajustar_atendente' => ['boolean'],
             'supervision.ajustes_por_dia' => ['integer', 'min:1', 'max:5'],
             'supervision.sugerir_modelo' => ['boolean'],
-            'supervision.nivel' => [Rule::in([Agent::LEVEL_SUPERVISOR, Agent::LEVEL_MANAGER])],
+            'supervision.nivel' => [Rule::in(Agent::LEVELS)],
             'supervision.permissoes' => ['array'],
             'supervision.permissoes.*' => [Rule::in(Agent::MANAGER_PERMISSIONS)],
             'supervision.relatorio' => [Rule::in(Agent::REPORT_PERIODS)],
@@ -180,13 +189,24 @@ final class AgentController
         if (isset($data['supervision'])) {
             abort_unless($model->isSupervisor(), 422);
             $merged = Agent::supervisionSettings([...Agent::supervisionSettings($model->settings), ...$data['supervision']]);
-            // Supervisor supervisiona agentes de atendimento; gerente, os supervisores.
-            $allowed = $merged['nivel'] === Agent::LEVEL_MANAGER ? $this->supervisorIds($model->id) : Agent::query()->active()->where('kind', Agent::KIND_SERVICE)->pluck('id')->all();
+            // O especialista em modelos é uma função à parte: não vira supervisor nem gerente, e vice-versa (D-161).
+            $wasExpert = Agent::supervisionSettings($model->settings)['nivel'] === Agent::LEVEL_MODEL_EXPERT;
+            if ($wasExpert !== ($merged['nivel'] === Agent::LEVEL_MODEL_EXPERT)) {
+                throw ValidationException::withMessages(['supervision.nivel' => 'O especialista em modelos não troca de função. Crie outro agente.']);
+            }
+            // Supervisor supervisiona agentes de atendimento; gerente, os supervisores; o especialista confere todos.
+            $allowed = match ($merged['nivel']) {
+                Agent::LEVEL_MANAGER => $this->supervisorIds($model->id),
+                Agent::LEVEL_MODEL_EXPERT => [],
+                default => Agent::query()->active()->where('kind', Agent::KIND_SERVICE)->pluck('id')->all(),
+            };
             foreach ($merged['supervisiona'] as $i => $id) {
                 if (! in_array($id, $allowed, true)) {
-                    throw ValidationException::withMessages(["supervision.supervisiona.$i" => $merged['nivel'] === Agent::LEVEL_MANAGER
-                        ? 'Um gerente cuida de supervisores (agentes de supervisão de nível supervisor).'
-                        : 'Um supervisor supervisiona agentes de atendimento.']);
+                    throw ValidationException::withMessages(["supervision.supervisiona.$i" => match ($merged['nivel']) {
+                        Agent::LEVEL_MANAGER => 'Um gerente cuida de supervisores (agentes de supervisão de nível supervisor).',
+                        Agent::LEVEL_MODEL_EXPERT => 'O especialista em modelos confere todos os agentes: não há lista para escolher.',
+                        default => 'Um supervisor supervisiona agentes de atendimento.',
+                    }]);
                 }
             }
             $data['settings'] = [...$model->settings, ...$merged];
@@ -561,16 +581,21 @@ final class AgentController
         ];
     }
 
-    /** Pede ao gerente um relatório agora (fora do horário periódico). */
+    /** Pede ao gerente um relatório agora (fora do horário periódico), ou ao especialista em modelos uma verificação (D-161). */
     public function report(Request $request, string $agent): RedirectResponse
     {
         $this->ensureAdmin($request);
         $model = $this->find($agent);
-        if (! $model->isSupervisor() || $model->publishedVersion === null
-            || Agent::supervisionSettings($model->publishedVersion->settings)['nivel'] !== Agent::LEVEL_MANAGER) {
-            return back()->with('error', 'Só um gerente publicado escreve relatórios.');
+        $level = $model->isSupervisor() && $model->publishedVersion !== null ? Agent::supervisionSettings($model->publishedVersion->settings)['nivel'] : null;
+        if ($level !== Agent::LEVEL_MANAGER && $level !== Agent::LEVEL_MODEL_EXPERT) {
+            return back()->with('error', 'Só um gerente ou um especialista em modelos publicado escreve relatórios.');
         }
         $data = $request->validate(['pedido' => ['nullable', 'string', 'max:4000']]);
+        if ($level === Agent::LEVEL_MODEL_EXPERT) {
+            ModelExpertRunJob::dispatch($model->tenant_id, $model->id, ManagementReport::MANUAL, $data['pedido'] ?? null);
+
+            return back()->with('status', "{$model->name} está conferindo o modelo de todos os agentes. O resultado aparece em Gestão, na aba Relatórios, em alguns instantes.");
+        }
         ManagerRunJob::dispatch($model->tenant_id, $model->id, ManagementReport::MANUAL, null, $data['pedido'] ?? null);
 
         return back()->with('status', "{$model->name} está analisando a operação dos últimos 7 dias. O relatório aparece em Gestão em alguns instantes.");
@@ -634,6 +659,13 @@ final class AgentController
     {
         $settings = Agent::supervisionSettings($agent->settings);
         $ids = $settings['supervisiona'];
+        if ($settings['nivel'] === Agent::LEVEL_MODEL_EXPERT) {
+            return [
+                'cargo' => 'especialista em modelos de IA: confere periodicamente se o modelo de cada agente é bom e compatível com o trabalho dele e propõe trocas (sempre aprovadas por uma pessoa)',
+                'agentes_conferidos' => 'todos os agentes ativos (atendimento, supervisores e gerentes)',
+                'pode_propor_troca_de_modelo' => $settings['sugerir_modelo'],
+            ];
+        }
         if ($settings['nivel'] === Agent::LEVEL_MANAGER) {
             return [
                 'cargo' => 'gerente da operação: cuida dos supervisores, escreve relatórios e propõe mudanças no sistema (sempre aprovadas por uma pessoa)',

@@ -17,7 +17,7 @@ import { Speech } from './Speech';
 type Status = 'atendendo' | 'revisando' | 'analisando' | 'reuniao' | 'livre';
 
 interface OfficePerson extends Person {
-    level: 'atendente' | 'supervisor' | 'gerente';
+    level: 'atendente' | 'supervisor' | 'gerente' | 'especialista_modelos';
     status: Status;
     place: 'pa' | 'sala';
     leftMeeting: boolean;
@@ -123,7 +123,8 @@ export default function OfficeIndex({ office: initial, tenantId }: { office: Off
                 lead: null,
                 people: loose,
             });
-        const managers = office.people.filter((p) => p.level === 'gerente');
+        // O especialista em modelos trabalha na sala da gerência.
+        const managers = office.people.filter((p) => p.level === 'gerente' || p.level === 'especialista_modelos');
         return buildPlan(
             teams,
             managers.map((p) => p.id),

@@ -10,7 +10,7 @@ use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
 
 #[Signature('ane:gestao:relatorios')]
-#[Description('Enfileira os relatórios periódicos devidos dos agentes gerentes (D-121)')]
+#[Description('Enfileira os relatórios periódicos devidos dos gerentes (D-121) e as verificações dos especialistas em modelos (D-161)')]
 final class ManagementReports extends Command
 {
     public function handle(TenantContext $tenants, ManagementTriggers $triggers): int

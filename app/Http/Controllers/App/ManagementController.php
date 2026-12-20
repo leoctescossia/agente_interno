@@ -57,7 +57,7 @@ final class ManagementController
                     'manager' => self::agent($r->manager),
                 ])->values(),
             'managers' => Agent::query()->active()->where('kind', Agent::KIND_SUPERVISION)->whereNotNull('published_version_id')->with('publishedVersion')->orderBy('name')->get()
-                ->filter(fn (Agent $a) => Agent::supervisionSettings($a->publishedVersion->settings ?? [])['nivel'] === Agent::LEVEL_MANAGER)
+                ->filter(fn (Agent $a) => in_array(Agent::supervisionSettings($a->publishedVersion->settings ?? [])['nivel'], [Agent::LEVEL_MANAGER, Agent::LEVEL_MODEL_EXPERT], true))
                 ->map(fn (Agent $a) => self::agent($a))->values(),
             'canDecide' => $this->user($request)->isAdmin(),
         ]);

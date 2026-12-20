@@ -7,10 +7,11 @@ use App\Domain\Ai\Management\Models\ManagementReport;
 use App\Domain\Ai\Supervision\Models\AgentFeedback;
 use App\Domain\Ai\Supervision\Models\SupervisionReview;
 use App\Jobs\ManagerRunJob;
+use App\Jobs\ModelExpertRunJob;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 
-/** Quando acionar os gerentes (D-121): erro que se repete e relatório periódico. */
+/** Quando acionar os gerentes (D-121): erro que se repete e relatório periódico. Também a verificação periódica do especialista em modelos (D-161). */
 final class ManagementTriggers
 {
     private const REPEAT_WINDOW_DAYS = 7;
@@ -25,8 +26,24 @@ final class ManagementTriggers
      */
     public static function managers(): Collection
     {
+        return self::published(Agent::LEVEL_MANAGER);
+    }
+
+    /**
+     * Especialistas em modelos publicados do tenant atual (D-161).
+     *
+     * @return Collection<int, Agent>
+     */
+    public static function modelExperts(): Collection
+    {
+        return self::published(Agent::LEVEL_MODEL_EXPERT);
+    }
+
+    /** @return Collection<int, Agent> */
+    private static function published(string $level): Collection
+    {
         return Agent::query()->active()->where('kind', Agent::KIND_SUPERVISION)->whereNotNull('published_version_id')->with('publishedVersion')->get()
-            ->filter(fn (Agent $a) => Agent::supervisionSettings($a->publishedVersion->settings ?? [])['nivel'] === Agent::LEVEL_MANAGER)->values();
+            ->filter(fn (Agent $a) => Agent::supervisionSettings($a->publishedVersion->settings ?? [])['nivel'] === $level)->values();
     }
 
     /** Depois de uma revisão com bronca: se o agente já acumulou broncas no período, aciona os gerentes dele. */
@@ -59,16 +76,19 @@ final class ManagementTriggers
     {
         $now ??= now();
         $count = 0;
-        foreach (self::managers() as $manager) {
-            $period = Agent::supervisionSettings($manager->publishedVersion->settings ?? [])['relatorio'];
+        foreach ([...self::managers(), ...self::modelExperts()] as $agent) {
+            $settings = Agent::supervisionSettings($agent->publishedVersion->settings ?? []);
+            $period = $settings['relatorio'];
             if ($period === 'desligado') {
                 continue;
             }
             $since = $period === ManagementReport::DAILY ? $now->copy()->subDay() : $now->copy()->subDays(7);
-            $done = ManagementReport::query()->where('manager_id', $manager->id)->where('trigger', $period)
+            $done = ManagementReport::query()->where('manager_id', $agent->id)->where('trigger', $period)
                 ->where('created_at', '>', $since->copy()->addMinutes(30))->exists();
             if (! $done) {
-                ManagerRunJob::dispatch($manager->tenant_id, $manager->id, $period);
+                $settings['nivel'] === Agent::LEVEL_MODEL_EXPERT
+                    ? ModelExpertRunJob::dispatch($agent->tenant_id, $agent->id, $period)
+                    : ManagerRunJob::dispatch($agent->tenant_id, $agent->id, $period);
                 $count++;
             }
         }
