@@ -2,6 +2,7 @@
 
 namespace App\Domain\Ai\Runtime;
 
+use App\Domain\Ai\Workflows\FlowImages;
 use App\Domain\Ai\Workflows\Graph;
 use App\Domain\Conversation\Models\Message;
 use App\Domain\Knowledge\Tools\KnowledgeSearchTool;
@@ -251,9 +252,20 @@ final class GraphRunner
     {
         $map = is_array($data['mapa'] ?? null) ? $data['mapa'] : [];
         $minConfidence = (float) $run->params->get('midia.campo_confianca_min');
+        $cleared = $this->replaceInvoice($run, $map);
         $applied = [];
         foreach ($run->mediaDetails as $media) {
-            if (($media['status'] ?? null) !== 'analyzed' || ($media['sinais']['parte_de'] ?? null) !== null) {
+            if (($media['status'] ?? null) !== 'analyzed') {
+                continue;
+            }
+            // Outra parte de um documento já lido (ex.: o verso): os campos já vieram; só o lado soma.
+            if (($media['sinais']['parte_de'] ?? null) !== null) {
+                $target = is_string($map['lado'] ?? null) ? $map['lado'] : 'lado';
+                if (is_string($media['lado'] ?? null) && $run->graph->field($target) !== null) {
+                    $this->mutator->propose($run->ws, $target, new FieldValue($this->documentSide($run, $target, $media['lado']), Fonte::Documento, 1.0), false, 'midia');
+                    $applied[] = $target;
+                }
+
                 continue;
             }
             foreach ((array) ($media['campos'] ?? []) as $name => $field) {
@@ -268,6 +280,9 @@ final class GraphRunner
                 if (is_string($value) && in_array($definition['type'], ['number', 'integer'], true)) {
                     $value = DocumentValidator::number($value) ?? $value;
                 }
+                if ($name === 'lado') {
+                    $value = $this->documentSide($run, $target, $value);
+                }
                 $check = $this->fields->validate($definition, $value);
                 if (! $check['ok']) {
                     continue;
@@ -277,7 +292,79 @@ final class GraphRunner
             }
         }
 
-        return ['arquivos' => count($run->media), 'campos_aplicados' => array_values(array_unique($applied))];
+        // O que ficou sem leitura na fatura aceita continua pendente nos próximos turnos (D-159).
+        foreach ($run->mediaDetails as $media) {
+            $invoice = $media['validacoes']['fatura'] ?? null;
+            if (($media['sinais']['parte_de'] ?? null) !== null || ! is_array($invoice) || ($invoice['valida'] ?? false) !== true) {
+                continue;
+            }
+            $ask = array_map(fn ($f) => is_string($map[$f] ?? null) ? $map[$f] : (string) $f, (array) ($invoice['a_confirmar'] ?? []));
+            $ask = array_values(array_filter($ask, fn (string $f) => $run->graph->field($f) !== null));
+            if ($ask !== [] || $run->ws->core('fatura_a_confirmar') !== null) {
+                $run->ws->setCore('fatura_a_confirmar', $ask, 'midia', 'leitura_da_fatura');
+            }
+        }
+
+        return ['arquivos' => count($run->media), 'campos_aplicados' => array_values(array_unique($applied)), 'campos_limpos' => $cleared];
+    }
+
+    /**
+     * Lado do documento: frente e verso chegando em arquivos separados (no mesmo turno ou em turnos
+     * diferentes) somam "ambos". Um lado só, depois de um documento completo, é documento novo.
+     */
+    private function documentSide(RunState $run, string $target, mixed $value): mixed
+    {
+        $sides = [is_string($value) ? $value : ''];
+        foreach ($run->mediaDetails as $media) {
+            if (($media['status'] ?? null) === 'analyzed' && is_string($media['lado'] ?? null)) {
+                $sides[] = $media['lado'];
+            }
+        }
+        $current = $run->ws->field($target)?->valor;
+        if ($current === 'frente' || $current === 'verso') {
+            $sides[] = $current;
+        }
+
+        return in_array('ambos', $sides, true) || (in_array('frente', $sides, true) && in_array('verso', $sides, true)) ? 'ambos' : $value;
+    }
+
+    /**
+     * Fatura válida nova substitui a anterior: os campos da fatura que a nova não traz e que vieram de
+     * documento são apagados. Sem isso, a conta de outra pessoa da família (oferecida quando a primeira
+     * é inelegível) herdaria `baixa_renda`/`energia_injetada_kwh` da anterior e seria recusada de novo.
+     *
+     * @param  array<string, mixed>  $map
+     * @return list<string>
+     */
+    private function replaceInvoice(RunState $run, array $map): array
+    {
+        $minConfidence = (float) $run->params->get('midia.campo_confianca_min');
+        $names = [];
+        $read = [];
+        foreach ($run->mediaDetails as $media) {
+            if (($media['status'] ?? null) !== 'analyzed' || ($media['tipo'] ?? null) !== 'fatura_energia'
+                || ($media['sinais']['parte_de'] ?? null) !== null || ($media['validacoes']['fatura']['valida'] ?? false) !== true) {
+                continue;
+            }
+            foreach ((array) ($media['campos'] ?? []) as $name => $field) {
+                $target = is_string($map[$name] ?? null) ? $map[$name] : (string) $name;
+                $names[$target] = true;
+                // Lido com pouca certeza não é aplicado: o valor da conta anterior também não pode ficar.
+                if (is_array($field) && ($field['valor'] ?? null) !== null && (float) ($field['confianca'] ?? 0) >= $minConfidence) {
+                    $read[$target] = true;
+                }
+            }
+        }
+
+        $cleared = [];
+        foreach (array_keys(array_diff_key($names, $read)) as $target) {
+            if ($run->ws->field($target)?->fonte === Fonte::Documento) {
+                $run->ws->removeField($target, 'midia', 'nova_fatura');
+                $cleared[] = $target;
+            }
+        }
+
+        return $cleared;
     }
 
     /**
@@ -318,6 +405,9 @@ final class GraphRunner
      */
     private function transform(RunState $run, array $data): array
     {
+        // `substituir_mensagens`: as mensagens deste nó tomam o lugar das que o agente escreveu (ex.:
+        // mensagem final fixa do roteiro). Sem mensagem no nó, a do agente fica.
+        $replace = (bool) ($data['substituir_mensagens'] ?? false);
         $done = [];
         foreach ((array) ($data['atribuicoes'] ?? []) as $set) {
             if (! is_array($set)) {
@@ -329,7 +419,16 @@ final class GraphRunner
                 $run->ws->setCore('etapa', $value, 'transformar', 'definido_no_fluxo');
             } elseif ($field === 'nota') {
                 $run->addNote('fluxo', $value);
+            } elseif ($field === 'imagem' && FlowImages::validKey($value)) {
+                if ($replace) {
+                    [$run->drafts, $run->draftOwners, $replace] = [[], [], false];
+                }
+                $run->drafts[] = FlowImages::token($value);
+                $run->draftOwners[] = 'fluxo';
             } elseif ($field === 'mensagem' && $value !== '') {
+                if ($replace) {
+                    [$run->drafts, $run->draftOwners, $replace] = [[], [], false];
+                }
                 $run->drafts[] = $value;
                 $run->draftOwners[] = 'fluxo';
             } elseif (str_starts_with($field, 'dados.') && $run->graph->field(substr($field, 6)) !== null) {

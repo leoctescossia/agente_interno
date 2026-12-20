@@ -25,6 +25,7 @@ use Illuminate\Support\Carbon;
  * @property string|null $storage_disk
  * @property string|null $storage_path
  * @property string|null $source_url
+ * @property string|null $fallback_url
  * @property string|null $source_host
  * @property Carbon|null $source_expires_at
  * @property string $status
@@ -47,7 +48,7 @@ class MessageAttachment extends DomainModel
 
     protected $fillable = [
         'tenant_id', 'conversation_id', 'message_id', 'external_id', 'kind', 'declared_mime', 'detected_mime', 'filename',
-        'declared_size', 'size', 'sha256', 'storage_disk', 'storage_path', 'source_url', 'source_host', 'source_expires_at',
+        'declared_size', 'size', 'sha256', 'storage_disk', 'storage_path', 'source_url', 'fallback_url', 'source_host', 'source_expires_at',
         'status', 'problem', 'purge_after', 'duplicate_of', 'attempts', 'error', 'stored_at',
     ];
 
@@ -55,6 +56,7 @@ class MessageAttachment extends DomainModel
     {
         return [
             'source_url' => 'encrypted',
+            'fallback_url' => 'encrypted',
             'source_expires_at' => 'datetime',
             'purge_after' => 'datetime',
             'stored_at' => 'datetime',

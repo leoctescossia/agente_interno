@@ -42,6 +42,15 @@ it('usa o preço da vigência certa e registra custo nulo para modelo sem preço
     expect(($this->calls)()->pluck('cost_micros')->all())->toBe([4_000_000, null]);
 });
 
+it('sem preço em model_prices, usa a tabela de preços do painel (D-154)', function () {
+    ModelPrice::query()->delete();
+    $this->llm->push('interpretacao', FakeLlmProvider::json([], 'gpt-6.1-terra', in: 1_000_000, cached: 0, out: 0));
+
+    ($this->call)();
+
+    expect(($this->calls)()->sole()->cost_micros)->toBe(1_000_000);
+});
+
 it('cai para o modelo de contingência do slot e registra a falha', function () {
     config(['ane.llm.slots.interpreter.fallback' => 'modelo-reserva']);
     $this->llm->push('interpretacao', new LlmException('timeout'))->push('interpretacao', FakeLlmProvider::json(['ok' => 1], 'modelo-reserva'));

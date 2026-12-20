@@ -9,6 +9,7 @@ Schedule::command('ane:sweep-deliveries')->everyMinute()->withoutOverlapping();
 Schedule::command('horizon:snapshot')->everyFiveMinutes();
 Schedule::command('ane:sweep-media')->everyFiveMinutes()->withoutOverlapping();
 Schedule::command('ane:gestao:relatorios')->hourly()->withoutOverlapping();
+Schedule::command('ane:equipe:reunioes')->everyMinute()->withoutOverlapping(10);
 Schedule::command('ane:purge-media')->dailyAt('03:30')->withoutOverlapping();
 
 // Batimento para o /api/health (scheduler parado = sweepers e expurgo parados).

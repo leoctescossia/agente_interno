@@ -25,7 +25,7 @@ final class ProposalFactory
     {
         $kind = (string) ($item['tipo'] ?? '');
         if (! in_array($kind, ManagementProposal::kindsFor($permissions), true)) {
-            return "tipo `$kind` não permitido para este gerente";
+            return "tipo `$kind` não permitido para este agente";
         }
         $title = mb_substr(trim((string) ($item['titulo'] ?? '')), 0, 200);
         $rationale = mb_substr(trim((string) ($item['motivo'] ?? '')), 0, 4000);
@@ -63,16 +63,19 @@ final class ProposalFactory
                 if ($model->id === $published->provider_model_id && ($fallback === null || $fallback->id === $published->fallback_model_id)) {
                     return 'o agente já usa este modelo';
                 }
+                if ($published->tools !== [] && ! $model->caps()->tools) {
+                    return 'o modelo não aceita as ferramentas que o agente usa';
+                }
                 if ($fallback !== null && $fallback->id === $model->id) {
                     return 'contingência igual ao principal';
                 }
-                $current = ProviderModel::query()->whereIn('id', array_filter([$published->provider_model_id, $published->fallback_model_id]))->pluck('label', 'id');
+                $current = ProviderModel::query()->whereIn('id', array_filter([$published->provider_model_id, $published->fallback_model_id]))->get()->keyBy('id');
 
                 return [...$base, 'target_agent_id' => $agent->id,
-                    'payload' => ['provider_model_id' => $model->id, 'model_label' => $model->label, 'fallback_model_id' => $fallback?->id, 'fallback_label' => $fallback?->label],
+                    'payload' => ['provider_model_id' => $model->id, 'model_label' => $model->label, 'preco' => self::price($model), 'fallback_model_id' => $fallback?->id, 'fallback_label' => $fallback?->label],
                     'before' => ['version_id' => $published->id, 'version' => $published->version, 'provider_model_id' => $published->provider_model_id,
-                        'model_label' => $current[$published->provider_model_id] ?? null, 'fallback_model_id' => $published->fallback_model_id,
-                        'fallback_label' => $published->fallback_model_id !== null ? ($current[$published->fallback_model_id] ?? null) : null]];
+                        'model_label' => $current->get($published->provider_model_id)?->label, 'preco' => self::price($current->get($published->provider_model_id)), 'fallback_model_id' => $published->fallback_model_id,
+                        'fallback_label' => $published->fallback_model_id !== null ? $current->get($published->fallback_model_id)?->label : null]];
 
             case ManagementProposal::KNOWLEDGE:
                 $docTitle = $text('documento_titulo', 200);
@@ -129,6 +132,12 @@ final class ProposalFactory
         }
 
         return "tipo `$kind` desconhecido";
+    }
+
+    /** @return array{entrada: int, saida: int}|null micro-dólares por milhão de tokens */
+    private static function price(?ProviderModel $model): ?array
+    {
+        return $model !== null && $model->hasPrice() ? ['entrada' => (int) $model->input_per_mtok_micros, 'saida' => (int) $model->output_per_mtok_micros] : null;
     }
 
     /** @param array<string, mixed> $graph */

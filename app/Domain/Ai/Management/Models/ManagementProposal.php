@@ -9,12 +9,14 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
 
 /**
- * Mudança no sistema proposta por um gerente. Só vale depois que uma pessoa aprova (D-121).
+ * Mudança no sistema proposta por um gerente ou, só para o modelo do atendente, por um supervisor (D-150). Só vale depois que uma pessoa aprova (D-121).
  *
  * @property string $id
  * @property string $tenant_id
  * @property string $manager_id
  * @property string|null $report_id
+ * @property string|null $meeting_id
+ * @property string|null $alert_id aviso de delírio que motivou a correção (D-152)
  * @property string $kind
  * @property string|null $target_agent_id
  * @property string $title
@@ -48,6 +50,9 @@ class ManagementProposal extends DomainModel
 
     /** Ativar um fluxo que o gerente criou (D-124); vem da permissão `editar_fluxos`. */
     public const ACTIVATE_FLOW = 'ativar_fluxo';
+
+    /** Retirar orientações erradas que o agente lê; só sai da análise de um aviso de delírio (D-152), não é permissão de gerente. */
+    public const GUIDANCE = 'orientacao';
 
     public const KINDS = [self::PROMPT, self::MODEL, self::KNOWLEDGE, self::PARAMETER, self::FLOW, self::ACTIVATE_FLOW];
 
@@ -83,7 +88,7 @@ class ManagementProposal extends DomainModel
         'conhecimento.k', 'conhecimento.limiar_similaridade',
     ];
 
-    protected $fillable = ['tenant_id', 'manager_id', 'report_id', 'kind', 'target_agent_id', 'title', 'rationale', 'payload', 'before', 'status',
+    protected $fillable = ['tenant_id', 'manager_id', 'report_id', 'meeting_id', 'alert_id', 'kind', 'target_agent_id', 'title', 'rationale', 'payload', 'before', 'status',
         'decided_by', 'decided_at', 'decision_note', 'result'];
 
     protected $attributes = ['status' => self::PENDING];

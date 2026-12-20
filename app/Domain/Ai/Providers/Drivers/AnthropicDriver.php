@@ -43,7 +43,7 @@ final class AnthropicDriver implements ChatDriver
 
     public function chat(ProviderConnection $connection, string $model, ChatRequest $request, Capabilities $caps, ?Closure $onEvent = null): ChatResult
     {
-        $client = $this->client($connection, stream: true);
+        $client = $this->client($connection, stream: true, timeoutS: $request->timeoutS);
         $params = $this->params($model, $request, $caps);
 
         try {
@@ -241,9 +241,9 @@ final class AnthropicDriver implements ChatDriver
         );
     }
 
-    private function client(ProviderConnection $connection, bool $stream = false): Client
+    private function client(ProviderConnection $connection, bool $stream = false, ?int $timeoutS = null): Client
     {
-        $timeout = (int) config('ane.ai.timeout_s', 300);
+        $timeout = $timeoutS !== null ? max(1, $timeoutS) : (int) config('ane.ai.timeout_s', 300);
         $options = ['maxRetries' => (int) config('ane.ai.max_retries', 2)];
         if ($this->transport !== null) {
             $options['transporter'] = $this->transport;
@@ -254,7 +254,7 @@ final class AnthropicDriver implements ChatDriver
                 $options['streamingTransporter'] = new GuzzleClient([
                     'timeout' => $timeout,
                     'connect_timeout' => (int) config('ane.ai.connect_timeout_s', 10),
-                    'read_timeout' => (int) config('ane.ai.read_timeout_s', 120),
+                    'read_timeout' => min($timeout, (int) config('ane.ai.read_timeout_s', 120)),
                     'stream' => true,
                 ]);
             }

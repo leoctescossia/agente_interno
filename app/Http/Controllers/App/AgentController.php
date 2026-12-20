@@ -16,7 +16,9 @@ use App\Domain\Ai\Providers\Capabilities;
 use App\Domain\Ai\Providers\Models\ProviderModel;
 use App\Domain\Ai\Runtime\Models\Execution;
 use App\Domain\Ai\Supervision\Models\AgentFeedback;
+use App\Domain\Ai\Supervision\Models\PromptEdit;
 use App\Domain\Ai\Supervision\Models\SupervisionReview;
+use App\Domain\Ai\Supervision\PromptEditor;
 use App\Domain\Ai\Supervision\TestSupervision;
 use App\Domain\Ai\Workflows\WorkflowRepository;
 use App\Domain\Conversation\Models\Message;
@@ -133,7 +135,7 @@ final class AgentController
             ...($kind === Agent::KIND_SUPERVISION ? [
                 'settings' => $manager
                     ? ['nivel' => Agent::LEVEL_MANAGER, 'supervisiona' => $this->supervisorIds(), 'permissoes' => Agent::DEFAULT_MANAGER_PERMISSIONS, 'relatorio' => 'diario', 'repeticao' => 3]
-                    : ['nivel' => Agent::LEVEL_SUPERVISOR, 'supervisiona' => Agent::query()->active()->where('kind', Agent::KIND_SERVICE)->pluck('id')->all(), 'amostragem' => 100, 'corrigir_cliente' => true],
+                    : ['nivel' => Agent::LEVEL_SUPERVISOR, 'supervisiona' => Agent::query()->active()->where('kind', Agent::KIND_SERVICE)->pluck('id')->all(), 'amostragem' => 100, 'corrigir_cliente' => true, 'sugerir_modelo' => true],
                 'tools' => ['base_conhecimento'],
             ] : [])]);
         $this->audit->log('create_agent', $agent, after: ['name' => $agent->name, 'key' => $agent->key]);
@@ -166,6 +168,9 @@ final class AgentController
             'supervision.supervisiona.*' => ['string'],
             'supervision.amostragem' => ['integer', 'min:1', 'max:100'],
             'supervision.corrigir_cliente' => ['boolean'],
+            'supervision.ajustar_atendente' => ['boolean'],
+            'supervision.ajustes_por_dia' => ['integer', 'min:1', 'max:5'],
+            'supervision.sugerir_modelo' => ['boolean'],
             'supervision.nivel' => [Rule::in([Agent::LEVEL_SUPERVISOR, Agent::LEVEL_MANAGER])],
             'supervision.permissoes' => ['array'],
             'supervision.permissoes.*' => [Rule::in(Agent::MANAGER_PERMISSIONS)],
@@ -494,16 +499,34 @@ final class AgentController
             ->where(fn ($q) => $agent->isSupervisor() ? $q->where('from_agent_id', $agent->id)->orWhere('agent_id', $agent->id) : $q->where('agent_id', $agent->id))
             ->with(['fromAgent', 'agent', 'review'])->orderByDesc('created_at')->limit(40)->get();
 
+        $edits = PromptEdit::query()->where($agent->isSupervisor() ? 'supervisor_id' : 'agent_id', $agent->id)
+            ->with(['agent', 'supervisor', 'review'])->orderByDesc('created_at')->limit(30)->get();
+
         return [
             'id' => $agent->id,
             'key' => $agent->key,
             'kind' => $agent->kind,
+            'promptEdits' => $edits->map(fn (PromptEdit $e) => [
+                'id' => $e->id,
+                'status' => $e->status,
+                'reason' => $e->reason,
+                'before' => $e->before_text,
+                'after' => $e->after_text,
+                'from' => $e->supervisor->name,
+                'to' => $e->agent->name,
+                'version' => $e->to_version_id !== null ? AgentVersion::query()->whereKey($e->to_version_id)->value('version') : null,
+                'executionId' => $e->review?->execution_id,
+                'revertedBy' => $e->reverted_by !== null ? str_replace('painel:', '', $e->reverted_by) : null,
+                'editedBy' => $e->edited_by !== null ? str_replace('painel:', '', $e->edited_by) : null,
+                'createdAt' => $e->created_at->toIso8601String(),
+            ])->values(),
             'supervision' => $agent->isSupervisor() ? Agent::supervisionSettings($agent->settings) : null,
             'feedbacks' => $feedbacks->map(fn (AgentFeedback $f) => [
                 'id' => $f->id,
                 'kind' => $f->kind,
                 'text' => $f->text,
                 'active' => $f->active,
+                'editedBy' => $f->edited_by !== null ? str_replace('painel:', '', $f->edited_by) : null,
                 'from' => $f->fromAgent->name,
                 'to' => $f->agent->name,
                 'executionId' => $f->review?->execution_id,
@@ -574,6 +597,32 @@ final class AgentController
         $this->audit->log($item->active ? 'restore_agent_feedback' : 'archive_agent_feedback', $model, after: ['feedback' => $item->id]);
 
         return back()->with('status', $item->active ? 'Retorno reativado.' : 'Retorno arquivado: não entra mais no contexto do agente.');
+    }
+
+    /** Edita o trecho que o supervisor escreveu no prompt (D-141): publica nova versão com o texto da pessoa. */
+    public function updatePromptEdit(Request $request, string $agent, string $edit): RedirectResponse
+    {
+        $this->ensureAdmin($request);
+        $model = $this->find($agent);
+        $item = PromptEdit::query()->where('agent_id', $model->id)->findOrFail($edit);
+        $data = $request->validate(['after' => ['required', 'string', 'max:4000']]);
+        $before = $item->after_text;
+        $version = app(PromptEditor::class)->amend($item, $data['after'], AuditLogger::actor($this->user($request)));
+        $this->audit->log('edit_prompt_edit', $model, ['trecho' => $before], ['trecho' => $item->fresh()?->after_text, 'version' => $version->version]);
+
+        return back()->with('status', "Ajuste editado: {$model->name} publicado na versão {$version->version}.");
+    }
+
+    /** Desfaz um ajuste do supervisor no prompt do atendente (D-138): volta a versão anterior. */
+    public function revertPromptEdit(Request $request, string $agent, string $edit): RedirectResponse
+    {
+        $this->ensureAdmin($request);
+        $model = $this->find($agent);
+        $item = PromptEdit::query()->where(fn ($q) => $q->where('agent_id', $model->id)->orWhere('supervisor_id', $model->id))->findOrFail($edit);
+        $version = app(PromptEditor::class)->revert($item, AuditLogger::actor($this->user($request)));
+        $this->audit->log('revert_prompt_edit', $model, after: ['edit' => $item->id, 'version' => $version->version]);
+
+        return back()->with('status', "Ajuste desfeito: {$item->agent->name} voltou ao prompt anterior (versão {$version->version}).");
     }
 
     /**

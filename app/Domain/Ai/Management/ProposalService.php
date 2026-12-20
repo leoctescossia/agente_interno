@@ -6,14 +6,17 @@ use App\Domain\Ai\Agents\AgentService;
 use App\Domain\Ai\Agents\Models\Agent;
 use App\Domain\Ai\Management\Models\ManagementProposal;
 use App\Domain\Ai\Providers\Models\ProviderModel;
+use App\Domain\Ai\Supervision\Models\AgentFeedback;
+use App\Domain\Ai\Team\Models\AgentAlert;
 use App\Domain\Ai\Workflows\Models\Workflow;
 use App\Domain\Ai\Workflows\WorkflowService;
 use App\Domain\Knowledge\KnowledgeBase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
+use InvalidArgumentException;
 
 /**
- * Decide propostas dos gerentes (D-121). Aprovar aplica a mudança na hora (prompt e modelo viram uma
+ * Decide propostas dos gerentes (D-121) e, para o modelo do atendente, dos supervisores (D-150). Aprovar aplica a mudança na hora (prompt e modelo viram uma
  * nova versão publicada do agente; parâmetro vira uma nova versão do fluxo ativo; item da base vira uma
  * versão a aprovar depois da indexação). Mudança de fluxo é marcada como aceita: a pessoa faz no editor.
  * Se o alvo mudou desde a proposta, ela fica obsoleta em vez de sobrescrever outra alteração.
@@ -41,10 +44,15 @@ final class ProposalService
             $notes = "Proposta de {$proposal->manager->name} aprovada por ".str_replace('painel:', '', $actor).": {$proposal->title}";
             [$status, $result] = match ($proposal->kind) {
                 ManagementProposal::PROMPT => $this->applyToAgent($proposal, $notes, function (Agent $a) use ($proposal, $edits): void {
-                    $a->prompt = trim((string) ($edits['prompt'] ?? $proposal->payload['prompt']));
+                    $patch = PromptPatch::editsOf($proposal->payload);
+                    $a->prompt = match (true) {
+                        isset($edits['prompt']) => trim((string) $edits['prompt']),
+                        $patch !== null => PromptPatch::apply($a->prompt, $patch),
+                        default => trim((string) $proposal->payload['prompt']),
+                    };
                     // O texto aprovado vale como está: gerar de novo pelas instruções o perderia.
                     $a->prompt_mode = Agent::MODE_MANUAL;
-                }),
+                }, patchable: ! isset($edits['prompt'])),
                 ManagementProposal::MODEL => $this->applyToAgent($proposal, $notes, function (Agent $a) use ($proposal): void {
                     $model = ProviderModel::query()->where('enabled', true)->whereKey((string) $proposal->payload['provider_model_id'])->first();
                     $fallbackId = $proposal->payload['fallback_model_id'] ?? null;
@@ -62,10 +70,14 @@ final class ProposalService
                 ManagementProposal::KNOWLEDGE => $this->applyKnowledge($proposal, $actor, $edits),
                 ManagementProposal::PARAMETER => $this->applyParameter($proposal, $actor, $notes),
                 ManagementProposal::ACTIVATE_FLOW => $this->applyActivation($proposal, $actor, $notes),
+                ManagementProposal::GUIDANCE => $this->archiveGuidance($proposal),
                 default => [ManagementProposal::ACCEPTED, ['mensagem' => 'Aceita: faça a mudança no editor de fluxos.']],
             };
             $proposal->forceFill(['status' => $status, 'result' => $result, 'decided_by' => $actor, 'decided_at' => now(),
                 'decision_note' => $note !== null ? mb_substr($note, 0, 2000) : null])->save();
+            if ($status !== ManagementProposal::STALE) {
+                $this->settleAlert($proposal, $actor);
+            }
 
             return $proposal;
         });
@@ -78,21 +90,44 @@ final class ProposalService
         }
         $proposal->forceFill(['status' => ManagementProposal::REJECTED, 'decided_by' => $actor, 'decided_at' => now(),
             'decision_note' => $note !== null && trim($note) !== '' ? mb_substr(trim($note), 0, 2000) : null])->save();
+        $this->settleAlert($proposal, $actor);
 
         return $proposal;
+    }
+
+    /** Decidida a última correção de um aviso de delírio, ele se fecha; daí em diante só contam casos novos (D-152). */
+    private function settleAlert(ManagementProposal $proposal, string $actor): void
+    {
+        if ($proposal->alert_id !== null && ! ManagementProposal::query()->where('alert_id', $proposal->alert_id)->where('status', ManagementProposal::PENDING)->exists()) {
+            AgentAlert::query()->whereKey($proposal->alert_id)->whereNull('closed_at')->update(['closed_at' => now(), 'closed_by' => $actor]);
+        }
     }
 
     /**
      * @param  \Closure(Agent): void  $change
      * @return array{0: string, 1: array<string, mixed>}
      */
-    private function applyToAgent(ManagementProposal $proposal, string $notes, \Closure $change): array
+    private function applyToAgent(ManagementProposal $proposal, string $notes, \Closure $change, bool $patchable = false): array
     {
         $agent = Agent::query()->active()->lockForUpdate()->find($proposal->target_agent_id);
         if ($agent === null) {
             return [ManagementProposal::STALE, ['mensagem' => 'O agente foi arquivado.']];
         }
-        if ($agent->published_version_id !== ($proposal->before['version_id'] ?? null)) {
+        // Troca de modelo só depende do modelo: um ajuste de prompt publicado no meio do caminho não a invalida.
+        $same = $proposal->kind === ManagementProposal::MODEL
+            ? $agent->publishedVersion?->provider_model_id === ($proposal->before['provider_model_id'] ?? null) && $agent->publishedVersion?->fallback_model_id === ($proposal->before['fallback_model_id'] ?? null)
+            : $agent->published_version_id === ($proposal->before['version_id'] ?? null);
+        // Troca de trechos (D-152) vale em outra versão, se os trechos continuam lá, iguais.
+        $patch = $patchable ? PromptPatch::editsOf($proposal->payload) : null;
+        if (! $same && $patch !== null) {
+            try {
+                PromptPatch::apply((string) $agent->publishedVersion?->prompt, $patch);
+                $same = true;
+            } catch (InvalidArgumentException) {
+                // o trecho mudou: a proposta ficou obsoleta
+            }
+        }
+        if (! $same) {
             return [ManagementProposal::STALE, ['mensagem' => 'O agente foi publicado de novo depois da proposta: ela foi feita sobre outra versão.']];
         }
         if ($agent->hasUnpublishedChanges()) {
@@ -103,6 +138,17 @@ final class ProposalService
         $version = $this->agents->publish($agent, 'gestao:'.$proposal->manager->key, $notes);
 
         return [ManagementProposal::APPLIED, ['mensagem' => "{$agent->name} publicado na versão {$version->version}.", 'agent_version' => $version->version]];
+    }
+
+    /** @return array{0: string, 1: array<string, mixed>} */
+    private function archiveGuidance(ManagementProposal $proposal): array
+    {
+        $ids = array_column((array) $proposal->payload['orientacoes'], 'id');
+        $count = AgentFeedback::query()->whereIn('id', $ids)->where('agent_id', $proposal->target_agent_id)->where('active', true)->update(['active' => false, 'archived_by' => 'gestao:'.$proposal->manager->key]);
+
+        return $count === 0
+            ? [ManagementProposal::STALE, ['mensagem' => 'As orientações já tinham sido arquivadas.']]
+            : [ManagementProposal::APPLIED, ['mensagem' => $count === 1 ? 'Orientação retirada: o agente não a lê mais.' : "$count orientações retiradas: o agente não as lê mais."]];
     }
 
     /**

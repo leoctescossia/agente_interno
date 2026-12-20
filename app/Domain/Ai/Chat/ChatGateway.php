@@ -4,6 +4,7 @@ namespace App\Domain\Ai\Chat;
 
 use App\Domain\Ai\Providers\DriverRegistry;
 use App\Domain\Ai\Providers\Models\ProviderModel;
+use App\Domain\Ai\Team\AgentPresence;
 use App\Domain\Llm\CircuitBreaker;
 use App\Domain\Llm\LlmException;
 use App\Domain\Llm\Models\LlmCall;
@@ -36,6 +37,7 @@ final class ChatGateway
 
         $request = $this->adapt($request, $model);
         $started = hrtime(true);
+        AgentPresence::start($model->tenant_id, $context->purpose, $context->conversationId);
 
         try {
             $result = $this->drivers->for($connection->type)->chat($connection, $model->model, $request, $caps, $onEvent);
@@ -47,6 +49,8 @@ final class ChatGateway
             $this->record($model, $context, null, $this->elapsedMs($started), $error->getMessage());
 
             throw $error;
+        } finally {
+            AgentPresence::end($model->tenant_id, $context->purpose, $context->conversationId);
         }
 
         $this->breaker->recordSuccess($breakerKey);

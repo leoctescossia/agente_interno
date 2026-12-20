@@ -32,7 +32,7 @@ final class OpenAiCompatibleDriver implements ChatDriver
         $payload = $this->payload($model, $request, $caps, $openRouter, $provider);
 
         $response = $this->sendWithRetry(
-            fn () => $this->client($connection->apiKey(), (string) $connection->baseUrl(), $this->headers($connection), stream: true)->post('/chat/completions', $payload),
+            fn () => $this->client($connection->apiKey(), (string) $connection->baseUrl(), $this->headers($connection), stream: true, timeoutS: $request->timeoutS)->post('/chat/completions', $payload),
             $connection->type->label(),
         );
 
@@ -46,7 +46,7 @@ final class OpenAiCompatibleDriver implements ChatDriver
         $responseModel = $model;
         $requestId = null;
 
-        foreach (SseStream::events($response->toPsrResponse()->getBody()) as $sse) {
+        foreach (SseStream::events($response->toPsrResponse()->getBody(), $request->timeoutS !== null ? microtime(true) + $request->timeoutS : null) as $sse) {
             if ($sse['data'] === '[DONE]') {
                 break;
             }

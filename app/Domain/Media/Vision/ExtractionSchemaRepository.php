@@ -12,14 +12,24 @@ final class ExtractionSchemaRepository
 {
     public function __construct(private readonly TenantContext $tenants) {}
 
+    /**
+     * Schema do tenant, se houver; senão o do núcleo, sincronizado com o arquivo (uma mudança no
+     * arquivo vira nova versão no primeiro uso, em vez de ficar presa à versão gravada antes).
+     */
     public function get(string $type): ExtractionSchema
     {
         $tenantId = $this->tenants->current()?->id;
+        $own = $tenantId === null ? null : ExtractionSchema::query()
+            ->where('tenant_id', $tenantId)->where('document_type', $type)->where('active', true)->first();
+        if ($own !== null) {
+            return $own;
+        }
+        if (is_file(resource_path("extraction/$type.json"))) {
+            return $this->syncFromFile($type);
+        }
 
-        return ExtractionSchema::query()->where('document_type', $type)->where('active', true)
-            ->where(fn ($q) => $q->whereNull('tenant_id')->when($tenantId !== null, fn ($q) => $q->orWhere('tenant_id', $tenantId)))
-            ->orderByRaw('tenant_id IS NULL')
-            ->first() ?? $this->syncFromFile($type);
+        return ExtractionSchema::query()->whereNull('tenant_id')->where('document_type', $type)->where('active', true)->first()
+            ?? throw new RuntimeException("Schema de extração inexistente: $type");
     }
 
     public function syncFromFile(string $type): ExtractionSchema

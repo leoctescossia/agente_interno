@@ -355,3 +355,70 @@ it('reconferência da fatura com 3 leituras independentes: cache próprio, conse
         ->and($analysis->stages['extracao']['consenso']['impedimentos'])->toBe(['baixa_renda'])
         ->and($analysis->passes)->toBe(3);
 });
+
+it('corte só invalida a fatura quando falta campo obrigatório (print de fatura digital termina no meio da página 2)', function () {
+    $s = MediaScenario::make($this, $this->makeClient(), ['fatura_energia' => ['campos_obrigatorios' => ['titular_nome', 'unidade_consumidora']]]);
+    $cut = ['cortado' => true, 'cantos_visiveis' => false];
+    $this->llm->push('midia.classificacao', Fake::classification('fatura_energia', 0.9, null, null, $cut));
+    $this->llm->push('midia.extracao', Fake::extraction(['titular_nome' => ['MARIA DE TESTE', 0.95], 'unidade_consumidora' => ['123456789', 0.95]]));
+    [, $complete] = $s->upload(S::jpeg(S::card(['CONTA DE LUZ', 'PRINT COMPLETO'])));
+    $ok = $s->analyses($s->analyze($complete))->sole();
+
+    $this->llm->push('midia.classificacao', Fake::classification('fatura_energia', 0.9, null, null, $cut));
+    $this->llm->push('midia.extracao', Fake::extraction(['titular_nome' => ['MARIA DE TESTE', 0.95], 'unidade_consumidora' => [null, 0.0]]));
+    $this->llm->push('midia.extracao', Fake::extraction(['unidade_consumidora' => [null, 0.0]]));
+    [, $partial] = $s->upload(S::jpeg(S::card(['CONTA DE LUZ', 'FOTO CORTADA'])));
+    $bad = $s->analyses($s->analyze($partial))->sole();
+
+    expect($ok->problems)->toBe([])
+        ->and($ok->validations['fatura']['valida'])->toBeTrue()
+        ->and($bad->problems)->toContain('cortado')
+        ->and($bad->validations['fatura']['valida'])->toBeFalse();
+});
+
+it('CNH-e em PDF: texto embutido sem os dados não rebaixa a leitura; tipo e lado não são conferidos com o texto', function () {
+    $s = MediaScenario::make($this, $this->makeClient(), ['identidade' => []]);
+    $pdf = S::textPdf([['DOCUMENTO ASSINADO DIGITALMENTE', 'SERVICO FEDERAL DE PROCESSAMENTO DE DADOS', 'VALIDE EM WWW.SERPRO.GOV.BR']]);
+    $this->llm->push('midia.classificacao', Fake::classification('documento_identidade', 0.95, 'cnh', 'ambos'));
+    $this->llm->push('midia.extracao', Fake::extraction(['tipo' => ['CNH', 0.99], 'lado' => ['ambos', 0.99], 'nome' => ['MARIA DE TESTE', 0.99], 'cpf' => ['529.982.247-25', 0.99]]));
+    [, $attachment] = $s->upload($pdf, 'CNH-e.pdf', 'document');
+    $cnh = $s->analyses($s->analyze($attachment))->sole();
+
+    // Texto que traz os dados continua conferindo (nome achado), e tipo/lado não são penalizados.
+    $pdf2 = S::textPdf([['CARTEIRA NACIONAL DE HABILITACAO', 'Nome: JOANA DE TESTE']]);
+    $this->llm->push('midia.classificacao', Fake::classification('documento_identidade', 0.95, 'cnh', 'ambos'));
+    $this->llm->push('midia.extracao', Fake::extraction(['tipo' => ['CNH', 0.99], 'lado' => ['ambos', 0.99], 'nome' => ['JOANA DE TESTE', 0.99], 'cpf' => ['529.982.247-25', 0.99]]));
+    [, $attachment2] = $s->upload($pdf2, 'cnh2.pdf', 'document');
+    $withText = $s->analyses($s->analyze($attachment2))->sole();
+
+    expect($cnh->text_layer_used)->toBeFalse()
+        ->and(array_map(fn ($k) => $cnh->fields[$k]['confianca'], ['tipo', 'lado', 'nome', 'cpf']))->each->toBe(0.99)
+        ->and($withText->text_layer_used)->toBeTrue()
+        ->and($withText->fields['nome']['confirmado_por_texto'])->toBeTrue()
+        ->and($withText->fields['lado']['confianca'])->toBe(0.99)
+        ->and($withText->fields['tipo']['confianca'])->toBe(0.99)
+        ->and($withText->fields['cpf']['divergente_do_texto'])->toBeTrue();
+});
+
+it('fatura boa sem nome ou endereço lido é aceita com o que perguntar; faltando dado técnico ou com foto ruim, não (D-159)', function (array $fields, array $quality, array $expected) {
+    $s = MediaScenario::make($this, $this->makeClient(), ['fatura_energia' => ['campos_obrigatorios' => ['titular_nome', 'unidade_consumidora', 'endereco', 'valor_total']]]);
+    $read = ['titular_nome' => ['ANA LIMA', 0.95], 'unidade_consumidora' => ['123', 0.95], 'endereco' => ['RUA A, 1', 0.95], 'valor_total' => ['213,58', 0.99], ...$fields];
+    $this->llm->push('midia.classificacao', Fake::classification('fatura_energia', 0.95, null, null, $quality));
+    $this->llm->push('midia.extracao', Fake::extraction($read))->push('midia.extracao', Fake::extraction($read));
+    [, $attachment] = $s->upload(S::jpeg(S::card()));
+
+    $analysis = $s->analyses($s->analyze($attachment))->sole();
+    $requests = $this->llm->requests('midia.extracao');
+
+    expect($analysis->problems)->toBe($expected['problemas'])
+        ->and($analysis->validations['fatura']['valida'])->toBe($expected['valida'])
+        ->and($analysis->validations['fatura']['a_confirmar'] ?? null)->toBe($expected['a_confirmar'])
+        // A segunda leitura leva também a parte de cima ampliada.
+        ->and(count($requests[0]->images))->toBe(1)->and(count($requests[1]->images))->toBe(2);
+})->with([
+    'nome não lido, endereço incerto' => [['titular_nome' => [null, 0.0], 'endereco' => ['RUA A, 1', 0.5]], [],
+        ['problemas' => ['leitura_parcial'], 'valida' => true, 'a_confirmar' => ['titular_nome', 'endereco']]],
+    'unidade consumidora não lida' => [['unidade_consumidora' => [null, 0.0]], [], ['problemas' => ['incompleto'], 'valida' => false, 'a_confirmar' => null]],
+    'valor não lido' => [['titular_nome' => [null, 0.0], 'valor_total' => [null, 0.0]], [], ['problemas' => ['incompleto'], 'valida' => false, 'a_confirmar' => null]],
+    'foto cortada' => [['titular_nome' => [null, 0.0]], ['cortado' => true, 'cantos_visiveis' => false], ['problemas' => ['cortado', 'incompleto'], 'valida' => false, 'a_confirmar' => null]],
+]);

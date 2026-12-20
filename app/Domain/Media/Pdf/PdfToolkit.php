@@ -28,6 +28,34 @@ final class PdfToolkit
         return ['pages' => (int) $m[1]];
     }
 
+    /**
+     * Versão sem senha do PDF, com a primeira senha que servir; null se nenhuma abrir. A senha vai pela
+     * entrada padrão, para não aparecer na lista de processos.
+     *
+     * @param  list<string>  $passwords
+     */
+    public function decrypt(string $bytes, array $passwords): ?string
+    {
+        $in = (string) tempnam(sys_get_temp_dir(), 'pdflock');
+        $out = $in.'.aberto';
+        file_put_contents($in, $bytes);
+        try {
+            foreach ($passwords as $password) {
+                $result = Process::timeout((int) config('ane.media.process_timeout_s'))->input($password."\n")
+                    ->run(['qpdf', '--password-file=-', '--decrypt', $in, $out]);
+                // 3 = aberto com avisos (PDF com pequenos defeitos).
+                if (in_array($result->exitCode(), [0, 3], true) && is_file($out) && filesize($out) > 0) {
+                    return (string) file_get_contents($out);
+                }
+            }
+
+            return null;
+        } finally {
+            @unlink($in);
+            @unlink($out);
+        }
+    }
+
     public function text(string $path, int $page): string
     {
         $result = Process::timeout((int) config('ane.media.process_timeout_s'))

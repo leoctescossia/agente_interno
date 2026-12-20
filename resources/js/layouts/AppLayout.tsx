@@ -6,6 +6,8 @@ import {
     Briefcase,
     Sparkles,
     BookOpen,
+    Building2,
+    CalendarClock,
     Bot,
     ChevronsUpDown,
     Coins,
@@ -19,8 +21,11 @@ import {
     Settings,
     ShieldCheck,
     Users,
+    Trophy,
     Workflow,
 } from 'lucide-react';
+import { AgentAlerts } from '@/components/AgentAlerts';
+import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import { Flash } from '@/components/ui';
 import { cn } from '@/lib/cn';
@@ -46,6 +51,14 @@ const NAV: { title: string; items: NavItem[] }[] = [
             { label: 'Gestão', icon: Briefcase, path: 'gestao', badge: 'pendingProposals' },
             { label: 'Assistente', icon: Sparkles, path: 'assistente', adminOnly: true },
             { label: 'Simulador', icon: FlaskConical, path: 'simulador' },
+        ],
+    },
+    {
+        title: 'Equipe',
+        items: [
+            { label: 'Escritório', icon: Building2, path: 'escritorio' },
+            { label: 'Reuniões', icon: CalendarClock, path: 'reunioes' },
+            { label: 'Desempenho', icon: Trophy, path: 'desempenho' },
         ],
     },
     {
@@ -147,12 +160,15 @@ export function AppLayout({ title, children, aside, header }: { title: string; c
 
             <main className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-3xl border border-line bg-surface">
                 {header ? <div className="flex min-h-16 shrink-0 items-center gap-3 border-b border-line px-6">{header}</div> : null}
+                <AgentAlerts />
                 {flash.status || flash.error ? (
                     <div className="px-6 pt-4">
                         <Flash status={flash.status} error={flash.error} />
                     </div>
                 ) : null}
-                <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
+                <div className="min-h-0 flex-1 overflow-y-auto">
+                    <ErrorBoundary url={page.url}>{children}</ErrorBoundary>
+                </div>
             </main>
 
             {aside ? <aside className="hidden w-[340px] shrink-0 overflow-y-auto rounded-3xl border border-line bg-surface xl:block">{aside}</aside> : null}

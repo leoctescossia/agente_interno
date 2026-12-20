@@ -2,6 +2,7 @@
 
 namespace App\Domain\Memory;
 
+use App\Domain\Ai\Workflows\FlowImages;
 use App\Domain\Conversation\Models\Message;
 use App\Domain\Conversation\Models\Turn;
 
@@ -45,7 +46,7 @@ final class HistoryLoader
 
         return array_map(fn (Message $m) => [
             'papel' => $m->direction === Message::DIRECTION_OUT ? 'ane' : $m->role,
-            'texto' => (string) $m->content,
+            'texto' => FlowImages::describe((string) $m->content),
             'seq' => $m->seq,
             'em' => $m->created_at->toIso8601String(),
         ], array_reverse($selected));

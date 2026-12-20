@@ -18,7 +18,7 @@ final class PayloadHasher
     {
         $attachments = [];
         foreach ($payload['attachments'] ?? [] as $attachment) {
-            unset($attachment['url'], $attachment['expires_at']);
+            unset($attachment['url'], $attachment['fallback_url'], $attachment['expires_at']);
             if (isset($fileHashes[$attachment['id'] ?? ''])) {
                 $attachment['sha256'] = $fileHashes[$attachment['id']];
             }

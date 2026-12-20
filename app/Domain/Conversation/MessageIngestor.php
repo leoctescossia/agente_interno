@@ -36,10 +36,11 @@ final class MessageIngestor
     /**
      * @param  array<string, mixed>  $payload  payload já validado (MessageInput do OpenAPI)
      * @param  array<string, UploadedFile>  $files  anexos enviados por multipart, por id de anexo
+     * @param  bool  $respond  false: entra no histórico, mas nenhum agente responde (atendimento humano)
      *
      * @throws IdempotencyConflict
      */
-    public function ingest(ApiClient $client, array $payload, array $files = []): IngestResult
+    public function ingest(ApiClient $client, array $payload, array $files = [], bool $respond = true): IngestResult
     {
         $fileHashes = array_map(fn (UploadedFile $f) => (string) hash_file('sha256', (string) $f->getRealPath()), $files);
         $hash = PayloadHasher::hash($payload, $fileHashes);
@@ -51,7 +52,7 @@ final class MessageIngestor
         $storedFiles = $this->storeFiles($files, $fileHashes);
 
         try {
-            return DB::transaction(fn () => $this->persist($client, $payload, $hash, $storedFiles));
+            return DB::transaction(fn () => $this->persist($client, $payload, $hash, $storedFiles, $respond));
         } catch (UniqueConstraintViolationException $e) {
             // Corrida: outra requisição gravou o mesmo message_id entre a busca e o insert.
             $existing = $this->find($payload['message_id']) ?? throw $e;
@@ -104,7 +105,7 @@ final class MessageIngestor
      * @param  array<string, mixed>  $payload
      * @param  array<string, array{path: string, sha256: string, size: int, mime: string|null}>  $storedFiles
      */
-    private function persist(ApiClient $client, array $payload, string $hash, array $storedFiles): IngestResult
+    private function persist(ApiClient $client, array $payload, string $hash, array $storedFiles, bool $respond): IngestResult
     {
         $now = now();
         $shadow = (bool) ($payload['shadow'] ?? false);
@@ -142,8 +143,8 @@ final class MessageIngestor
             }
         });
 
-        // Mensagem que não é do cliente (ex.: enviada por outro sistema): só histórico, os agentes não respondem.
-        if ($author !== 'cliente') {
+        // Mensagem que não é do cliente (ex.: enviada por outro sistema) ou com a IA desligada: só histórico.
+        if ($author !== 'cliente' || ! $respond) {
             $message->update(['status' => MessageStatus::NoReply]);
 
             return new IngestResult($message, created: true);
@@ -206,6 +207,7 @@ final class MessageIngestor
                 'storage_disk' => $file !== null ? config('ane.media.disk') : null,
                 'storage_path' => $file['path'] ?? null,
                 'source_url' => $url,
+                'fallback_url' => $attachment['fallback_url'] ?? null,
                 'source_host' => $url !== null ? parse_url($url, PHP_URL_HOST) : null,
                 'source_expires_at' => $attachment['expires_at'] ?? null,
                 'status' => $file !== null ? MessageAttachment::STATUS_STORED : MessageAttachment::STATUS_PENDING,

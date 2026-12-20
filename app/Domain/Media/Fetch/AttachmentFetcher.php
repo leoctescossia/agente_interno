@@ -14,7 +14,15 @@ final class AttachmentFetcher
 {
     public function __construct(private readonly SsrfGuard $guard) {}
 
-    public function fetch(string $url): string
+    /** Arquivos do WhatsApp na Meta: exigem o token da conta, e o token só vai para este endereço. */
+    public const META_HOST = 'lookaside.fbsbx.com';
+
+    public static function isMeta(string $url): bool
+    {
+        return strtolower((string) parse_url($url, PHP_URL_HOST)) === self::META_HOST;
+    }
+
+    public function fetch(string $url, ?string $metaToken = null): string
     {
         $max = (int) config('ane.media.max_download_bytes');
 
@@ -38,6 +46,7 @@ final class AttachmentFetcher
                             }
                         },
                     ])
+                    ->when($metaToken !== null && str_starts_with(strtolower($url), 'https://') && self::isMeta($url), fn ($request) => $request->withToken((string) $metaToken))
                     ->get($url);
             } catch (ConnectionException $e) {
                 $previous = $e->getPrevious();

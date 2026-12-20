@@ -1,33 +1,14 @@
 import { Link, router, usePage } from '@inertiajs/react';
-import { ArrowRight, Briefcase, Check, FileText, X } from 'lucide-react';
+import { Briefcase, FileText } from 'lucide-react';
 import { useState } from 'react';
 import { AgentAvatar } from '@/components/AgentAvatar';
 import { PageHeader } from '@/components/data';
+import { type Proposal, ProposalCard, STATUS, type Status } from '@/components/ProposalCard';
 import type { ReviewAgent } from '@/components/SupervisionReview';
-import { Badge, Button, Segmented, Textarea } from '@/components/ui';
+import { Badge, Segmented } from '@/components/ui';
 import { AppLayout } from '@/layouts/AppLayout';
 import { cn } from '@/lib/cn';
 import { dateTime, usd } from '@/lib/format';
-
-type Status = 'pendente' | 'aplicada' | 'aceita' | 'recusada' | 'obsoleta';
-
-interface Proposal {
-    id: string;
-    kind: 'prompt' | 'modelo' | 'conhecimento' | 'parametro' | 'fluxo' | 'ativar_fluxo';
-    status: Status;
-    title: string;
-    rationale: string;
-    payload: Record<string, unknown>;
-    before: Record<string, unknown> | null;
-    diff: { op: ' ' | '-' | '+'; line: string }[] | null;
-    result: { mensagem?: string; document_id?: string } | null;
-    decidedBy: string | null;
-    decidedAt: string | null;
-    decisionNote: string | null;
-    createdAt: string;
-    manager: ReviewAgent;
-    target: ReviewAgent | null;
-}
 
 interface Report {
     id: string;
@@ -56,23 +37,6 @@ interface Props {
     canDecide: boolean;
 }
 
-const KIND: Record<Proposal['kind'], string> = {
-    prompt: 'Ajuste de prompt',
-    modelo: 'Troca de modelo',
-    conhecimento: 'Item na base de conhecimento',
-    parametro: 'Parâmetro do fluxo',
-    fluxo: 'Mudança no fluxo',
-    ativar_fluxo: 'Ativar fluxo do gerente',
-};
-
-const STATUS: Record<Status, { label: string; tone: 'warning' | 'success' | 'accent' | 'danger' | 'neutral' }> = {
-    pendente: { label: 'Pendentes', tone: 'warning' },
-    aplicada: { label: 'Aplicadas', tone: 'success' },
-    aceita: { label: 'Aceitas', tone: 'accent' },
-    recusada: { label: 'Recusadas', tone: 'danger' },
-    obsoleta: { label: 'Obsoletas', tone: 'neutral' },
-};
-
 const TRIGGER: Record<Report['trigger'], string> = { diario: 'Relatório diário', semanal: 'Relatório semanal', repeticao: 'Erro repetido', manual: 'Pedido manual' };
 
 export default function ManagementIndex(props: Props) {
@@ -81,10 +45,7 @@ export default function ManagementIndex(props: Props) {
     const go = (params: Record<string, string>) => router.get(base, params, { preserveState: true, preserveScroll: true });
 
     return (
-        <AppLayout
-            title="Gestão"
-            header={<PageHeader title="Gestão" subtitle="Gerentes analisam a operação e propõem mudanças no sistema. Nada muda sem a aprovação de uma pessoa." />}
-        >
+        <AppLayout title="Gestão" header={<PageHeader title="Gestão" subtitle="Gerentes e supervisores propõem mudanças no sistema. Nada muda sem a aprovação de uma pessoa." />}>
             <div className="mx-auto max-w-4xl space-y-6 px-6 py-6">
                 <Segmented
                     value={props.tab}
@@ -129,138 +90,6 @@ function Proposals({ proposals, status, canDecide, base, go }: Props & { base: s
                 <ProposalCard key={p.id} proposal={p} canDecide={canDecide} base={base} />
             ))}
         </div>
-    );
-}
-
-function ProposalCard({ proposal: p, canDecide, base }: { proposal: Proposal; canDecide: boolean; base: string }) {
-    const { tenant } = usePage().props;
-    const [editing, setEditing] = useState(false);
-    const [prompt, setPrompt] = useState(String(p.payload.prompt ?? ''));
-    const [content, setContent] = useState(String(p.payload.content ?? ''));
-    const [note, setNote] = useState('');
-    const [busy, setBusy] = useState(false);
-    const pending = p.status === 'pendente';
-
-    const decide = (action: 'aprovar' | 'recusar') => {
-        setBusy(true);
-        const data: Record<string, string> = { note };
-        if (action === 'aprovar' && editing && p.kind === 'prompt') data.prompt = prompt;
-        if (action === 'aprovar' && editing && p.kind === 'conhecimento') data.content = content;
-        router.post(`${base}/propostas/${p.id}/${action}`, data, { preserveScroll: true, onFinish: () => setBusy(false) });
-    };
-
-    return (
-        <article className="rounded-3xl border border-line p-5">
-            <header className="flex flex-wrap items-center gap-2">
-                <AgentAvatar shape={p.manager.shape} color={p.manager.color} size={28} />
-                <span className="text-sm font-semibold">{p.manager.name}</span>
-                <Badge tone="accent">{KIND[p.kind]}</Badge>
-                {p.target ? (
-                    <span className="inline-flex items-center gap-1.5 text-xs text-muted">
-                        para <AgentAvatar shape={p.target.shape} color={p.target.color} size={16} /> {p.target.name}
-                    </span>
-                ) : null}
-                <span className="flex-1" />
-                <span className="text-xs text-faint">{dateTime(p.createdAt)}</span>
-            </header>
-            <h3 className="mt-3 text-base font-semibold">{p.title}</h3>
-            <p className="mt-1 text-sm whitespace-pre-wrap text-muted">{p.rationale}</p>
-
-            <div className="mt-4">
-                {p.kind === 'prompt' ? (
-                    editing ? (
-                        <Textarea rows={16} className="font-mono text-[13px]" value={prompt} onChange={(e) => setPrompt(e.target.value)} />
-                    ) : (
-                        <Diff lines={p.diff ?? []} title={`Prompt: versão ${String(p.before?.version ?? '?')} → proposta`} />
-                    )
-                ) : null}
-                {p.kind === 'modelo' ? (
-                    <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-surface-2 px-4 py-3 text-sm">
-                        <span className="text-muted line-through">{String(p.before?.model_label ?? '—')}</span>
-                        <ArrowRight className="size-4 text-faint" />
-                        <span className="font-medium">{String(p.payload.model_label ?? '')}</span>
-                        {p.payload.fallback_label ? <span className="text-xs text-muted">· contingência: {String(p.payload.fallback_label)}</span> : null}
-                    </div>
-                ) : null}
-                {p.kind === 'conhecimento' ? (
-                    <div className="rounded-2xl bg-surface-2 px-4 py-3 text-sm">
-                        <p className="font-medium">
-                            {String(p.payload.title)} <span className="font-mono text-xs text-faint">{String(p.payload.category)}</span>
-                        </p>
-                        {editing ? (
-                            <Textarea rows={8} className="mt-2 bg-surface" value={content} onChange={(e) => setContent(e.target.value)} />
-                        ) : (
-                            <p className="mt-1.5 whitespace-pre-wrap">{String(p.payload.content)}</p>
-                        )}
-                    </div>
-                ) : null}
-                {p.kind === 'parametro' ? (
-                    <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-surface-2 px-4 py-3 text-sm">
-                        <code className="text-xs">{String(p.payload.parametro)}</code>
-                        <span className="text-muted line-through">{JSON.stringify(p.before?.valor ?? null)}</span>
-                        <ArrowRight className="size-4 text-faint" />
-                        <span className="font-medium">{JSON.stringify(p.payload.valor)}</span>
-                    </div>
-                ) : null}
-                {p.kind === 'fluxo' ? <p className="rounded-2xl bg-surface-2 px-4 py-3 text-sm whitespace-pre-wrap">{String(p.payload.descricao)}</p> : null}
-                {p.kind === 'ativar_fluxo' ? (
-                    <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-surface-2 px-4 py-3 text-sm">
-                        <span className="text-muted line-through">{String(p.before?.nome ?? 'nenhum fluxo ativo')}</span>
-                        <ArrowRight className="size-4 text-faint" />
-                        <Link href={`/painel/${tenant!.slug}/fluxos/${String(p.payload.workflow_id)}`} className="font-medium text-accent hover:underline">
-                            {String(p.payload.nome)}
-                        </Link>
-                        <span className="text-xs text-muted">· abra no editor para revisar antes de aprovar</span>
-                    </div>
-                ) : null}
-            </div>
-
-            {pending && canDecide ? (
-                <div className="mt-4 space-y-2">
-                    <Textarea rows={2} placeholder="Comentário (opcional; o gerente vê o motivo de uma recusa)" value={note} onChange={(e) => setNote(e.target.value)} />
-                    <div className="flex flex-wrap items-center justify-end gap-2">
-                        {p.kind === 'prompt' || p.kind === 'conhecimento' ? (
-                            <Button variant="ghost" size="sm" onClick={() => setEditing(!editing)}>
-                                {editing ? 'Ver diferenças' : 'Editar antes de aprovar'}
-                            </Button>
-                        ) : null}
-                        <Button variant="secondary" size="sm" disabled={busy} onClick={() => decide('recusar')}>
-                            <X className="size-4" /> Recusar
-                        </Button>
-                        <Button size="sm" disabled={busy} onClick={() => decide('aprovar')}>
-                            <Check className="size-4" /> {p.kind === 'fluxo' ? 'Aceitar (faço no editor)' : 'Aprovar e aplicar'}
-                        </Button>
-                    </div>
-                </div>
-            ) : null}
-            {!pending ? (
-                <p className="mt-4 text-xs text-muted">
-                    <Badge tone={STATUS[p.status].tone}>{p.status}</Badge> {p.decidedBy ? `por ${p.decidedBy}` : ''} {p.decidedAt ? `em ${dateTime(p.decidedAt)}` : ''}
-                    {p.result?.mensagem ? ` · ${p.result.mensagem}` : ''}
-                    {p.decisionNote ? ` · “${p.decisionNote}”` : ''}
-                    {p.result?.document_id ? (
-                        <Link href={`/painel/${tenant!.slug}/conhecimento/${p.result.document_id}`} className="ml-1 text-accent hover:underline">
-                            abrir na base
-                        </Link>
-                    ) : null}
-                </p>
-            ) : null}
-        </article>
-    );
-}
-
-function Diff({ lines, title }: { lines: { op: ' ' | '-' | '+'; line: string }[]; title: string }) {
-    return (
-        <section className="rounded-2xl border border-line">
-            <div className="border-b border-line px-4 py-2 text-xs font-medium text-muted">{title}</div>
-            <pre className="scroll-thin max-h-[420px] overflow-auto p-3 font-mono text-[12px] leading-relaxed">
-                {lines.map((l, i) => (
-                    <div key={i} className={cn('px-2 whitespace-pre-wrap', l.op === '+' && 'bg-success/12 text-success', l.op === '-' && 'bg-danger/10 text-danger line-through')}>
-                        {l.op} {l.line}
-                    </div>
-                ))}
-            </pre>
-        </section>
     );
 }
 

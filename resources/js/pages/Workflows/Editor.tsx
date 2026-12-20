@@ -44,7 +44,7 @@ import {
     type Stage,
     uid,
 } from '@/lib/graph';
-import { sendJson } from '@/lib/http';
+import { postForm, sendJson } from '@/lib/http';
 import { usePage } from '@inertiajs/react';
 
 interface Problem {
@@ -641,12 +641,21 @@ function NodeInspector({
                 ) : null}
 
                 {kind === 'transformar' ? (
-                    <AssignmentsEditor
-                        value={Array.isArray(data.atribuicoes) ? (data.atribuicoes as { campo: string; valor: string }[]) : []}
-                        fields={meta.fields}
-                        stages={meta.stages}
-                        onChange={(v) => onChange({ atribuicoes: v })}
-                    />
+                    <>
+                        <AssignmentsEditor
+                            value={Array.isArray(data.atribuicoes) ? (data.atribuicoes as { campo: string; valor: string }[]) : []}
+                            fields={meta.fields}
+                            stages={meta.stages}
+                            onChange={(v) => onChange({ atribuicoes: v })}
+                        />
+                        <label className="flex items-start gap-2 px-1 text-sm">
+                            <input type="checkbox" className="mt-1" checked={data.substituir_mensagens === true} onChange={(e) => onChange({ substituir_mensagens: e.target.checked })} />
+                            <span>
+                                Substituir as mensagens do agente
+                                <span className="block text-xs text-muted">As mensagens deste nó vão no lugar da resposta que o agente escreveu (ex.: mensagem final fixa do roteiro).</span>
+                            </span>
+                        </label>
+                    </>
                 ) : null}
 
                 {kind === 'midia' ? <MediaEditor data={data} fields={meta.fields} onChange={onChange} /> : null}
@@ -771,6 +780,7 @@ function AssignmentsEditor({
 }) {
     const targets = [
         { value: 'mensagem', label: 'Mensagem ao cliente' },
+        { value: 'imagem', label: 'Imagem ao cliente' },
         { value: 'etapa', label: 'Etapa' },
         { value: 'nota', label: 'Nota para os agentes' },
         ...fields.map((f) => ({ value: `dados.${f.key}`, label: `Dado: ${f.label}` })),
@@ -800,7 +810,9 @@ function AssignmentsEditor({
                                 <X className="size-4" />
                             </IconButton>
                         </div>
-                        {item.campo === 'etapa' ? (
+                        {item.campo === 'imagem' ? (
+                            <ImageField value={item.valor} onChange={(v) => set(i, { valor: v })} />
+                        ) : item.campo === 'etapa' ? (
                             <Select value={item.valor} onChange={(e) => set(i, { valor: e.target.value })}>
                                 <option value="">Escolha a etapa…</option>
                                 {stages.map((s) => (
@@ -819,6 +831,37 @@ function AssignmentsEditor({
                 Use <code>{'{{dados.campo}}'}</code> ou <code>{'{{etapa}}'}</code> para inserir valores.
             </p>
         </Section>
+    );
+}
+
+/** Imagem enviada pelo fluxo ao cliente: sobe o arquivo e guarda a chave (D-143). */
+function ImageField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+    const { tenant } = usePage().props;
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+    const upload = async (file: File) => {
+        setBusy(true);
+        setError(null);
+        const form = new FormData();
+        form.append('imagem', file);
+        const res = await postForm<{ key?: string; message?: string }>(`/painel/${tenant!.slug}/fluxos/imagens`, form);
+        setBusy(false);
+        if (res.ok && res.data.key) {
+            onChange(res.data.key);
+        } else {
+            setError(res.data.message ?? 'Não foi possível enviar a imagem.');
+        }
+    };
+    return (
+        <div className="space-y-2">
+            {value ? <img src={`/painel/${tenant!.slug}/fluxos/imagens/${value}`} alt="Imagem do fluxo" className="max-h-48 rounded-xl border border-line" /> : null}
+            <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-accent">
+                {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />}
+                {value ? 'Trocar imagem' : 'Enviar imagem (JPG, PNG ou WebP, até 5 MB)'}
+                <input type="file" accept="image/jpeg,image/png,image/webp" className="hidden" disabled={busy} onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
+            </label>
+            {error ? <p className="text-xs text-danger">{error}</p> : null}
+        </div>
     );
 }
 

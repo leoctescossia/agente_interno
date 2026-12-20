@@ -12,6 +12,7 @@ use App\Domain\Ai\Chat\ChatTool;
 use App\Domain\Ai\Chat\ChatUsage;
 use App\Domain\Ai\Providers\Models\ProviderModel;
 use App\Domain\Ai\Runtime\Models\ExecutionStep;
+use App\Domain\Ai\Supervision\PromptLocks;
 use App\Domain\Knowledge\Models\KnowledgeDocument;
 use App\Domain\Knowledge\Tools\KnowledgeSearchTool;
 use App\Domain\Knowledge\Tools\ToolRunner;
@@ -36,8 +37,8 @@ final class AgentRunner
         $transfers = $run->linkedAgents($agent, 'transferencia');
         $consults = $run->linkedAgents($agent, 'consulta');
         $contract = OutputContract::build($run->graph, $transfers, $consults);
-        $system = trim($agent->version->prompt)."\n\n".$contract['instructions'];
-        $run->prompts[] = $agent->version->prompt;
+        $system = trim(PromptLocks::strip($agent->version->prompt))."\n\n".$contract['instructions'];
+        $run->prompts[] = PromptLocks::strip($agent->version->prompt);
 
         $input = ContextBuilder::forAgent($run, $agent);
         if ($feedback !== null) {
@@ -64,22 +65,38 @@ final class AgentRunner
             }
             try {
                 [$output, $calls] = $this->converse($run, $agent, $model, $step, $system, $input, $contract['schema'], $consults, $transferKeys);
-                $output = $this->guard->guard($run, $output);
+                $output = $this->guard->guard($run, ClientTextCapture::apply($run, $output));
                 $this->finish($run, $step, $model, $calls, output: $output);
 
                 return $output;
             } catch (LlmException $e) {
                 $lastError = $e->getMessage();
             } catch (ExecutionError $e) {
+                if ($e->reason === ExecutionError::INVALID_OUTPUT && $this->guard->noticeDue($run)) {
+                    return $this->notice($run, $agent, $step, $model, $e->getMessage());
+                }
                 $this->finish($run, $step, $model, [], error: $e->getMessage());
 
                 throw $e;
             }
         }
 
+        if ($this->guard->noticeDue($run)) {
+            return $this->notice($run, $agent, $step, $agent->model, (string) $lastError);
+        }
         $this->finish($run, $step, $agent->model, [], error: (string) $lastError);
 
         throw new ExecutionError(ExecutionError::AGENT_FAILED, "{$agent->name()} falhou: $lastError", $agent->nodeId);
+    }
+
+    /** O agente falhou, mas a conta tem impedimento a avisar: a mensagem padrão sai do mesmo jeito (D-153). */
+    private function notice(RunState $run, LoadedAgent $agent, ExecutionStep $step, ProviderModel $model, string $error): AgentOutput
+    {
+        $run->recorder->event('impedimento.sem_agente', ['step_id' => $step->id, 'agent' => $agent->key(), 'error' => $error]);
+        $output = $this->guard->guard($run, $this->guard->fallback($run));
+        $this->finish($run, $step, $model, [], output: $output);
+
+        return $output;
     }
 
     /** Consulta (agente como ferramenta): resposta em texto para quem perguntou, sem ferramentas. */
@@ -103,7 +120,7 @@ final class AgentRunner
         foreach ($target->fallback !== null ? [$target->model, $target->fallback] : [$target->model] as $model) {
             try {
                 $result = $this->call($run, $target, $model, $step, new ChatRequest(
-                    system: trim($target->version->prompt),
+                    system: trim(PromptLocks::strip($target->version->prompt)),
                     messages: [ChatMessage::user($input)],
                     effort: $this->effort($target, $model),
                     showReasoning: $target->version->show_reasoning,
@@ -193,6 +210,10 @@ final class AgentRunner
             }
 
             $json = $result->json();
+            // A mensagem padrão do impedimento substitui o texto do agente: `mensagens` vazia é aceitável aqui.
+            if ($json !== null && array_filter((array) ($json['mensagens'] ?? [])) === [] && $this->guard->noticeDue($run)) {
+                $json['mensagens'] = ['(mensagem padrão do sistema)'];
+            }
             $parsed = $json !== null ? AgentOutput::parse($json, $run->graph, $transferKeys) : 'A resposta não é um objeto JSON.';
             if ($parsed instanceof AgentOutput) {
                 return [$parsed, $calls];

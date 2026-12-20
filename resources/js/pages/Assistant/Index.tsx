@@ -79,7 +79,9 @@ export default function AssistantIndex({ threads, selected, models, defaultModel
         setState(selected);
         setModelId(selected?.modelId ?? defaultModelId ?? '');
     }, [selected, defaultModelId]);
-    useEffect(() => endRef.current?.scrollIntoView({ behavior: 'smooth' }), [state?.messages.length, working]);
+    useEffect(() => {
+        endRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }, [state?.messages.length, working]);
 
     // Enquanto o assistente trabalha, consulta o estado a cada 1,5 s.
     useEffect(() => {

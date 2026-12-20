@@ -123,7 +123,7 @@ class Agent extends DomainModel
      * Supervisor: `supervisiona` são agentes de atendimento. Gerente: `supervisiona` são supervisores.
      *
      * @param  array<string, mixed>  $settings
-     * @return array{nivel: string, supervisiona: list<string>, amostragem: int, corrigir_cliente: bool, permissoes: list<string>, relatorio: string, repeticao: int}
+     * @return array{nivel: string, supervisiona: list<string>, amostragem: int, corrigir_cliente: bool, ajustar_atendente: bool, ajustes_por_dia: int, sugerir_modelo: bool, permissoes: list<string>, relatorio: string, repeticao: int}
      */
     public static function supervisionSettings(array $settings): array
     {
@@ -136,6 +136,11 @@ class Agent extends DomainModel
             'supervisiona' => is_array($ids) ? array_values(array_filter($ids, 'is_string')) : [],
             'amostragem' => max(1, min(100, (int) ($settings['amostragem'] ?? 100))),
             'corrigir_cliente' => (bool) ($settings['corrigir_cliente'] ?? true),
+            // D-138: o supervisor troca trechos do prompt do atendente quando um erro se repete.
+            'ajustar_atendente' => (bool) ($settings['ajustar_atendente'] ?? false),
+            'ajustes_por_dia' => max(1, min(5, (int) ($settings['ajustes_por_dia'] ?? 2))),
+            // D-150: nas reuniões que conduz, o supervisor pode propor outro modelo para o atendente; uma pessoa aprova.
+            'sugerir_modelo' => (bool) ($settings['sugerir_modelo'] ?? false),
             'permissoes' => is_array($permissions) ? array_values(array_intersect(self::MANAGER_PERMISSIONS, $permissions)) : [],
             'relatorio' => in_array($report, self::REPORT_PERIODS, true) ? $report : 'diario',
             'repeticao' => max(0, min(20, (int) ($settings['repeticao'] ?? 3))),

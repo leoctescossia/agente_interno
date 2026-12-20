@@ -21,6 +21,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AgentAvatar, type AgentShape } from '@/components/AgentAvatar';
 import { toRfEdges, toRfNodes } from '@/components/flow/convert';
 import { type NodeRunState, nodeTypes } from '@/components/flow/FlowNode';
+import { type FileReading, FileReadings } from '@/components/FileReadings';
 import { Badge, Button, IconButton, Segmented, Select } from '@/components/ui';
 import { type Review, SupervisionReviewCard } from '@/components/SupervisionReview';
 import { AppLayout } from '@/layouts/AppLayout';
@@ -82,6 +83,7 @@ interface Detail extends Omit<Summary, 'steps'> {
     currentVersionId: string | null;
     output: { mensagens?: string[]; acao?: string } | null;
     incoming: { id: string; text: string; at: string | null }[];
+    files: FileReading[];
     steps: Step[];
     events: EventItem[];
     reviews: Review[];
@@ -322,7 +324,8 @@ function ExecutionView({ detail, agents, canRerun, base }: { detail: Detail; age
                             <div className="max-w-[75%] rounded-3xl rounded-br-lg bg-bubble-me px-4 py-2.5 text-sm whitespace-pre-wrap text-bubble-me-fg">{m.text || '(arquivo)'}</div>
                         </div>
                     ))}
-                    <Timeline events={events} steps={steps} live={live} byKey={byKey} byId={byId} focus={focus} onFocus={(id) => { setFocus(id); setTab('passo'); }} running={status === 'running'} />
+                    {detail.files.length > 0 && !detail.steps.some((s) => s.nodeType === 'midia') ? <FileReadings files={detail.files} /> : null}
+                    <Timeline files={detail.files} events={events} steps={steps} live={live} byKey={byKey} byId={byId} focus={focus} onFocus={(id) => { setFocus(id); setTab('passo'); }} running={status === 'running'} />
                     {status !== 'running' ? <Final detail={detail} /> : null}
                     {detail.reviews.length > 0 ? (
                         <section className="space-y-4 border-t border-dashed border-line pt-4">
@@ -354,6 +357,7 @@ function ExecutionView({ detail, agents, canRerun, base }: { detail: Detail; age
 }
 
 function Timeline({
+    files,
     events,
     steps,
     live,
@@ -363,6 +367,7 @@ function Timeline({
     onFocus,
     running,
 }: {
+    files: FileReading[];
     events: EventItem[];
     steps: Record<string, Step>;
     live: Live;
@@ -434,6 +439,10 @@ function Timeline({
                         {NODE_META[step.nodeType].label}: {describeNode(step)}
                     </SystemLine>,
                 );
+                // Os dados de cada arquivo ficam abertos, logo depois da leitura (uma vez só).
+                if (step.nodeType === 'midia' && files.length > 0 && !items.some((item) => (item as React.ReactElement).key === 'arquivos')) {
+                    items.push(<FileReadings key="arquivos" files={files} />);
+                }
                 break;
             }
             case 'agent.mention':
@@ -502,7 +511,7 @@ function describeNode(step: Step): string {
         case 'conhecimento':
             return `${String(out.trechos ?? 0)} trecho(s) encontrados`;
         case 'midia':
-            return `${String(out.arquivos ?? 0)} arquivo(s); dados aplicados: ${Array.isArray(out.campos_aplicados) && out.campos_aplicados.length ? out.campos_aplicados.join(', ') : 'nenhum'}`;
+            return `${Number(out.arquivos ?? 0) === 1 ? '1 leitura' : `${Number(out.arquivos ?? 0)} leituras`} · dados usados no atendimento: ${Array.isArray(out.campos_aplicados) ? out.campos_aplicados.length : 0}`;
         case 'validador':
             return Array.isArray(out.violacoes) && out.violacoes.length ? `${out.violacoes.length} problema(s)` : 'aprovado';
         case 'transformar':

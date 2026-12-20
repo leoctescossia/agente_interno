@@ -23,7 +23,7 @@ final class Graph
 
     public const FIELD_TYPES = ['texto', 'inteiro', 'numero', 'booleano', 'cpf', 'email', 'telefone', 'data', 'opcao'];
 
-    public const OPERATORS = ['igual', 'diferente', 'contem', 'existe', 'nao_existe', 'maior', 'menor'];
+    public const OPERATORS = ['igual', 'diferente', 'contem', 'existe', 'nao_existe', 'maior', 'menor', 'parecido'];
 
     public const OUT = 'saida';
 

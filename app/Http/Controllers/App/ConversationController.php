@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\App;
 
 use App\Domain\Ai\Runtime\Models\Execution;
+use App\Domain\Ai\Workflows\FlowImages;
 use App\Domain\Ai\Workflows\Models\WorkflowVersion;
 use App\Domain\Conversation\Enums\ConversationStatus;
 use App\Domain\Conversation\Enums\TurnStatus;
@@ -19,6 +20,7 @@ use App\Domain\Memory\Models\ConversationStateRecord;
 use App\Domain\Memory\Models\StateEvent;
 use App\Domain\Memory\StateRepository;
 use App\Domain\Panel\AuditLogger;
+use App\Domain\Panel\ConversationCosts;
 use App\Domain\Panel\DryRunner;
 use App\Domain\Panel\PiiMasker;
 use App\Domain\Panel\StateEditor;
@@ -82,6 +84,8 @@ final class ConversationController
         }
         $page = $query->paginate(40)->withQueryString();
 
+        $costs = ConversationCosts::totals(array_values(array_map(fn (Conversation $c) => $c->id, $page->items())));
+
         return Inertia::render('Conversations/Index', [
             'conversations' => [
                 'data' => collect($page->items())->map(fn (Conversation $c) => [
@@ -89,7 +93,7 @@ final class ConversationController
                     'key' => $c->conversation_key,
                     'status' => $c->status->value,
                     'etapa' => $c->stateRecord?->etapa,
-                    'costMicros' => $c->cost_total_micros,
+                    'costMicros' => $costs[$c->id] ?? 0,
                     'lastInboundAt' => $c->last_inbound_at?->toIso8601String(),
                     'shadow' => $c->shadow,
                 ])->values(),
@@ -143,7 +147,6 @@ final class ConversationController
                 'status' => $model->status->value,
                 'etapa' => $state->etapa(),
                 'agent' => $state->core['agente_responsavel'] ?? null,
-                'costMicros' => $model->cost_total_micros,
                 'lastInboundAt' => $model->last_inbound_at?->toIso8601String(),
                 'lastOutboundAt' => $model->last_outbound_at?->toIso8601String(),
                 'apiClient' => $model->apiClient?->name,
@@ -151,6 +154,7 @@ final class ConversationController
                 'createdAt' => $model->created_at->toIso8601String(),
             ],
             'revealed' => $revealed,
+            'costs' => ConversationCosts::of($model->id),
             'timeline' => $this->timeline($model, $revealed, $user),
             'state' => [
                 'version' => $state->version,
@@ -311,7 +315,8 @@ final class ConversationController
                 'id' => $m->id,
                 'direction' => $m->direction,
                 'role' => $m->role,
-                'text' => $revealed ? (string) $m->content : PiiMasker::text((string) $m->content),
+                'text' => FlowImages::fromToken((string) $m->content) !== null ? '' : ($revealed ? (string) $m->content : PiiMasker::text((string) $m->content)),
+                'image' => ($image = FlowImages::fromToken((string) $m->content)) !== null ? app(FlowImages::class)->url($image) : null,
                 'seq' => $m->seq,
                 'status' => $m->status?->value,
                 'shadow' => $m->shadow,

@@ -1,17 +1,41 @@
 import { router, usePage } from '@inertiajs/react';
-import { BadgeCheck, Laptop } from 'lucide-react';
+import { BadgeCheck, Laptop, Users } from 'lucide-react';
 import { useState } from 'react';
 import { PageHeader } from '@/components/data';
 import { Switch } from '@/components/Switch';
 import { Badge } from '@/components/ui';
 import { AppLayout } from '@/layouts/AppLayout';
+import { TeamWebhooks, type TeamWebhook } from './TeamWebhooks';
 
 interface Props {
     localMode: boolean;
     testSupervision: boolean;
+    team: Record<TeamOption, boolean>;
+    webhooks: TeamWebhook[];
+    webhookMaxWait: number;
 }
 
-export default function SettingsIndex({ localMode, testSupervision }: Props) {
+type TeamOption = 'meetings' | 'csat' | 'simulator';
+
+const TEAM_OPTIONS: { key: TeamOption; label: string; help: string }[] = [
+    {
+        key: 'meetings',
+        label: 'Reuniões das equipes',
+        help: 'Daily às 6h (na segunda, a semanal), checkpoints às 12h e às 18h e fechamento do dia à meia-noite, no horário de Brasília. Uma equipe por vez, a cada 15 minutos. Cada reunião com atendimentos no período é uma ou duas chamadas aos modelos (custo).',
+    },
+    {
+        key: 'csat',
+        label: 'Pergunta de satisfação no fim do atendimento',
+        help: 'Quando o atendimento termina, o cliente recebe uma pergunta pedindo uma nota de 1 a 5, uma vez por conversa. A nota alimenta o CSAT e não chama modelo nenhum.',
+    },
+    {
+        key: 'simulator',
+        label: 'Contar as conversas do simulador nos índices',
+        help: 'Útil para testar. Desligue quando houver clientes reais, para não misturar.',
+    },
+];
+
+export default function SettingsIndex({ localMode, testSupervision, team, webhooks, webhookMaxWait }: Props) {
     const { tenant } = usePage().props;
     const [saving, setSaving] = useState(false);
 
@@ -20,10 +44,33 @@ export default function SettingsIndex({ localMode, testSupervision }: Props) {
         router.put(`/painel/${tenant?.slug}/configuracoes`, { test_supervision: value }, { preserveScroll: true, onFinish: () => setSaving(false) });
     };
 
+    const toggleTeam = (key: TeamOption, value: boolean) => {
+        setSaving(true);
+        router.put(`/painel/${tenant?.slug}/configuracoes`, { team: { [key]: value } }, { preserveScroll: true, onFinish: () => setSaving(false) });
+    };
+
     return (
         <AppLayout title="Configurações" header={<PageHeader title="Configurações" subtitle="Opções desta empresa no painel." />}>
             <div className="scroll-thin h-full overflow-y-auto px-6 py-6">
                 <div className="mx-auto max-w-2xl space-y-4">
+                    <section className="rounded-3xl border border-line bg-surface p-5">
+                        <header className="mb-4 flex items-center gap-2">
+                            <Users className="size-4 text-muted" />
+                            <h2 className="text-sm font-semibold">Equipes</h2>
+                        </header>
+                        <div className="space-y-5">
+                            {TEAM_OPTIONS.map((o) => (
+                                <div key={o.key} className="flex items-start gap-4">
+                                    <div className="min-w-0 flex-1">
+                                        <p className="text-sm font-medium">{o.label}</p>
+                                        <p className="mt-1 text-sm text-muted">{o.help}</p>
+                                    </div>
+                                    <Switch checked={team[o.key]} onChange={(v) => toggleTeam(o.key, v)} label={o.label} disabled={saving} />
+                                </div>
+                            ))}
+                        </div>
+                    </section>
+                    <TeamWebhooks webhooks={webhooks} maxWait={webhookMaxWait} />
                     <section className="rounded-3xl border border-line bg-surface p-5">
                         <header className="mb-4 flex items-center gap-2">
                             <Laptop className="size-4 text-muted" />

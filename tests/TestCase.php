@@ -15,9 +15,11 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Tests\Support\FakeLlmProvider;
+use Tests\Support\GuardsTestDatabase;
 
 abstract class TestCase extends BaseTestCase
 {
+    use GuardsTestDatabase;
     use RefreshDatabase;
 
     protected function setUp(): void

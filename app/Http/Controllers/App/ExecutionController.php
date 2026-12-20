@@ -13,6 +13,7 @@ use App\Domain\Conversation\Enums\TurnStatus;
 use App\Domain\Conversation\Models\Message;
 use App\Domain\Conversation\Models\Turn;
 use App\Domain\Panel\DryRunner;
+use App\Domain\Panel\ExecutionFiles;
 use App\Domain\Tenancy\TenantContext;
 use App\Models\User;
 use Illuminate\Http\RedirectResponse;
@@ -66,7 +67,7 @@ final class ExecutionController
 
         return Inertia::render('Executions/Index', [
             'executions' => $page->map(fn (Execution $e) => self::summary($e))->values(),
-            'selected' => $selected !== null ? $this->detail($selected) : null,
+            'selected' => $selected !== null ? $this->detail($selected, $this->user($request)) : null,
             'filters' => (object) array_filter($filters, fn ($v) => $v !== null),
             'workflows' => Workflow::query()->whereNull('archived_at')->orderBy('name')->get(['id', 'name']),
             'agents' => $this->agents(),
@@ -160,7 +161,7 @@ final class ExecutionController
     }
 
     /** @return array<string, mixed> */
-    private function detail(Execution $e): array
+    private function detail(Execution $e, User $user): array
     {
         $turnId = $e->turn_id;
         $turn = $turnId !== null ? Turn::query()->find($turnId) : null;
@@ -183,6 +184,7 @@ final class ExecutionController
             'currentVersionId' => $e->workflowVersion?->workflow?->published_version_id,
             'output' => $e->output,
             'incoming' => $incoming,
+            'files' => ExecutionFiles::of($e, $sourceTurn, $user),
             'steps' => ExecutionStep::query()->where('execution_id', $e->id)->orderBy('seq')->get()->map(fn (ExecutionStep $s) => [
                 'id' => $s->id,
                 'seq' => $s->seq,

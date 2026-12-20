@@ -24,6 +24,9 @@ final class RunState
 
     public ?string $draftedBy = null;
 
+    /** A resposta é a mensagem padrão de impedimento documental (D-139: a supervisão não a reescreve). */
+    public bool $impediment = false;
+
     public int $steps = 0;
 
     public int $transfers = 0;
@@ -38,6 +41,9 @@ final class RunState
 
     /** @var list<array{id: string, texto: string}> trechos da base trazidos pelo nó Base de conhecimento */
     public array $knowledge = [];
+
+    /** @var list<string> situação dos arquivos com senha (D-160) */
+    public array $fileNotes = [];
 
     public ?string $lastAction = null;
 

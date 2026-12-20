@@ -15,7 +15,7 @@ export function postJson<T>(url: string, body: unknown): Promise<{ ok: boolean; 
     return sendJson<T>('POST', url, body);
 }
 
-/** Envio multipart (arquivo + campos) com o token CSRF; resposta em JSON. */
+/** Envio multipart (arquivo + campos) com o token CSRF; resposta em JSON (qualquer outra conta como falha). */
 export async function postForm<T>(url: string, form: FormData, signal?: AbortSignal): Promise<{ ok: boolean; status: number; data: T }> {
     const token = decodeURIComponent(document.cookie.split('; ').find((c) => c.startsWith('XSRF-TOKEN='))?.split('=')[1] ?? '');
     const response = await fetch(url, {
@@ -25,6 +25,7 @@ export async function postForm<T>(url: string, form: FormData, signal?: AbortSig
         body: form,
         signal,
     });
-    const data = (await response.json().catch(() => ({}))) as T;
-    return { ok: response.ok, status: response.status, data };
+    // Envio acima do limite do PHP volta como um aviso em HTML com status 200: sem JSON, não deu certo.
+    const data = (await response.json().catch(() => null)) as T | null;
+    return data !== null ? { ok: response.ok, status: response.status, data } : { ok: false, status: response.status, data: {} as T };
 }

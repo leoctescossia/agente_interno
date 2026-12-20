@@ -38,7 +38,7 @@ final class ManagementController
             'status' => $status,
             'pendingCount' => ManagementProposal::query()->where('status', ManagementProposal::PENDING)->count(),
             'proposals' => ManagementProposal::query()->where('status', $status)->with(['manager', 'targetAgent'])
-                ->orderByDesc('created_at')->limit(50)->get()->map(fn (ManagementProposal $p) => $this->proposal($p))->values(),
+                ->orderByDesc('created_at')->limit(50)->get()->map(fn (ManagementProposal $p) => self::present($p))->values(),
             'reports' => ManagementReport::query()->with(['manager', 'focusAgent'])->withCount('proposals')->orderByDesc('created_at')->limit(30)->get()
                 ->map(fn (ManagementReport $r) => [
                     'id' => $r->id,
@@ -90,11 +90,11 @@ final class ManagementController
         $this->proposals->reject($model, AuditLogger::actor($this->user($request)), $data['note'] ?? null);
         $this->audit->log('reject_management_proposal', $model, after: ['kind' => $model->kind]);
 
-        return back()->with('status', 'Proposta recusada. O gerente vê o motivo nas próximas análises.');
+        return back()->with('status', 'Proposta recusada. Quem propôs vê o motivo nas próximas análises.');
     }
 
     /** @return array<string, mixed> */
-    private function proposal(ManagementProposal $p): array
+    public static function present(ManagementProposal $p): array
     {
         $diff = null;
         if ($p->kind === ManagementProposal::PROMPT && is_string($p->before['prompt'] ?? null)) {
@@ -115,6 +115,7 @@ final class ManagementController
             'decidedAt' => $p->decided_at?->toIso8601String(),
             'decisionNote' => $p->decision_note,
             'reportId' => $p->report_id,
+            'alertId' => $p->alert_id,
             'createdAt' => $p->created_at->toIso8601String(),
             'manager' => self::agent($p->manager),
             'target' => $p->targetAgent !== null ? self::agent($p->targetAgent) : null,

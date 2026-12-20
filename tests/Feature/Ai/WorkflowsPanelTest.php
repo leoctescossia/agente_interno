@@ -17,7 +17,10 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\Support\AgentFlow;
+use Tests\Support\FakeLlmProvider as Fake;
+use Tests\Support\MediaScenario;
 use Tests\Support\Panel;
+use Tests\Support\SyntheticMedia as S;
 
 beforeEach(function () {
     $this->withoutVite();
@@ -322,4 +325,30 @@ it('parar na conversa direta com o agente não guarda a resposta', function () {
 
     $this->actingAs($this->admin)->post("{$this->base}/agentes/{$agent->id}/testar", ['text' => 'oi', 'request_id' => $requestId])
         ->assertOk()->assertJsonPath('stopped', true)->assertJsonCount(1, 'messages')->assertJsonPath('messages.0.text', 'oi');
+});
+
+it('a execução mostra os dados lidos de cada arquivo, mascarados para quem não pode ver dados pessoais (D-155)', function () {
+    $media = new MediaScenario($this, $this->tenant, $this->key);
+    $this->llm->push('midia.classificacao', Fake::classification('documento_identidade', 0.96, 'rg', 'frente'));
+    $this->llm->push('midia.extracao', Fake::extraction(['nome' => ['ANA LIMA', 0.95], 'cpf' => ['529.982.247-25', 0.97], 'validade' => [null, 0.0]]));
+    [$message, $attachment] = $media->upload(S::jpeg(S::card()), text: 'segue meu documento');
+    $media->analyze($attachment);
+    $this->travel(5)->seconds();
+    $this->flow->driver->push(AgentFlow::out(['mensagens' => ['Recebi!']]));
+    $this->asTenant($this->tenant, fn () => app(TurnOrchestrator::class)->run($message['turn_id']));
+    $id = $this->asTenant($this->tenant, fn () => Execution::query()->sole()->id);
+    $files = fn ($user) => $this->actingAs($user)->get("{$this->base}/execucoes/$id")->assertOk()->viewData('page')['props']['selected']['files'];
+
+    $seen = $files(Panel::user(Role::Admin, ['can_reveal_pii' => true], $this->tenant));
+    expect($seen)->toHaveCount(1)->and($seen[0]['status'])->toBe('analyzed')->and($seen[0]['url'])->not->toBeNull();
+    $page = $seen[0]['pages'][0];
+    $values = array_column($page['fields'], 'value', 'key');
+    expect($page['type'])->toBe('Documento de identidade')
+        ->and($values['nome'])->toBe('ANA LIMA')
+        ->and($values['cpf'])->toBe('529.982.247-25')
+        ->and($page['missing'])->toContain('Validade')
+        ->and(array_column($page['checks'], 'text'))->toContain('CPF: CPF com dígitos corretos');
+
+    $masked = json_encode($files($this->reader), JSON_UNESCAPED_UNICODE);
+    expect($masked)->not->toContain('ANA LIMA')->not->toContain('529.982.247-25');
 });

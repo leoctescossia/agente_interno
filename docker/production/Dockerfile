@@ -7,7 +7,7 @@ FROM docker.io/library/php:8.4-fpm-bookworm AS base
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         libpq-dev libicu-dev libzip-dev libpng-dev libjpeg62-turbo-dev libwebp-dev libfreetype6-dev \
-        poppler-utils libheif-examples \
+        poppler-utils qpdf libheif-examples \
     && docker-php-ext-configure gd --with-jpeg --with-webp --with-freetype \
     && docker-php-ext-install pdo_pgsql pgsql intl zip bcmath pcntl gd exif opcache \
     && rm -rf /var/lib/apt/lists/*

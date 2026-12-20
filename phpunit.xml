@@ -52,5 +52,29 @@
         <env name="PULSE_ENABLED" value="false"/>
         <env name="TELESCOPE_ENABLED" value="false"/>
         <env name="NIGHTWATCH_ENABLED" value="false"/>
+        <!-- Dentro do container, as variáveis do .env já estão em $_SERVER, que o Laravel lê primeiro e <env> não troca.
+             <server> sempre vale; só o endereço (HOST/PORT) e a senha continuam vindo do ambiente. -->
+        <server name="APP_ENV" value="testing"/>
+        <server name="ANE_CLAUDE_CODE_ENABLED" value="false"/>
+        <server name="APP_MAINTENANCE_DRIVER" value="file"/>
+        <server name="BCRYPT_ROUNDS" value="4"/>
+        <server name="BROADCAST_CONNECTION" value="null"/>
+        <server name="DB_CONNECTION" value="pgsql"/>
+        <server name="DB_DATABASE" value="ane_test"/>
+        <server name="DB_URL" value=""/>
+        <server name="REDIS_CLIENT" value="predis"/>
+        <server name="REDIS_DB" value="14"/>
+        <server name="REDIS_CACHE_DB" value="15"/>
+        <server name="CACHE_STORE" value="redis"/>
+        <server name="QUEUE_CONNECTION" value="redis"/>
+        <server name="SESSION_DRIVER" value="array"/>
+        <server name="MAIL_MAILER" value="array"/>
+        <server name="LOG_STACK" value="single"/>
+        <server name="ANE_API_KEY_PEPPER" value="test-pepper"/>
+        <server name="ANE_MEDIA_ROOT" value="storage/framework/testing/media"/>
+        <server name="ANE_PANEL_REQUIRE_MFA" value="false"/>
+        <server name="PULSE_ENABLED" value="false"/>
+        <server name="TELESCOPE_ENABLED" value="false"/>
+        <server name="NIGHTWATCH_ENABLED" value="false"/>
     </php>
 </phpunit>

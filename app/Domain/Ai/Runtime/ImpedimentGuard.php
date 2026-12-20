@@ -33,6 +33,17 @@ final class ImpedimentGuard
             }
         }
 
+        return DocumentImpediments::order([...$motivos, ...$this->turnMotivos($run)]);
+    }
+
+    /**
+     * Impedimentos das faturas analisadas NESTE turno.
+     *
+     * @return list<string>
+     */
+    public function turnMotivos(RunState $run): array
+    {
+        $motivos = [];
         foreach ($run->mediaDetails as $media) {
             if (($media['status'] ?? null) !== MediaAnalysis::ANALYZED || ($media['tipo'] ?? null) !== 'fatura_energia') {
                 continue;
@@ -50,6 +61,39 @@ final class ImpedimentGuard
         }
 
         return DocumentImpediments::order($motivos);
+    }
+
+    /**
+     * A mensagem padrão do impedimento sai NESTE turno? (fatura nova com impedimento ou cliente ainda
+     * não avisado). Nesse caso o texto do agente é descartado e não pode derrubar o turno (D-153).
+     */
+    public function noticeDue(RunState $run): bool
+    {
+        $motivos = $this->active($run);
+
+        return $motivos !== [] && ($this->turnMotivos($run) !== [] || ! $this->alreadyNotified($run, $this->notice($run, $motivos)));
+    }
+
+    /** Saída usada quando o agente falha num turno em que a mensagem padrão já ia responder por ele. */
+    public function fallback(RunState $run): AgentOutput
+    {
+        return new AgentOutput(
+            etapa: $run->etapa() ?? $run->graph->stageKeys()[0] ?? '',
+            motivoEtapa: '',
+            acao: AgentOutput::FINISH,
+            transferirPara: null,
+            resumo: '',
+            mensagens: [],
+            dados: [],
+            notas: '',
+            confianca: null,
+        );
+    }
+
+    /** @param list<string> $motivos */
+    private function notice(RunState $run, array $motivos): string
+    {
+        return DocumentImpediments::message($motivos, $this->field($run, 'nome_cliente'), $this->field($run, 'titular_nome'));
     }
 
     /**
@@ -90,35 +134,67 @@ final class ImpedimentGuard
             );
         }
 
+        $message = $this->notice($run, $motivos);
+
+        // D-147: a mensagem padrão sai uma vez. Depois do aviso, e sem fatura nova com impedimento neste
+        // turno, o agente responde normalmente (o contexto diz que a conta foi recusada e o cliente já
+        // sabe), mas sem passar a vez e sem sobrescrever os dados do impedimento.
+        if (! $this->noticeDue($run)) {
+            $run->recorder->event('impedimento.ja_avisado', ['motivos' => $motivos, 'acao_original' => $output->acao]);
+
+            return new AgentOutput(
+                etapa: $output->etapa,
+                motivoEtapa: $output->motivoEtapa,
+                acao: $output->acao === AgentOutput::TRANSFER ? AgentOutput::RESPOND : $output->acao,
+                transferirPara: null,
+                resumo: $output->resumo,
+                mensagens: $output->mensagens,
+                dados: $dados,
+                notas: $output->notas,
+                confianca: $output->confianca,
+            );
+        }
+
+        $run->impediment = true;
         $run->recorder->event('impedimento.documental', [
             'motivos' => $motivos,
             'acao_original' => $output->acao,
             'transferir_para' => $output->transferirPara,
         ]);
-        $nota = trim($output->notas."\nImpedimento documental: ".implode(', ', $motivos));
+        // O motivo e as notas do agente descreviam o que ELE ia fazer (ex.: pedir reenvio), não o que foi
+        // enviado: ficam só os do impedimento, para o registro bater com a mensagem.
+        $motivo = 'Impedimento documental ('.implode(', ', $motivos).'): conta sem direito ao desconto; oferecida a análise de outra conta da família.';
+        $nota = $motivo;
 
         return new AgentOutput(
             etapa: $output->etapa,
-            motivoEtapa: $output->motivoEtapa,
+            motivoEtapa: $motivo,
             acao: AgentOutput::FINISH,
             transferirPara: null,
             resumo: $output->resumo,
-            mensagens: [DocumentImpediments::message($motivos, $this->holderName($run))],
+            mensagens: [$message],
             dados: [],
             notas: mb_substr($nota, 0, 2000),
             confianca: $output->confianca,
         );
     }
 
-    private function holderName(RunState $run): ?string
+    /** A mensagem padrão (com estes motivos e nomes) já foi enviada antes nesta conversa? */
+    private function alreadyNotified(RunState $run, string $message): bool
     {
-        foreach (['titular_nome', 'nome_cliente'] as $campo) {
-            $value = $run->ws->field($campo)?->valor;
-            if (is_string($value) && trim($value) !== '') {
-                return trim($value);
+        foreach ($run->history as $line) {
+            if ($line['papel'] === 'ane' && trim($line['texto']) === trim($message)) {
+                return true;
             }
         }
 
-        return null;
+        return false;
+    }
+
+    private function field(RunState $run, string $campo): ?string
+    {
+        $value = $run->ws->field($campo)?->valor;
+
+        return is_string($value) && trim($value) !== '' ? trim($value) : null;
     }
 }

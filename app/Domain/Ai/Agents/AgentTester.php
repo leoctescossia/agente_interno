@@ -10,6 +10,7 @@ use App\Domain\Ai\Chat\ChatRequest;
 use App\Domain\Ai\Chat\ChatResult;
 use App\Domain\Ai\Providers\Models\ProviderModel;
 use App\Domain\Ai\Supervision\Models\AgentFeedback;
+use App\Domain\Ai\Supervision\PromptLocks;
 use App\Domain\Llm\LlmException;
 use Illuminate\Validation\ValidationException;
 
@@ -32,7 +33,7 @@ final class AgentTester
         if ($model === null) {
             throw ValidationException::withMessages(['provider_model_id' => 'Escolha o modelo do agente antes de testar.']);
         }
-        $prompt = trim($agent->prompt) !== '' ? $agent->prompt : "Você é {$agent->name}. {$agent->role}\n\n{$agent->instructions}";
+        $prompt = trim($agent->prompt) !== '' ? PromptLocks::strip($agent->prompt) : "Você é {$agent->name}. {$agent->role}\n\n{$agent->instructions}";
 
         $messages = $this->messages($history, $model->caps()->vision);
         // As orientações ativas da supervisão entram como no atendimento real.

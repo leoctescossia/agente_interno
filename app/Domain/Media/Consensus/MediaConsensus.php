@@ -157,6 +157,7 @@ final class MediaConsensus
             $current = $fields[$name] ?? ['valor' => null];
             if ($detector(DocumentImpediments::value([$name => $current], $name))) {
                 $meta[$name]['impedimento'] = ['votos' => count($support), 'total' => $total, 'forcado' => false];
+
                 continue;
             }
             usort($support, fn (array $a, array $b) => (float) ($b['confianca'] ?? 0) <=> (float) ($a['confianca'] ?? 0));

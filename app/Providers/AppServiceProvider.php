@@ -3,7 +3,7 @@
 namespace App\Providers;
 
 use App\Domain\Ai\Providers\DriverRegistry;
-use App\Domain\Ai\Runtime\AgentTurnHandler;
+use App\Domain\Ai\Team\SatisfactionTurnHandler;
 use App\Domain\Conversation\Turn\TurnHandler;
 use App\Domain\Knowledge\Tools\KnowledgeSearchTool;
 use App\Domain\Knowledge\Tools\ToolRegistry;
@@ -23,8 +23,8 @@ class AppServiceProvider extends ServiceProvider
         // Descartado ao fim de cada request e de cada job: o tenant nunca vaza para a próxima execução.
         $this->app->scoped(TenantContext::class);
 
-        // Turno: grafo de agentes do fluxo ativo (docs/AGENTES.md).
-        $this->app->bind(TurnHandler::class, AgentTurnHandler::class);
+        // Turno: pesquisa de satisfação (D-146) em volta do grafo de agentes do fluxo ativo (docs/AGENTES.md).
+        $this->app->bind(TurnHandler::class, SatisfactionTurnHandler::class);
 
         $this->app->bind(LlmProvider::class, fn () => match (config('ane.llm.provider')) {
             'openai' => new OpenAiProvider,

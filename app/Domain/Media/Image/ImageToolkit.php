@@ -44,6 +44,21 @@ final class ImageToolkit
         return (string) ob_get_clean();
     }
 
+    /** Parte de cima da página ampliada (até 2×), para reler o cabeçalho com letra miúda. */
+    public function top(GdImage $image, int $maxSide, int $quality = 92): string
+    {
+        $w = imagesx($image);
+        $h = max(1, (int) round(imagesy($image) * 0.55));
+        $crop = imagecrop($image, ['x' => 0, 'y' => 0, 'width' => $w, 'height' => $h]);
+        if (! $crop instanceof GdImage) {
+            return $this->jpeg($image, $maxSide, $quality);
+        }
+        $scale = min(2.0, $maxSide / max($w, $h));
+        $scaled = $scale > 1.0 ? imagescale($crop, (int) round($w * $scale), (int) round($h * $scale), IMG_BICUBIC) : $crop;
+
+        return $this->jpeg($scaled instanceof GdImage ? $scaled : $crop, $maxSide, $quality);
+    }
+
     private function orient(GdImage $image, int $orientation): GdImage
     {
         if (in_array($orientation, [2, 4, 5, 7], true)) {

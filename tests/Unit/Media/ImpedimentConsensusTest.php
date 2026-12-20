@@ -1,5 +1,7 @@
 <?php
 
+use App\Domain\Ai\Runtime\ClientTextCapture;
+use App\Domain\Ai\Runtime\ConditionEvaluator;
 use App\Domain\Media\Consensus\MediaConsensus;
 use App\Domain\Media\DocumentImpediments;
 use App\Domain\Memory\ConversationState;
@@ -82,4 +84,44 @@ it('impedimento documental não é sobrescrito por confirmado do cliente', funct
     $other = $mutator->propose($ws, 'valor_total', new FieldValue('700', Fonte::Confirmado, 0.9), false, 'agente');
     expect($other)->toBe(StateMutator::EVENT_DIVERGENCIA)
         ->and($ws->field('valor_total')->valor)->toBe('700');
+});
+
+it('mensagem de impedimento chama o cliente pelo nome, diz de quem é a conta, sem emoji, e oferece outra conta da família', function () {
+    $other = DocumentImpediments::message(['baixa_renda'], 'leonardo', 'FILIPE SOUZA LIMA');
+    expect($other)->toStartWith('Leonardo, analisei a conta que você me enviou (em nome de Filipe Souza Lima) e vi que ela tem a Tarifa Social (Baixa Renda) ativa.')
+        ->toContain('outra conta de luz na família')
+        ->not->toContain('Filipe,')
+        ->and(preg_match('/[\x{1F300}-\x{1FAFF}\x{2600}-\x{27BF}]/u', $other))->toBe(0);
+
+    // Mesmo primeiro nome: não repete o titular. Sem nome do cliente: não inventa saudação.
+    expect(DocumentImpediments::message(['baixa_renda'], 'Leo', 'LEO DA SILVA'))->toStartWith('Leo, analisei a conta que você me enviou e vi que')
+        ->and(DocumentImpediments::message(['energia_injetada'], null, null))->toStartWith('Analisei a conta que você me enviou e vi que ela já recebe energia injetada');
+});
+
+it('nomes parecidos: mesmo primeiro nome e último sobrenome, sem acento nem partículas', function () {
+    $same = ConditionEvaluator::similarNames(...);
+    expect($same('WILLIAM DE SOUZA LOPES', 'William Lopes'))->toBeTrue()
+        ->and($same('JOÃO DA SILVA', 'joao silva'))->toBeTrue()
+        ->and($same('THAIANE MARTINS DE LIMA', 'HIGOR LIMA'))->toBeFalse()
+        ->and($same('WILLIAM LOPES', 'WILLIAM SANTOS'))->toBeFalse()
+        ->and($same('WILLIAM', 'WILLIAM LOPES'))->toBeFalse();
+});
+
+it('saldo de créditos: decide pela quantidade em kWh, não pelos dígitos de datas da frase', function () {
+    expect(DocumentImpediments::hasInjectedCredits('Saldo de créditos expirados no ciclo ref 12/26: 0,00 kWh'))->toBeFalse()
+        ->and(DocumentImpediments::hasInjectedCredits('Saldo de créditos ref 11/2026: 152,30 kWh'))->toBeTrue()
+        ->and(DocumentImpediments::hasInjectedCredits('Créditos de energia injetada: 1.234,5kWh'))->toBeTrue()
+        ->and(DocumentImpediments::hasInjectedCredits('0'))->toBeFalse()
+        ->and(DocumentImpediments::hasInjectedCredits('85,2'))->toBeTrue()
+        ->and(DocumentImpediments::hasInjectedCredits('Saldo de créditos de energia injetada'))->toBeTrue()
+        ->and(DocumentImpediments::hasInjectedCredits('Não possui créditos'))->toBeFalse();
+
+    $readings = [['creditos' => ['valor' => 'Saldo de créditos expirados no ciclo ref 12/26: 0,00 kWh', 'confianca' => 0.92, 'legivel' => true]]];
+    expect(MediaConsensus::fields($readings)['impedimentos'])->toBe([]);
+});
+
+it('extrai e-mails válidos da mensagem do cliente', function () {
+    expect(ClientTextCapture::emails('meu email é Leo.Teste@Exemplo.com.'))->toBe(['leo.teste@exemplo.com'])
+        ->and(ClientTextCapture::emails('a@b.com e A@B.com'))->toBe(['a@b.com'])
+        ->and(ClientTextCapture::emails('sem email aqui, só @fulano'))->toBe([]);
 });

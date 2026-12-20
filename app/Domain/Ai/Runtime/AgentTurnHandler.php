@@ -4,9 +4,11 @@ namespace App\Domain\Ai\Runtime;
 
 use App\Domain\Ai\Agents\Models\Agent;
 use App\Domain\Ai\Agents\Models\AgentVersion;
+use App\Domain\Ai\Management\ManagementTriggers;
 use App\Domain\Ai\Providers\Models\ProviderModel;
 use App\Domain\Ai\Runtime\Models\Execution;
 use App\Domain\Ai\Supervision\Models\AgentFeedback;
+use App\Domain\Ai\Supervision\Supervisor;
 use App\Domain\Ai\Workflows\Graph;
 use App\Domain\Ai\Workflows\Models\WorkflowVersion;
 use App\Domain\Ai\Workflows\WorkflowRepository;
@@ -18,12 +20,17 @@ use App\Domain\Conversation\Turn\TurnFailed;
 use App\Domain\Conversation\Turn\TurnHandler;
 use App\Domain\Conversation\Turn\TurnResult;
 use App\Domain\Knowledge\Tools\ToolContext;
+use App\Domain\Media\MediaProblem;
 use App\Domain\Media\Models\MediaAnalysis;
+use App\Domain\Media\Pdf\PasswordedFiles;
 use App\Domain\Memory\HistoryLoader;
 use App\Domain\Memory\StateChange;
 use App\Domain\Memory\StateRepository;
 use App\Domain\Memory\StateWorkspace;
 use App\Domain\Panel\Simulator;
+use App\Jobs\SuperviseTurnJob;
+use Illuminate\Support\Facades\Log;
+use Throwable;
 
 /**
  * Turno com a plataforma de agentes (substitui o motor YAML): executa o grafo do fluxo ativo e devolve
@@ -43,13 +50,15 @@ final class AgentTurnHandler implements TurnHandler
         private readonly HistoryLoader $history,
         private readonly GraphRunner $runner,
         private readonly MessagePacker $packer,
+        private readonly Supervisor $supervisor,
+        private readonly ManagementTriggers $triggers,
     ) {}
 
     public function handle(TurnContext $context): TurnResult
     {
         $version = $context->turn->workflow_version_id !== null && $context->turn->dry_run
             ? WorkflowVersion::query()->with('workflow')->find($context->turn->workflow_version_id)
-            : $this->workflows->activeVersion();
+            : $this->workflows->versionFor($context->conversation);
         if ($version === null) {
             throw new TurnFailed('Nenhum fluxo ativo publicado.', 'sem_fluxo_publicado');
         }
@@ -91,6 +100,8 @@ final class AgentTurnHandler implements TurnHandler
             clientText: trim($context->messages->map(fn (Message $m) => (string) $m->content)->implode("\n")),
         );
 
+        $run->fileNotes = PasswordedFiles::notes($context->turn);
+
         try {
             $this->runner->run($run);
         } catch (ExecutionError $e) {
@@ -108,6 +119,7 @@ final class AgentTurnHandler implements TurnHandler
 
             return new TurnResult(audit: ['decision' => ['execution_id' => $execution->id, 'erro' => ExecutionError::CANCELLED]], workflowVersionId: $version->id);
         }
+        $this->superviseBeforeSend($context, $execution, $run, array_values($analyses->all()));
         $messages = $this->packer->pack($run->drafts, $params);
         $recorder->finish($messages !== [] ? Execution::OK : Execution::NO_REPLY, $this->summary($run, $messages !== [] ? array_map(fn ($m) => $m->text, $messages) : []));
 
@@ -133,6 +145,66 @@ final class AgentTurnHandler implements TurnHandler
             mediaAnalysisIds: array_values(array_map(fn (MediaAnalysis $a) => $a->id, $analyses->all())),
             workflowVersionId: $version->id,
         );
+    }
+
+    /**
+     * D-139: os supervisores revisam a resposta antes de ela ir ao cliente. Se um deles corrigir, a
+     * resposta corrigida vai no lugar da do agente (uma resposta só, sem "corrigindo" depois). Sem
+     * tempo, com falha do modelo ou com a mensagem padrão de impedimento, a do agente segue como está.
+     *
+     * @param  list<MediaAnalysis>  $media
+     */
+    private function superviseBeforeSend(TurnContext $context, Execution $execution, RunState $run, array $media): void
+    {
+        // Mensagens fixas do fluxo (ex.: mensagem final do roteiro) não passam pela revisão: o texto é oficial.
+        $onlyFlow = $run->draftOwners !== [] && array_diff($run->draftOwners, ['fluxo']) === [];
+        if (! config('ane.supervision.before_send') || $context->turn->dry_run || $run->drafts === [] || $run->impediment || $onlyFlow) {
+            return;
+        }
+        $started = $context->turn->started_at ?? now();
+        $budget = min((int) config('ane.supervision.before_send_budget_s'), (int) config('ane.supervision.turn_limit_s') - (int) $started->diffInSeconds(now()));
+        if ($budget < 15) {
+            $run->recorder->event('supervisao.sem_tempo', ['segundos_restantes' => $budget]);
+
+            return;
+        }
+        $deadline = microtime(true) + $budget;
+        foreach (SuperviseTurnJob::supervisorsFor($execution) as $agent) {
+            $left = (int) floor($deadline - microtime(true));
+            if ($left < 10) {
+                $run->recorder->event('supervisao.sem_tempo', ['supervisor' => $agent->key, 'segundos_restantes' => $left]);
+                break;
+            }
+            // Só o que o agente escreveu é revisado; o que o fluxo acrescentou (textos fixos, imagens) segue depois.
+            $agentDrafts = $flowDrafts = [];
+            foreach ($run->drafts as $i => $draft) {
+                ($run->draftOwners[$i] ?? null) === 'fluxo' ? $flowDrafts[] = $draft : $agentDrafts[] = $draft;
+            }
+            if ($agentDrafts === []) {
+                break;
+            }
+            try {
+                $result = $this->supervisor->reviewBeforeSend($agent, $execution, $context->turn, $agentDrafts, $run->ws->state(), $media, $left);
+            } catch (Throwable $e) {
+                Log::warning('supervisao.antes_do_envio_falhou', ['supervisor' => $agent->key, 'erro' => $e->getMessage()]);
+
+                continue;
+            }
+            if ($result === null) {
+                continue;
+            }
+            if ($result['mensagens'] !== null) {
+                $run->recorder->event('supervisao.substituiu', ['supervisor' => $agent->key, 'review_id' => $result['review']->id,
+                    'original' => $run->drafts, 'nova' => $result['mensagens']]);
+                $run->drafts = [...$result['mensagens'], ...$flowDrafts];
+                $run->draftOwners = [...array_fill(0, count($result['mensagens']), 'supervisao'), ...array_fill(0, count($flowDrafts), 'fluxo')];
+            }
+            try {
+                $this->triggers->afterReview($result['review']);
+            } catch (Throwable $e) {
+                Log::warning('gestao.gatilho_falhou', ['erro' => $e->getMessage()]);
+            }
+        }
     }
 
     /**
@@ -227,7 +299,8 @@ final class AgentTurnHandler implements TurnHandler
     }
 
     /**
-     * Para os agentes: tipo, lado, problemas e QUAIS campos foram lidos — nunca os valores.
+     * Para os agentes: tipo, lado, problemas e QUAIS campos foram lidos — nunca os valores (exceto a
+     * leitura incerta que o cliente precisa confirmar).
      *
      * @param  list<array<string, mixed>>  $events
      * @return list<array<string, mixed>>
@@ -242,6 +315,8 @@ final class AgentTurnHandler implements TurnHandler
             // falha_tecnica: o sistema não conseguiu ler (modelo fora, erro de chamada); o arquivo pode estar ótimo.
             'situacao' => match (true) {
                 (bool) ($e['sinais']['falha_analise'] ?? false) => 'falha_tecnica',
+                // Fatura boa; só falta perguntar ao cliente o que está em `perguntar_ao_cliente` (D-159).
+                (array) $e['problemas'] === [MediaProblem::LEITURA_PARCIAL] => 'leitura_parcial',
                 $e['status'] === MediaAnalysis::REJECTED || (array) $e['problemas'] !== [] => 'com_problemas',
                 default => 'lido',
             },
@@ -251,6 +326,10 @@ final class AgentTurnHandler implements TurnHandler
             'problemas' => $e['problemas'],
             'validacoes' => $e['validacoes'],
             'campos_lidos' => array_keys(array_filter((array) $e['campos'], fn ($f) => is_array($f) && ($f['valor'] ?? null) !== null)),
+            ...(($ask = (array) ($e['validacoes']['fatura']['a_confirmar'] ?? [])) !== []
+                ? ['perguntar_ao_cliente' => array_map(fn ($f) => ['campo' => $f,
+                    // Nome lido com dúvida pode ser palpite: mostrá-lo induz o cliente a confirmar um nome errado.
+                    ...($f !== 'titular_nome' && ($e['campos'][$f]['valor'] ?? null) !== null ? ['leitura_incerta' => $e['campos'][$f]['valor']] : [])], $ask)] : []),
             'analise_falhou' => (bool) ($e['sinais']['falha_analise'] ?? false),
         ], $events);
     }

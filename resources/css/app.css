@@ -114,3 +114,67 @@
     --xy-controls-button-border-color: var(--border);
     --xy-minimap-background-color: var(--surface);
 }
+
+/* Escritório dos agentes (D-149): materiais da planta nos temas claro e escuro. */
+.office {
+    --of-wood: #ecdcc4;
+    --of-wood-line: #dcc7a8;
+    --of-wall: #f8f9fb;
+    --of-wall-edge: #a9b1bf;
+    --of-floor: #f5f2ec;
+    --of-desk: #d8b083;
+    --of-desk-edge: #b68a5b;
+    --of-desk-lead: #a9764a;
+    --of-desk-lead-edge: #83572f;
+    --of-metal: #39414f;
+    --of-screen: #56607066;
+    --of-chair: #525c6d;
+    --of-chair-2: #6d788a;
+    --of-paper: #ffffff;
+    --of-glass: #9ccbe8;
+    --of-leaf: #4e9f68;
+    --of-leaf-2: #6dbb82;
+    --of-pot: #c98862;
+    --of-sofa: #8ba3b8;
+    --of-sofa-2: #a5b9ca;
+    --of-shadow: 0.2;
+    --of-sun: 0.22;
+}
+
+.dark .office {
+    --of-wood: #332b24;
+    --of-wood-line: #29221c;
+    --of-wall: #596070;
+    --of-wall-edge: #14161a;
+    --of-floor: #23262b;
+    --of-desk: #755638;
+    --of-desk-edge: #543b25;
+    --of-desk-lead: #5f3f27;
+    --of-desk-lead-edge: #402816;
+    --of-metal: #0d1015;
+    --of-screen: #3b434f;
+    --of-chair: #424b5a;
+    --of-chair-2: #566173;
+    --of-paper: #c9cdd3;
+    --of-glass: #4f7f9c;
+    --of-leaf: #357a4c;
+    --of-leaf-2: #4a9763;
+    --of-pot: #8a5a3f;
+    --of-sofa: #46586a;
+    --of-sofa-2: #586c80;
+    --of-shadow: 0.5;
+    --of-sun: 0.05;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .office-speech {
+        animation: office-speech 0.25s ease-out;
+    }
+}
+
+@keyframes office-speech {
+    from {
+        opacity: 0;
+        transform: translateY(6px) scale(0.97);
+    }
+}

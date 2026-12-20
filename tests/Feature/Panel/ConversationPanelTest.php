@@ -2,8 +2,12 @@
 
 use App\Domain\Ai\Runtime\Models\Execution;
 use App\Domain\Conversation\Models\Conversation;
+use App\Domain\Conversation\Models\Message;
+use App\Domain\Conversation\Models\MessageAttachment;
 use App\Domain\Conversation\Models\Turn;
 use App\Domain\Conversation\Turn\TurnOrchestrator;
+use App\Domain\Llm\Models\LlmCall;
+use App\Domain\Media\Models\MediaAnalysis;
 use App\Domain\Memory\Models\StateEvent;
 use App\Domain\Memory\StateRepository;
 use App\Domain\Panel\DryRunner;
@@ -154,4 +158,32 @@ it('dry-run reexecuta o turno sem tocar no estado nem nas entregas', function ()
     expect(collect($this->flow->driver->requests)->last()['request']->messages[0]->text)->not->toContain('Maria Souza, prazer');
 
     $this->post("{$this->url}/turnos/{$dry->id}/dry-run", ['workflow_version_id' => $original->workflow_version_id])->assertSessionHas('error');
+});
+
+it('mostra o custo da conversa e de cada resposta, com supervisão e leitura de arquivos (D-154)', function () {
+    [$last, $turnId] = ($this->as)(function () {
+        LlmCall::query()->delete();
+        $turn = Turn::query()->orderByDesc('created_at')->first();
+        $in = Message::query()->where('turn_id', $turn->id)->where('direction', 'in')->sole();
+        $attachment = MessageAttachment::query()->forceCreate(['tenant_id' => $this->tenant->id, 'conversation_id' => $this->conversation->id, 'message_id' => $in->id,
+            'external_id' => 'a1', 'kind' => 'image', 'status' => 'analyzed']);
+        $analysis = MediaAnalysis::query()->forceCreate(['tenant_id' => $this->tenant->id, 'conversation_id' => $this->conversation->id, 'attachment_id' => $attachment->id,
+            'page' => 1, 'pipeline_version' => '4', 'status' => 'analyzed']);
+        $call = fn (string $slot, ?int $cost, array $extra) => LlmCall::query()->create(['conversation_id' => $this->conversation->id, 'slot' => $slot, 'purpose' => $slot,
+            'model' => 'm', 'latency_ms' => 1, 'status' => 'ok', 'cost_micros' => $cost, ...$extra]);
+        $call('agente', 3000, ['turn_id' => $turn->id]);
+        $call('supervisao', 9000, ['turn_id' => $turn->id]);
+        $call('media', 2500, ['media_analysis_id' => $analysis->id]);
+        $call('media', null, ['media_analysis_id' => $analysis->id]);
+        $call('agente', 1000, ['turn_id' => Turn::query()->orderBy('created_at')->first()->id]);
+
+        return [Message::query()->where('turn_id', $turn->id)->where('direction', 'out')->orderByDesc('part')->first()->id, $turn->id];
+    });
+    $this->actingAs(Panel::user(Role::Leitura, tenant: $this->tenant));
+
+    $this->get($this->base)->assertInertia(fn (Assert $page) => $page->where('conversations.data.0.costMicros', 15500));
+    $costs = $this->get($this->url)->assertOk()->viewData('page')['props']['costs'];
+    expect($costs)->toMatchArray(['total' => 15500, 'agente' => 4000, 'supervisao' => 9000, 'arquivos' => 2500, 'semPreco' => 1])
+        ->and($costs['byMessage'])->toHaveCount(2)
+        ->and($costs['byMessage'][$last])->toMatchArray(['total' => 14500, 'agente' => 3000, 'supervisao' => 9000, 'arquivos' => 2500, 'semPreco' => 1]);
 });

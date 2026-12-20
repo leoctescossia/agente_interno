@@ -2,6 +2,7 @@
 
 namespace App\Domain\Ai\Providers\Drivers;
 
+use App\Domain\Llm\LlmException;
 use Generator;
 use Psr\Http\Message\StreamInterface;
 
@@ -9,15 +10,21 @@ use Psr\Http\Message\StreamInterface;
 final class SseStream
 {
     /**
+     * @param  float|null  $deadline  instante (microtime) depois do qual a leitura é abandonada
      * @return Generator<int, array{event: string|null, data: string}>
+     *
+     * @throws LlmException
      */
-    public static function events(StreamInterface $body): Generator
+    public static function events(StreamInterface $body, ?float $deadline = null): Generator
     {
         $buffer = '';
         $event = null;
         $data = [];
 
         while (! $body->eof()) {
+            if ($deadline !== null && microtime(true) > $deadline) {
+                throw new LlmException('Tempo esgotado para esta chamada ao modelo.', retryable: false);
+            }
             $chunk = $body->read(8192);
             if ($chunk === '') {
                 continue;

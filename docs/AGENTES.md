@@ -316,7 +316,7 @@ Pedido do usuário: anexar PDFs e imagens à base (informativos, prompts, fatura
 Pedido do usuário: anexar vários arquivos de uma vez.
 
 - **Botão "Lote"** na Base de conhecimento. Categoria, modelo de leitura e máscara de dados pessoais valem para todos. Cada arquivo vira um **documento novo**, com o título vindo do nome do arquivo (editável antes de enviar), e segue o fluxo da D-128: leitura, indexação e aprovação de cada um.
-- **Um arquivo por requisição** (`POST conhecimento/lote`, JSON), na ordem, com o andamento de cada arquivo na tela. Assim o limite de envio (`post_max_size` de 25 MB, `client_max_body_size` do nginx) vale por arquivo e não pelo lote inteiro. Um erro num arquivo não para os outros. São até 50 arquivos por lote, com até 20 MB cada (`ane.knowledge.max_file_bytes`, igual ao `upload_max_filesize` do `docker/php.ini`).
+- **Um arquivo por requisição** (`POST conhecimento/lote`, JSON), na ordem, com o andamento de cada arquivo na tela. Assim o limite de envio (`post_max_size` de 55 MB, `client_max_body_size` do nginx) vale por arquivo e não pelo lote inteiro. Um erro num arquivo não para os outros. São até 50 arquivos por lote, com até 20 MB cada (`ane.knowledge.max_file_bytes`, abaixo do `upload_max_filesize` do `docker/php.ini`).
 - **Ambiente local:** o PHP do sistema limitava uploads a 2 MB. O servidor de desenvolvimento passa a subir com `PHP_INI_SCAN_DIR=":$PWD/docker"`, que aplica o `docker/php.ini` (README).
 - **Categoria ajustada** (correção do primeiro uso): a categoria é normalizada no servidor e na tela (minúsculas, sem acento, espaços viram `_`; ex.: "Prompts da Ane" → `prompts_da_ane`). A tela mostra como ela vai ficar, os erros aparecem em português, e "Tentar de novo" reenvia os arquivos que falharam.
 
@@ -372,3 +372,227 @@ Problema real: com a leitura do PDF falhando por erro nosso (D-135), a Mariana d
 - O resumo de cada arquivo para os agentes ganhou `situacao`: `lido`, `com_problemas` (rejeitado ou com problemas de qualidade) ou `falha_tecnica`.
 - Com `falha_tecnica`, a seção "Arquivos recebidos" traz uma nota explícita: o erro é do sistema, não do arquivo. Não falar em ilegível ou ruim; pedir para reenviar o mesmo arquivo.
 - O detalhe técnico do erro não vai para o agente.
+
+### D-137 — Fatura com os campos dos Analisadores e fluxo "Análise de arquivos" (19/12/2026)
+
+Pedido do usuário: um fluxo que analise faturas de energia e documentos de identificação, em PDF e imagem, com base nos prompts "Analisador" (documento e fatura, por imagem e por PDF, que estão na base de conhecimento), e entregue os dados certinhos ao agente de atendimento.
+
+- **Sem agentes analisadores:** a classificação (fatura × identidade, frente/verso/ambos) e a extração continuam no nó Mídia (D-123). Agentes do fluxo não recebem as imagens; recebem o resumo em "Arquivos recebidos" e os valores em "Dados do cliente".
+- **Schema da fatura** (`resources/extraction/fatura_energia.json`) ganhou o que os Analisadores pedem: `cep`, `uf`, `historico_consumo`, `itens_fatura` e `financiamento_parcela`. As descrições trazem as regras deles: CNPJ da EDP não é do cliente, frases de débito e de quitação (débito automático não conta), e "baixa tensão" não é baixa renda. As normalizações (estado por extenso, distribuidora pelo estado, título do CRM) ficam fora da extração, que só transcreve.
+- **Tipo de campo `resumo`:** um valor que o modelo monta a partir de várias partes (histórico, lista de itens) nunca aparece literal no texto do PDF. Por isso o `crossCheck` não o confere nem o penaliza; antes, a confiança caía para cerca de 0,47 e o campo não era aplicado.
+- **Schema do núcleo sincronizado:** `ExtractionSchemaRepository::get()` usa o schema próprio do tenant, se houver; senão, sincroniza com o arquivo. Antes, uma mudança no arquivo nunca chegava a um ambiente que já tinha uma versão gravada.
+- **Fluxo "Análise de arquivos":** gatilho (sem `retomar_responsavel`, para todo turno passar pelo nó Mídia) → Mídia → Eduardo → Resposta final (com texto padrão na saída de erro). Campos do fluxo com os mesmos nomes da extração, e mapa `nome→documento_nome`, `tipo→documento_tipo`, `lado→documento_lado`. Obrigatórios da fatura: titular, UC, endereço, valor e mês de referência. Parâmetro `fatura.idade_max_meses = 3` (90 dias). Sem nó Validador: a regra de vazamento de instruções recusaria os textos-modelo do prompt.
+- **Supervisão:** o supervisor só vê papel e instruções do supervisionado (até 3000 caracteres), não o prompt. Com as instruções vazias, ele julgou como "grave" as regras comerciais oficiais (15%, mínimo de R$ 200). As regras foram resumidas nas instruções do Eduardo, e as broncas erradas foram arquivadas.
+- **Outra conta da família:** quando a conta é inelegível (valor abaixo do mínimo, Grupo A, baixa renda, energia injetada), o Eduardo oferece analisar outra conta da família. Para isso funcionar, uma fatura válida nova substitui a anterior no nó Mídia (`GraphRunner::replaceInvoice`): os campos da fatura que a nova não traz e que vieram de documento são apagados. Antes, a conta de um parente herdava `baixa_renda`/`energia_injetada_kwh` da primeira e a guarda de impedimentos a recusava de novo.
+
+### D-138 — Supervisor ajusta o prompt do atendente em erro repetido (19/12/2026)
+
+Decisão do usuário: quando o supervisor dá uma bronca ou sugestão sobre um erro que se repete, ele pode corrigir o prompt do atendente sozinho, sem aprovação; mas precisa se manter estável. Liga-se por supervisor (`ajustar_atendente`, padrão desligado; `ajustes_por_dia`, 1 a 5, padrão 2).
+
+- **Como o supervisor pede:** com a permissão ligada, ele recebe no system o prompt publicado de cada supervisionado (só a versão no ar) e cada retorno ganha `repete` (referência `r1`, `r2`… de um retorno dele que ainda vale), `trecho_atual` (copiado literalmente do prompt) e `trecho_novo`. As instruções pedem troca mínima, no máximo uma por revisão, nunca contra as instruções do agente, a base ou um trecho fixo, e na dúvida só o retorno.
+- **Travas, todas no servidor (`PromptEditor`):** o retorno citado em `repete` precisa ser do mesmo supervisor para o mesmo agente e de **outra conversa**; só atendimento real ou do Simulador (não a conversa de teste do agente); o atendimento revisado usou a versão publicada e o agente não tem rascunho pendente; limite por dia; `trecho_atual` de 15 a 1500 caracteres que aparece uma única vez; `trecho_novo` até 2000 e crescimento de até 800 caracteres; nada dentro de `[FIXO]`…`[/FIXO]`; não troca um trecho que a supervisão escreveu há menos de 7 dias; não refaz o que uma pessoa desfez. Recusas ficam registradas com o motivo e o retorno continua valendo como orientação.
+- **Ao aplicar:** troca o trecho, põe o prompt em modo manual e publica uma nova versão (`published_by = supervisao:<chave>`); os dois retornos (o novo e o repetido) são arquivados, porque viraram regra do prompt.
+- **Trechos fixos:** linhas `[FIXO]` e `[/FIXO]` no prompt protegem o que só uma pessoa altera; as marcações saem antes de o prompt ir ao modelo (`PromptLocks::strip` no `AgentRunner` e no `AgentTester`). No Eduardo ficam fixos: regras comerciais oficiais, o que não dizer no começo, a etapa 1 (recepção), encerramento automático e Grupo A, e outra conta da família.
+- **Painel:** configuração na aba Configurações do supervisor; na aba Retornos do atendente, "Ajustes da supervisão no prompt" mostra antes/depois, versão e motivo das recusas, com **desfazer** (volta o prompt da versão anterior em nova versão, se o agente ainda está na versão do ajuste). Tabela `supervision_prompt_edits`.
+
+### D-139 — Supervisão antes do envio: uma resposta só, já corrigida (19/12/2026)
+
+Decisão do usuário: a resposta do agente só vai ao cliente depois que o supervisor revisa. Se houver erro, o supervisor manda a versão corrigida no lugar, numa resposta só (antes, a resposta errada saía e a correção chegava depois, como mensagem extra).
+
+- **Onde:** `AgentTurnHandler::superviseBeforeSend`, depois do grafo e antes de empacotar a resposta, dentro do turno. Os supervisores sorteados pela amostragem rodam `Supervisor::reviewBeforeSend` com o rascunho, o estado e as análises de mídia do turno (ainda não confirmados). O supervisor recebe a resposta marcada como "AINDA NÃO ENVIADA" e o contrato pede que `correcao_cliente` seja a resposta completa que vai no lugar (até 2 mensagens, sem "corrigindo", sem citar revisão).
+- **Troca:** só se o supervisor tem `corrigir_cliente`; a revisão fica com `correction_status = substituida` e a resposta original em `original_reply` (o painel mostra riscada); evento `supervisao.substituiu` na execução. Gatilho do gerente e ajuste do prompt (D-138) valem como antes.
+- **Tempo:** a revisão usa no máximo `ane.supervision.before_send_budget_s` (60 s) e nunca passa de 130 s desde o início do turno (o job do turno tem 150 s). Cada chamada ao modelo recebe o tempo que resta (`ChatRequest::timeoutS`, agora respeitado pelos drivers OpenAI, compatíveis e Anthropic). Sem tempo, com falha do modelo ou quando a resposta é a mensagem padrão de impedimento documental, a resposta do agente segue como está.
+- **Depois do envio:** o `SuperviseTurnJob` continua, mas não revisa de novo quem já revisou; se a revisão antes não coube no tempo, a de depois registra a correção como não enviada (não manda segunda mensagem). Com `ANE_SUPERVISION_BEFORE_SEND=false`, volta o comportamento antigo (correção como mensagem extra).
+- A conversa de teste da aba Conversa do agente fora do fluxo (D-127) continua com a revisão depois da resposta.
+
+### D-140 — Mensagem padrão de impedimento documental (19/12/2026)
+
+A partir de uma revisão do supervisor: a mensagem de baixa renda chamava o cliente pelo nome do **titular** da fatura (o cliente era Leonardo, a conta do Filipe), usava três emojis numa negativa e o registro do turno mantinha o motivo e as notas que o agente tinha escrito antes da guarda (pedido de reenvio que não foi feito).
+
+- `DocumentImpediments::message($motivos, $nomeCliente, $titular)`: chama pelo `nome_cliente`; diz "em nome de [titular]" quando o titular parece ser outra pessoa; explica o motivo (Tarifa Social/Baixa Renda ativa ou energia injetada) sem emoji; oferece analisar outra conta da família (pais, filhos, irmãos ou cônjuge).
+- `ImpedimentGuard`: o motivo da etapa e as notas passam a ser só os do impedimento.
+
+### D-141 — Admin edita o que a supervisão produziu (19/12/2026)
+
+Um admin pode corrigir, no painel, a avaliação, os retornos e os ajustes no prompt feitos pelo supervisor. Cada item editado guarda `edited_by`/`edited_at` e mostra "editado por"; a edição entra na auditoria.
+
+- **Revisão** (cartão em Supervisão, Execuções, Agente e conversa de teste → "editar avaliação"): avaliação (ok/ajustar/grave), nota e resumo. `PATCH /supervisao/revisoes/{id}`.
+- **Retorno** (no cartão da revisão e na aba Retornos → "editar"): texto e tipo. Virar elogio tira do contexto do agente; de elogio para bronca ou sugestão volta a valer; um retorno arquivado continua arquivado (para isso existe "reativar"). `PATCH /supervisao/retornos/{id}`.
+- **Ajuste no prompt** (aba Retornos → "Ajustes da supervisão no prompt" → "editar"): `PromptEditor::amend` troca o trecho do ajuste no prompt e publica uma nova versão (`published_by` = a pessoa). É recusado se o trecho já não estiver no prompt, se houver rascunho não publicado ou se o texto tiver marcação `[FIXO]`. "Desfazer" continua voltando ao prompt de antes do ajuste.
+
+### D-142 — Fechamento fixo da adesão pelo fluxo (19/12/2026)
+
+O Eduardo (gpt-6.1-sol) improvisava o fim da conversa ("vamos encaminhar o termo", "confirme seu e-mail") em vez da mensagem final do roteiro, mesmo com o prompt corrigido (v17, que também tirou a pergunta "Está tudo correto?", que não existe no roteiro oficial). O fechamento passou a ser garantido pelo fluxo:
+
+- **Fluxo "Análise de arquivos" (v6):** depois do Eduardo, `coleta_completa` desvia para a resposta dele se houver qualquer pendência: já concluído, sem e-mail, sem nome, documento sem os dois lados, sem fatura, fatura abaixo de R$ 200, energia injetada, etapa `encerrado` ou `grupo_a`. Em seguida, `confere_titular` exige que o nome do documento seja parecido com o do titular (se não for, o Eduardo pede esclarecimento). Por fim, `ultimo_item` escolhe a confirmação ("recebi seu documento! ✅" se chegou arquivo, "recebi seu email: … ✅" se não) e o Transformar põe essa confirmação mais a mensagem final literal no lugar da resposta do Eduardo, com etapa `concluido` e `adesao_concluida = sim` (não repete).
+- **Motor:**
+  - Transformar com `substituir_mensagens`.
+  - Condição com operador `parecido` (mesmo primeiro nome e mesmo último sobrenome, sem acentos nem partículas) e valor que pode ser outro campo (`{{dados.x}}`).
+  - Nó Mídia soma frente e verso de arquivos separados em `ambos`, inclusive quando o verso é marcado como parte do mesmo documento.
+  - Mensagens só do fluxo não passam pela revisão antes do envio.
+
+### D-143 — Fluxo envia imagem ao cliente; exemplo de como enviar a fatura (19/12/2026)
+
+- **Imagem no fluxo:** o nó Transformar ganhou a atribuição "Imagem ao cliente". O admin envia o arquivo pelo editor (JPG, PNG ou WebP, até 5 MB; `POST /fluxos/imagens`). O arquivo fica em `saida/<tenant>/<sha>.<ext>` no disco de mídia, fora da purga de anexos de clientes (`FlowImages`).
+- **Entrega:** a mensagem sai como `type: image`, com `image_url` (URL assinada sem validade, rota `flow.image`, sem sessão) e `mime`; `text` vem vazio (ver `docs/openapi.yaml`). O link usa o `APP_URL`, que em produção precisa ser público para o integrador baixar a imagem.
+- **Limite de mensagens e histórico:** imagens não contam em `saida.max_mensagens` nem se juntam a textos. No histórico do agente e na revisão do supervisor, a imagem aparece como "[imagem de exemplo enviada pelo fluxo]".
+- **Supervisão antes do envio:** revisa só o que o agente escreveu; o que o fluxo acrescentou (textos fixos e imagens) segue depois da resposta, mesmo se ela for substituída.
+- **Fluxo "Análise de arquivos" (v7):** `pede_fatura` (etapa `fatura`, sem fatura lida e sem `exemplo_fatura`) leva a `exemplo_fatura`, que envia a imagem de exemplo e o texto de como baixar o PDF digital, uma vez só. O prompt do Eduardo (v18) avisa que o sistema envia esse material.
+
+### D-144 — Unidade da Allp Fit, etapas como memória e retomada de cliente que volta (19/12/2026)
+
+- **Unidade da Allp Fit:**
+  - Novo campo `unidade_academia`. Vem da mensagem inicial ("Sou aluno(a) da Allp Fit Unidade Americana - SP...") ou é perguntada logo depois do nome; em último caso, antes do e-mail.
+  - O fechamento fixo (D-142) passou a exigir a unidade.
+  - As instruções do Eduardo, que o supervisor lê, dizem que a unidade é obrigatória. Sem isso, o Wendson trocava a pergunta pela do valor e dava bronca.
+- **Etapas (fluxo v8):** "Dados complementares" virou duas etapas, `email` e `documento`. Cada etapa tem uma descrição que diz quando o cliente está nela, e o prompt (v19) explica como classificar: pelo que a conversa espera do cliente depois da resposta; dúvida não muda a etapa; `motivo_etapa` diz o que está pendente.
+- **Quem classifica:** continua sendo o atendente, na mesma resposta estruturada: sem custo nem espera a mais, e quem conduz sabe o que acabou de pedir. As etapas determinísticas são do fluxo (`concluido`, `grupo_a`), e o supervisor confere a classificação (prompt do Wendson). Um agente classificador separado só vale a pena se a classificação do atendente se mostrar errada com frequência.
+- **Cliente que volta:**
+  - A conversa, os dados, a etapa e as notas ficam salvos sem prazo, e o histórico traz as últimas 30 interações.
+  - O `ContextBuilder` avisa na Situação quando a última mensagem tem um dia ou mais ("há 35 dias... o cliente está voltando: retome de onde parou") e marca no histórico as pausas longas com a data.
+  - O prompt manda retomar pelo nome, lembrando o que falta e sem recomeçar.
+
+### D-145 — Trava dos testes e backup diário (19/12/2026)
+
+- **Trava:** os testes recriam o banco, e dentro do container as variáveis do `.env` prevaleciam sobre o `phpunit.xml`. Agora `phpunit.xml` força o ambiente de teste e `tests/Support/GuardsTestDatabase` recusa rodar fora de `ane_test*` e dos bancos 14 e 15 do Redis.
+- **Backup:** o serviço `backup` do `compose.yaml` grava um `pg_dump` por dia em `backups/` (fora do git, guarda 14 dias, não grava banco vazio).
+
+### D-146 — Pesquisa de satisfação (CSAT), em teste (19/12/2026)
+
+- Quando o atendimento termina, o sistema acrescenta uma pergunta de 1 a 5, uma vez por conversa. A nota é lida sem modelo (`SatisfactionTurnHandler`, em volta do motor); qualquer outra resposta segue para o atendimento normal.
+- Liga e desliga em Configurações (`equipe.csat`; padrão desligado).
+
+### D-147 — Índices e classificação (19/12/2026)
+
+- **Fonte:** tudo sai do que já é gravado (turnos, execuções, revisões); `TeamMetrics` carrega e `TeamFacts` calcula. Índice sem dados é `null`, nunca zero. As conversas do simulador contam enquanto `equipe.simulador` estiver ligado.
+- **Definições:** venda = etapa `concluido` (o contrato assinado entra quando o dado existir); perda = `encerrado`; TME = da mensagem à resposta; TMA = tempo ativo, sem pausas acima de 30 minutos; FCR = encerrado sem o cliente voltar em 7 dias (a primeira hora não conta); abandono = 24 horas sem resposta do cliente; CSAT = parcela de notas 4 e 5.
+- **Classificação:** nota de 0 a 100 com o cálculo aberto na tela, e mínimo de 5 conversas para entrar. A conversão vale 100 pontos em 40%. Supervisão e gerência são medidas pelo resultado da equipe, sem a nota de qualidade, que é dada por quem supervisiona.
+
+### D-148 — Reuniões das equipes (19/12/2026)
+
+- **Agenda (Brasília):** 6h Daily (segunda: semanal, com Review, Retrospectiva e Planning), 12h e 18h checkpoint, 0h fechamento do dia. O supervisor conduz a das 6h, 12h e 18h; o gerente, a das 0h e a semanal. Uma equipe por vez, a cada 15 minutos. Também dá para convocar uma pela tela.
+- **Execução:** `ane:equipe:reunioes` roda a cada minuto e enfileira `TeamMeetingJob` (fila `long`). Atraso de até 2 horas ainda acontece; depois disso fica registrada como perdida. Sem atendimento no período, registra sem chamar modelo.
+- **Conteúdo:** os números e a cobrança das metas são do sistema. O modelo escreve falas, elogios, broncas, combinados, metas, ata e propostas. Broncas, elogios e combinados viram retornos do agente; propostas seguem a aprovação de sempre (`meeting_id` liga à reunião).
+- **Ritmo:** o modelo escreve tudo de uma vez; as falas aparecem a cada 6 segundos na tela.
+- **Atendimento:** a reunião não ocupa o atendente. Quem recebe cliente aparece voltando à PA e retorna à sala depois.
+
+### D-149 — Escritório (19/12/2026)
+
+- Planta vista de cima (`pages/Office`): uma sala por equipe, gerência e sala de reunião. O estado vem de `/escritorio/estado` (a cada 2,5 segundos e nos eventos de execução). Todo movimento corresponde a algo gravado; nada é encenado.
+- O desenho é SVG próprio (`furniture.tsx`), com cores em `.office` (`app.css`) para os dois temas. Cada fileira aparece inteira (o que sobra é PA vaga), as janelas seguem o dia e a noite de Brasília, e a convivência é só cenário.
+- A tela Reuniões usa as mesmas peças (`Meetings/Scene.tsx`): ao vivo acompanha a última fala; depois permite rever a reunião fala por fala.
+- `plan.ts` calcula posições e caminhos conforme o número de equipes; respeita a preferência por menos movimento.
+
+### D-145 — "Cortado" só invalida a fatura quando falta informação (19/12/2026)
+
+Um print da fatura digital (Equatorial) com a página 1 inteira e todos os campos lidos foi recusado como "cortado", porque o print terminava no meio da página 2. Print nunca mostra os cantos do papel, então qualquer corte na borda derrubava a fatura.
+
+- **Regra (`ProblemConsolidator`):** o corte apontado pelo modelo só vira problema quando algum campo obrigatório do fluxo não foi lido, está ilegível ou tem confiança baixa.
+- **Prompt de classificação:** o corte de uma página seguinte na borda de um print não conta como cortado.
+- `ane.media.pipeline_version` passou para 2. Ao reenviar a mesma imagem, o sistema reaproveitava a análise antiga, que ainda tinha o "cortado". Regra: toda mudança na análise de arquivos sobe essa versão.
+
+### D-150 — Supervisor sugere outro modelo para o atendente (19/12/2026)
+
+- **Permissão:** `sugerir_modelo` na configuração do supervisor (tela do agente). Desligada nos que já existiam, ligada nos novos.
+- **Quando:** só nas reuniões que ele conduz, com os índices do período e dos últimos 7 dias, o modelo atual e os preços. É o último recurso: problema que continua depois de orientação e ajuste de prompt, ou modelo mais barato com a mesma qualidade.
+- **Aprovação:** vira proposta em Gestão, com os preços dos dois modelos. Só admin aprova, e aprovar publica uma nova versão do atendente.
+- **Sem insistência:** não repete proposta pendente, espera 30 dias para o mesmo modelo recusado e 3 dias depois de uma troca. Numa reunião pedida por uma pessoa, só a pendente bloqueia. Modelo que não aceita as ferramentas do atendente é descartado.
+- **Obsoleta:** proposta de modelo (também a do gerente) só perde a validade se o modelo do atendente mudou; um ajuste de prompt no meio do caminho é mantido.
+
+### D-146 — CNH-e em PDF e saldo de créditos zerado (19/12/2026)
+
+Dois defeitos na leitura de arquivos impediam o fechamento fixo (D-142):
+
+- **CNH-e em PDF.** O texto embutido no PDF da CNH-e traz só cabeçalho e assinatura digital; os dados ficam numa imagem. A conferência com o texto não achava nada, cortava a confiança de todos os campos pela metade (0,99 → 0,5) e o nó Mídia não aplicava o documento. Resultado: "documento incompleto" e nada de mensagem final, embora a análise dissesse "frente e verso".
+  - O texto do PDF só serve de conferência quando traz pelo menos um dado do documento (`DocumentValidator::textHasData`).
+  - Campos do tipo `classificacao` (tipo e lado do documento) não são conferidos com o texto, como já acontecia com `resumo`.
+- **Saldo de créditos zerado.** "Saldo de créditos expirados no ciclo ref 12/26: 0,00 kWh" virava o número 12260, porque os dígitos da frase inteira eram lidos como um número só. Isso marcava energia injetada e encerrava o atendimento. Agora vale a quantidade em kWh da frase; a frase inteira só é lida como número quando é só um número.
+- `ane.media.pipeline_version` passou para 4.
+
+### D-147 — E-mail capturado da mensagem e aviso de impedimento uma vez só (20/12/2026)
+
+- **E-mail (`ClientTextCapture`).** Quando a mensagem do cliente neste turno tem exatamente um e-mail válido e o agente não informou o campo, o e-mail é gravado em todo campo do fluxo do tipo `email` (como confirmado; evento `dados.capturado_da_mensagem`).
+  - O valor que o agente informar prevalece.
+  - Dois e-mails diferentes na mesma mensagem são ambíguos e não são gravados.
+  - Motivo: o agente respondia "recebi seu e-mail" sem gravá-lo quando o e-mail chegava antes de ser pedido, e o fechamento fixo (D-142) nunca saía.
+- **Impedimento (`ImpedimentGuard`).** A mensagem padrão de impedimento sai uma vez. Depois do aviso, se não chegou neste turno outra fatura com impedimento:
+  - o agente responde normalmente (evento `impedimento.ja_avisado`);
+  - não pode passar a vez nem sobrescrever os campos do impedimento;
+  - a Situação do contexto diz que a conta foi recusada, que o cliente já sabe e que se pode analisar outra conta da família.
+  - Uma fatura nova com impedimento dispara a mensagem padrão de novo.
+
+### D-151 — Bem-estar dos agentes: satisfação, sobrecarga, delírio e felicidade
+
+Níveis de 0 a 100 das últimas 24 horas, calculados por `Wellbeing`/`WellbeingFacts` com as partes abertas. São sinais da operação, não sentimentos: o agente não é perguntado e os níveis não entram no prompt dele. Parte sem dados sai da conta; com poucos dados o nível é nulo. Supervisor e gerente têm só satisfação e sobrecarga.
+
+- **Delírio** vem do campo `erros` da revisão do supervisor (`supervision_reviews.error_types`): `inventou`, `insistiu` e `ignorou_cliente`. `regra` e `forma` não contam. Revisões antigas não têm a classificação.
+- **Aviso** (`DeliriumWatch`, `agent_alerts`): 3 das últimas 10 respostas com delírio abrem um aviso em todo o painel. O que acontece depois está na D-152.
+- **Reuniões**: quem conduz recebe os níveis e trata a causa; pode arquivar orientações antigas (`arquivar`).
+- **Telas**: expressão e detalhes no Escritório; evolução de 14 dias em Desempenho.
+
+### D-152 — Aviso de delírio com os casos, a causa e a correção a aprovar (19/12/2026)
+
+Antes o aviso só podia ser fechado. Agora, ao abrir, ele pede uma análise (`DeliriumAnalysisJob` → `DeliriumDoctor`, fila `long`) ao supervisor que apontou os erros.
+
+- **Análise:** o supervisor recebe os casos, o prompt publicado, as orientações ativas e o que já foi recusado. Devolve o diagnóstico, a causa, o erro e o certo de cada caso e até 3 correções.
+- **Correções:** viram propostas em Gestão (`management_proposals.alert_id`), e só admin aprova. Tipos: `prompt` (troca de trechos), `modelo` (só com `sugerir_modelo`, D-150), `conhecimento`, `fluxo` e `orientacao` (retirar orientação errada; a causa pode ser a própria supervisão).
+- **Troca de trechos (`PromptPatch`):** vale mesmo se outra parte do prompt mudou antes da aprovação; se o próprio trecho mudou, a proposta fica obsoleta. Pode alterar um trecho `[FIXO]`, com aviso na tela, porque uma pessoa aprova.
+- **Fechamento:** o aviso fecha na última decisão ou com "Dispensar aviso" (as propostas pendentes seguem em Gestão). Com correção pendente ele não fecha sozinho. Depois de fechado por uma pessoa, só contam casos novos.
+- **Nova análise:** substitui as correções pendentes da anterior. Uma análise sem resposta em 15 minutos aparece como falha e pode ser pedida de novo.
+- **Tela:** `/alertas/{id}`. CPF, CNPJ, e-mail e telefone aparecem mascarados nas conversas.
+
+### D-153 — Aviso de impedimento não depende do texto do agente (19/12/2026)
+
+- **Problema:** numa fatura com Tarifa Social, o contexto dizia ao agente que o cliente já tinha sido avisado (não tinha). Ele deixou `mensagens` vazia, a validação recusou a saída e o cliente recebeu a mensagem de erro em vez do aviso.
+- **Contexto:** agora separa "ainda não avisado, o sistema avisa neste turno" de "já avisado".
+- **Garantia:** quando o aviso sai no turno (`ImpedimentGuard::noticeDue`), `mensagens` vazia é aceita. Se o agente falhar de vez (formato ou provedor), a mensagem padrão sai mesmo assim, com o evento `impedimento.sem_agente`.
+
+### D-154 — Custo por conversa e por resposta (19/12/2026)
+
+- **Onde:** Conversas (lista e detalhe), conversa de teste do agente e Simulador. `ConversationCosts` soma `llm_calls` na consulta, com a divisão agente, supervisão, leitura de arquivos e outros.
+- **Resposta = turno:** com mais de uma mensagem no turno, o custo fica na última. A leitura de um arquivo entra na resposta à mensagem que o trouxe.
+- **Preço:** `CostMeter` usa `model_prices` e, na falta, o preço do cadastro de modelos do painel. Antes, a leitura de arquivos ficava sem custo. Chamada sem preço aparece como aviso ao lado do valor.
+
+### D-155 — Dados lidos dos arquivos na tela de Execuções (19/12/2026)
+
+- **Quadro por arquivo** (`ExecutionFiles`, `FileReadings`), sempre aberto depois da leitura: tipo, dados extraídos com a certeza de cada um, o que não foi encontrado, conferências, qualidade, impedimentos e link para o arquivo. "Não usado" marca o dado lido que não entrou no atendimento.
+- **Dados pessoais:** só aparecem para quem tem `can_reveal_pii`; para os demais saem mascarados.
+
+### D-156 — Fatura sem conferência do CPF do titular; prazo dito uma vez só (19/12/2026)
+
+- **CPF/CNPJ do titular na fatura** não tem mais os dígitos conferidos: há distribuidora que imprime o número escondido. O CPF do documento de identidade continua conferido.
+- **Prazos na explicação:** 48 horas só no bloco do termo, 90 dias só no bloco dos boletos. A supervisão não pode cobrar uma informação que o roteiro deixa para o passo seguinte.
+
+### D-157 — Webhook de entrada por equipe (19/12/2026)
+
+- **O que é:** `POST /api/webhook/{token}` recebe mensagens e arquivos do sistema de chats e devolve a resposta do agente **na mesma chamada**. Liga e desliga por equipe em Configurações (padrão: desligado). Tabela `team_webhooks`, código em `app/Domain/Webhooks` e `app/Http/Api/Webhook`.
+- **Segurança:** o chat só tem um campo de URL, então o segredo (48 caracteres) vai no endereço. No banco ficam o hash (busca) e o valor criptografado (o painel mostra o endereço). "Trocar endereço" invalida o anterior na hora. Conversas e mensagens levam o prefixo `wh-<id>`: uma equipe não alcança a conversa de outra.
+- **Fluxo próprio:** `WorkflowRepository::versionFor()` usa o fluxo da equipe; as demais conversas seguem no fluxo ativo. Só aparecem fluxos publicados com um atendente da equipe, e um fluxo em uso por webhook ligado não pode ser arquivado.
+- **Espera:** `wait_s` por equipe (padrão 90, máximo 120 s). Cada resposta sai uma vez só (`WebhookReplies`): mensagens juntadas no mesmo turno não a repetem, o reenvio da mesma mensagem a recebe de novo, e a que passou do tempo sai na próxima mensagem do cliente (até 24 h).
+- **Entrada** (`ChatPayload`): JSON do sistema de chats. Cada item de `messages[]` (`id`, `type`, `body`, `media_url`, `sent_at`) vira uma mensagem; arquivos são baixados de `media_url` (S3 do chat, link assinado que abre sem senha). Se ele falhar ou vier vazio, de `media_url_original` (Meta), com o token opcional da equipe, que fica criptografado e só é enviado para `lookaside.fbsbx.com`. A conversa é `number.id` + `contact.wa_id`. Com `contact.ai_enabled = false` a mensagem entra só no histórico (`ia_desligada`). Itens sem texto nem arquivo são ignorados.
+- **Resposta:** a mesma do n8n que o chat já lia: `[{"reply": "texto"}]`. Um item só; mais de uma mensagem vai separada por linha em branco, e imagem vai como link. Sem resposta: `[]`. O motivo sai no cabeçalho `Ane-Status` (`respondida`, `sem_resposta`, `processando`, `ia_desligada`).
+- **Servidor:** cada espera ocupa um processo do PHP. Em desenvolvimento o `artisan serve` roda com 12 processos; em produção, php-fpm com 40 e limite de 150 s (nginx e php-fpm).
+- **Pendente:** conferir com um exemplo real de áudio.
+
+### D-158 — Mensagens de voz (19/12/2026)
+
+- **Como funciona:** o áudio é transcrito na fila `media` (`MediaPipeline::transcribe`) e o texto entra no conteúdo da própria mensagem, marcado com `[Áudio transcrito]` (`VoiceMessage`). Histórico, agentes, supervisão e painel leem como texto. Vale para webhook, API e simulador; o turno espera a transcrição como espera a leitura de um arquivo.
+- **Modelo:** `gpt-transcribe` (`MODEL_TRANSCRIPTION`), US$ 0,0045 por minuto, com a mesma chave da leitura de arquivos. O custo sai da duração que a OpenAI informa e aparece em "arquivos". `whisper-1` e `gpt-4o-transcribe` serão desligados em 26/02/2027.
+- **Cuidados:** e-mail ou número de documento ditado precisa ser confirmado por escrito; valor aproximado, nome e cidade são usados direto. Áudio sem fala, com defeito ou acima de 16 MB vira `[Áudio não entendido]`, e o agente pede para reenviar ou escrever.
+- **Formatos:** ogg/opus, mp3, m4a, wav, flac e webm. Vídeo continua sem suporte.
+
+### D-159 — Fatura boa com dado não lido: pergunta em vez de pedir outra (19/12/2026)
+
+- **Problema:** numa conta impressa na hora, o nome saiu por cima do rótulo. O sistema não leu nome nem endereço, marcou "incompleto" e o agente pediu a fatura completa a quem já a tinha enviado.
+- **Leitura parcial:** se a foto é boa, recente e com o valor lido, e só faltou (ou ficou incerto) `titular_nome` ou `endereco`, a fatura é aceita com `validacoes.fatura.a_confirmar`, e o agente recebe `situacao: leitura_parcial` com o que perguntar. Outro campo obrigatório faltando continua "incompleto": dado técnico não se pergunta ao cliente.
+- **Leitura:** a instrução explica texto impresso sobre o rótulo, e a segunda leitura de foto leva também a parte de cima ampliada. `pipeline_version` 5: arquivo reenviado é lido de novo.
+- **Nome nunca é sugerido:** o modelo chuta nome coberto (com certeza baixa); o agente pergunta aberto. Endereço incerto é mostrado para confirmar. O que faltar fica em `core.fatura_a_confirmar` e é lembrado ao agente até ser respondido.
+- **Conta nova:** dado incerto da fatura nova não é aplicado, e o da conta anterior é apagado.
+- **Supervisão:** é avisada de que falha de leitura não é defeito do arquivo.
+
+### D-160 — PDF com senha: causa visível para a supervisão e abertura com a senha do cliente (19/12/2026)
+
+- **Problema:** o sistema reconheceu o PDF com senha e contou ao agente, mas o supervisor via só "desconhecido (rejeitado)" e deu bronca por uma resposta certa. Agora recebe a causa de toda recusa.
+- **Atendimento:** o agente pede uma cópia sem senha ou a senha na conversa.
+- **Abertura** (`PasswordedFiles`): antes de rodar o turno, o texto do cliente é testado como senha dos PDFs fechados da conversa (até 30 tentativas; CPF/CNPJ também pelos primeiros dígitos). Se abrir, a versão sem senha vira anexo da mensagem que trouxe a senha (`duplicate_of` = o fechado) e o turno espera a leitura. Vale também a senha enviada junto do arquivo ou logo antes.
+- **Cuidados:** a senha não é gravada fora da própria mensagem (criptografada no banco) nem vai para o log. Precisa do `qpdf` na imagem, incluído também na de produção.

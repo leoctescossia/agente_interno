@@ -62,6 +62,53 @@ const SHAPES: Record<AgentShape, (fill: string) => React.ReactNode> = {
 /** Posição dos olhos por forma (algumas formas têm o "rosto" mais baixo). */
 const EYES_Y: Partial<Record<AgentShape, number>> = { gota: 38, triangulo: 40, pilula: 31 };
 
+/** Expressão do rosto (D-151), só no escritório. Sem ela, os dois olhos de sempre. */
+export type AgentMood = 'feliz' | 'tranquilo' | 'insatisfeito' | 'sobrecarregado' | 'delirando';
+
+function Face({ mood, y }: { mood: AgentMood; y: number }) {
+    const line = { fill: 'none', stroke: '#141414', strokeOpacity: 0.8, strokeWidth: 2.8, strokeLinecap: 'round', strokeLinejoin: 'round' } as const;
+    const eyes = (d: (x: number) => string) => <path d={d(25.5) + d(38.5)} {...line} />;
+    const mouth = (d: string) => <path d={d} {...line} strokeWidth={2.4} />;
+    switch (mood) {
+        case 'feliz':
+            return (
+                <>
+                    {eyes((x) => `M${x - 3.5} ${y}q3.5 -5 7 0`)}
+                    {mouth(`M26.5 ${y + 6}q5.5 6 11 0`)}
+                </>
+            );
+        case 'insatisfeito':
+            return (
+                <>
+                    {eyes((x) => `M${x} ${y - 3}v4`)}
+                    {mouth(`M27 ${y + 10}q5 -5 10 0`)}
+                </>
+            );
+        case 'sobrecarregado':
+            return (
+                <>
+                    {eyes((x) => `M${x - 3.5} ${y - 1}h7`)}
+                    {mouth(`M27 ${y + 8}q2.5 -3 5 0t5 0`)}
+                    <path d={`M49 ${y - 13}c0 0 4.5 5 4.5 8.2a4.5 4.5 0 0 1-9 0c0-3.2 4.5-8.2 4.5-8.2Z`} fill="#7dd3fc" stroke="#141414" strokeOpacity="0.5" />
+                </>
+            );
+        case 'delirando':
+            return (
+                <>
+                    {eyes((x) => `M${x - 3} ${y - 4}l6 6M${x + 3} ${y - 4}l-6 6`)}
+                    {mouth(`M25 ${y + 8}q2.4 -4 4.8 0t4.8 0t4.8 0`)}
+                </>
+            );
+        default:
+            return (
+                <>
+                    {eyes((x) => `M${x} ${y - 3}v4`)}
+                    {mouth(`M28.5 ${y + 8}q3.5 1.6 7 0`)}
+                </>
+            );
+    }
+}
+
 interface Props {
     shape?: AgentShape;
     color?: string;
@@ -70,9 +117,10 @@ interface Props {
     /** Anel indicando atividade (agente executando agora). */
     active?: boolean;
     title?: string;
+    mood?: AgentMood | null;
 }
 
-export function AgentAvatar({ shape = 'gota', color = AGENT_COLORS[0], size = 40, className, active, title }: Props) {
+export function AgentAvatar({ shape = 'gota', color = AGENT_COLORS[0], size = 40, className, active, title, mood }: Props) {
     const id = useId().replace(/:/g, '');
     const eyesY = EYES_Y[shape] ?? 30;
 
@@ -88,10 +136,14 @@ export function AgentAvatar({ shape = 'gota', color = AGENT_COLORS[0], size = 40
                 </defs>
                 {SHAPES[shape](color)}
                 {SHAPES[shape](`url(#hl-${id})`)}
-                <g fill="#141414" fillOpacity="0.78">
-                    <rect x="24" y={eyesY - 6} width="4.4" height="10" rx="2.2" transform={`rotate(-10 26 ${eyesY})`} />
-                    <rect x="35.6" y={eyesY - 6} width="4.4" height="10" rx="2.2" transform={`rotate(-10 38 ${eyesY})`} />
-                </g>
+                {mood ? (
+                    <Face mood={mood} y={eyesY} />
+                ) : (
+                    <g fill="#141414" fillOpacity="0.78">
+                        <rect x="24" y={eyesY - 6} width="4.4" height="10" rx="2.2" transform={`rotate(-10 26 ${eyesY})`} />
+                        <rect x="35.6" y={eyesY - 6} width="4.4" height="10" rx="2.2" transform={`rotate(-10 38 ${eyesY})`} />
+                    </g>
+                )}
             </svg>
             {active ? <span className="absolute -inset-1 animate-pulse rounded-full ring-2 ring-[var(--accent)]/60" /> : null}
         </span>

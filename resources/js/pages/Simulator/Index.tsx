@@ -1,8 +1,10 @@
 import { Link, router, useForm, usePage } from '@inertiajs/react';
 import { ArrowUp, Loader2, Paperclip, Plus, Activity, X } from 'lucide-react';
 import { useEffect, useRef } from 'react';
+import { type ConversationCost, ConversationCostTotal, MessageCost } from '@/components/CostNote';
 import { Badge, Button, IconButton } from '@/components/ui';
 import { AppLayout } from '@/layouts/AppLayout';
+import { attachmentProblem } from '@/lib/upload';
 import { cn } from '@/lib/cn';
 import { dateTime } from '@/lib/format';
 import { useExecutionChannel } from '@/lib/live';
@@ -10,8 +12,9 @@ import { useExecutionChannel } from '@/lib/live';
 interface Props {
     conversationKey: string;
     conversationId: string | null;
-    messages: { id: string; direction: 'in' | 'out'; text: string; status: string | null; at: string; attachments: { id: string; kind: string; status: string; problem: string | null }[] }[];
+    messages: { id: string; direction: 'in' | 'out'; text: string; image?: string | null; status: string | null; at: string; attachments: { id: string; kind: string; status: string; problem: string | null }[] }[];
     etapa: string | null;
+    costs: ConversationCost | null;
     agent: string | null;
     waiting: boolean;
     lastError: string | null;
@@ -30,16 +33,24 @@ export default function SimulatorIndex(props: Props) {
     const waiting = props.waiting || props.executionStatus === 'running';
 
     // Atualiza ao vivo quando uma execução desta conversa muda; sem Reverb, consulta a cada 2 s enquanto espera.
-    useExecutionChannel(`tenant.${props.tenantId}.executions`, () => router.reload({ only: ['messages', 'etapa', 'agent', 'waiting', 'lastError', 'executionId', 'executionStatus'] }));
+    useExecutionChannel(`tenant.${props.tenantId}.executions`, () => router.reload({ only: ['messages', 'costs', 'etapa', 'agent', 'waiting', 'lastError', 'executionId', 'executionStatus'] }));
     useEffect(() => {
         if (!waiting) return;
-        const timer = window.setInterval(() => router.reload({ only: ['messages', 'etapa', 'agent', 'waiting', 'lastError', 'executionId', 'executionStatus'] }), 2000);
+        const timer = window.setInterval(() => router.reload({ only: ['messages', 'costs', 'etapa', 'agent', 'waiting', 'lastError', 'executionId', 'executionStatus'] }), 2000);
         return () => window.clearInterval(timer);
     }, [waiting]);
-    useEffect(() => bottom.current?.scrollIntoView({ block: 'end' }), [props.messages.length, waiting]);
+    useEffect(() => {
+        bottom.current?.scrollIntoView({ block: 'end' });
+    }, [props.messages.length, waiting]);
 
     const send = (e: React.FormEvent) => {
         e.preventDefault();
+        const problem = attachmentProblem(form.data.file);
+        if (problem) {
+            form.setError('file', problem);
+            return;
+        }
+        form.clearErrors();
         form.post(`${base}/simulador`, { forceFormData: true, preserveScroll: true, onSuccess: () => form.reset() });
     };
 
@@ -56,6 +67,9 @@ export default function SimulatorIndex(props: Props) {
                     </div>
                     {props.etapa ? <Badge tone="accent">etapa {props.etapa}</Badge> : null}
                     {props.agent ? <Badge>@{props.agent}</Badge> : null}
+                    <span className="text-xs text-muted">
+                        <ConversationCostTotal cost={props.costs} />
+                    </span>
                     {props.executionId ? (
                         <Link href={`${base}/execucoes/${props.executionId}`} className="inline-flex items-center gap-1 text-xs text-accent hover:underline">
                             <Activity className="size-3.5" /> ver execução
@@ -80,6 +94,7 @@ export default function SimulatorIndex(props: Props) {
                             <div key={m.id} className={cn('flex', m.direction === 'in' ? 'justify-end' : 'justify-start')}>
                                 <div className="max-w-[80%]">
                                     <div className={cn('rounded-3xl px-4 py-2.5 text-sm whitespace-pre-wrap', m.direction === 'in' ? 'rounded-br-lg bg-bubble-me text-bubble-me-fg' : 'rounded-bl-lg bg-bubble')}>
+                                        {m.image ? <img src={m.image} alt="Imagem enviada pelo fluxo" className="max-h-72 rounded-2xl" /> : null}
                                         {m.text}
                                         {m.attachments.map((a) => (
                                             <div key={a.id} className="mt-1 flex items-center gap-1 text-xs opacity-80">
@@ -89,6 +104,7 @@ export default function SimulatorIndex(props: Props) {
                                         ))}
                                     </div>
                                     <div className={cn('px-2 pt-0.5 text-[11px] text-faint', m.direction === 'in' && 'text-right')}>{dateTime(m.at)}</div>
+                                    <MessageCost cost={props.costs?.byMessage[m.id]} />
                                 </div>
                             </div>
                         ))}

@@ -40,6 +40,35 @@ return [
         'stale_processing_s' => 300,
     ],
 
+    // D-139: os supervisores revisam a resposta ANTES de ela ir ao cliente e podem trocá-la pela corrigida.
+    'supervision' => [
+        'before_send' => (bool) env('ANE_SUPERVISION_BEFORE_SEND', true),
+        // Tempo máximo da revisão dentro do turno; esgotado, a resposta do agente segue como está.
+        'before_send_budget_s' => (int) env('ANE_SUPERVISION_BEFORE_SEND_BUDGET_S', 60),
+        // O turno inteiro precisa caber no timeout do job (150 s): a revisão só usa o que sobra até aqui.
+        'turn_limit_s' => 130,
+    ],
+
+    // Equipes (D-146 a D-149): índices, ranking, reuniões e pesquisa de satisfação.
+    'team' => [
+        'timezone' => 'America/Sao_Paulo',
+        // Padrões; cada empresa liga e desliga em Configurações.
+        'meetings' => (bool) env('ANE_TEAM_MEETINGS', true),
+        'csat' => (bool) env('ANE_TEAM_CSAT', false),
+        // Intervalo entre as equipes no mesmo horário (nunca duas em reunião) e atraso máximo para ainda acontecer.
+        'stagger_min' => 15,
+        'max_delay_min' => 120,
+        // Ritmo em que as falas aparecem na tela.
+        'speech_s' => 6,
+        // Etapas do fluxo: venda (cliente entregou tudo para a adesão), perda e atendimento pausado.
+        'sale_stages' => ['concluido'],
+        'lost_stages' => ['encerrado'],
+        'paused_stages' => ['grupo_a'],
+        // Ranking: volume mínimo no período para entrar na classificação e conversão que vale 100 pontos.
+        'ranking_min_conversations' => 5,
+        'conversion_reference_pct' => 40,
+    ],
+
     'delivery' => [
         'queue' => 'deliveries',
         'timeout_s' => 10,
@@ -62,9 +91,13 @@ return [
         'disk' => env('ANE_MEDIA_DISK', 'media'),
         'queue' => 'media',
         // Mudar quando o pipeline mudar: análises de outra versão não são reaproveitadas.
-        'pipeline_version' => '1',
-        'max_upload_bytes' => 15 * 1024 * 1024,
-        'max_download_bytes' => 15 * 1024 * 1024,
+        // 2: corte só invalida a fatura quando falta campo obrigatório (D-145).
+        // 3: texto do PDF sem os dados do documento (CNH-e) não rebaixa a leitura (D-146).
+        // 4: saldo de créditos "ref 12/26: 0,00 kWh" não é energia injetada (D-146).
+        'pipeline_version' => '5',
+        // Mudou? Ajuste junto: docker/php.ini, docker/production/nginx.conf e resources/js/lib/upload.ts.
+        'max_upload_bytes' => 50 * 1024 * 1024,
+        'max_download_bytes' => 50 * 1024 * 1024,
         'download_timeout_s' => 20,
         'connect_timeout_s' => 5,
         'max_redirects' => 3,
@@ -82,10 +115,24 @@ return [
         'max_attempts' => 3,
         // Quanto o turno espera a análise da mídia das suas mensagens antes de seguir sem ela.
         'max_wait_s' => 90,
+        // Mensagens de voz (D-158). Preço em micro-USD por minuto (gpt-transcribe, 19/12/2026).
+        'audio' => [
+            'model' => env('MODEL_TRANSCRIPTION', 'gpt-transcribe'),
+            'languages' => ['pt'],
+            'max_bytes' => 16 * 1024 * 1024, // limite de áudio do WhatsApp (a API aceita 25 MB)
+            'price_per_minute_micros' => 4500,
+        ],
         // D-06: retenção do arquivo original (validar com jurídico/LGPD).
         'retention_days' => 30,
     ],
 
+    // Webhook das equipes (D-157): a chamada espera a resposta do agente. Acima do máximo, subir também
+    // o fastcgi_read_timeout (nginx) e o request_terminate_timeout (php-fpm).
+    'webhook' => [
+        'wait_s' => 90,
+        'max_wait_s' => 120,
+        'rate_per_minute' => 600,
+    ],
     // Long-poll de GET /messages/{id}?wait=
     'wait' => [
         'max_s' => 25,
@@ -176,7 +223,7 @@ return [
         'overlap_chars' => 250,
         'max_document_chars' => 400_000,
         // Arquivos (PDF e imagens) anexados à base (D-128): lidos por um modelo com visão do painel.
-        'max_file_bytes' => 20 * 1024 * 1024, // = upload_max_filesize do docker/php.ini
+        'max_file_bytes' => 20 * 1024 * 1024, // abaixo do upload_max_filesize do docker/php.ini
         'max_batch_files' => 50, // envio em lote: um arquivo por requisição, cada um vira um documento
         'max_file_pages' => 40,
         'pages_per_call' => 4,

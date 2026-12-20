@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\App\AgentAlertController;
 use App\Http\Controllers\App\AgentController;
 use App\Http\Controllers\App\AssistantController;
 use App\Http\Controllers\App\AuditController;
@@ -15,10 +16,13 @@ use App\Http\Controllers\App\ProviderController;
 use App\Http\Controllers\App\SettingsController;
 use App\Http\Controllers\App\SimulatorController;
 use App\Http\Controllers\App\SupervisionController;
+use App\Http\Controllers\App\TeamController;
+use App\Http\Controllers\App\TeamWebhookController;
 use App\Http\Controllers\App\TwoFactorController;
 use App\Http\Controllers\App\UserController;
 use App\Http\Controllers\App\WorkflowController;
 use App\Http\Controllers\Panel\AttachmentPreviewController;
+use App\Http\Controllers\Panel\FlowImageController;
 use App\Http\Middleware\EnsurePanelAdmin;
 use App\Http\Middleware\EnsurePanelUser;
 use App\Http\Middleware\HandleInertiaRequests;
@@ -69,8 +73,25 @@ Route::middleware(HandleInertiaRequests::class)->group(function (): void {
             Route::get('/agentes/{agent}/testes/{chat}/anexos/{message}/{page}', [AgentController::class, 'testAttachment'])->whereNumber(['message', 'page'])->name('panel.agents.test-chats.attachment');
             Route::post('/agentes/{agent}/relatorio', [AgentController::class, 'report'])->middleware('throttle:10,1')->name('panel.agents.report');
             Route::post('/agentes/{agent}/retornos/{feedback}/alternar', [AgentController::class, 'toggleFeedback'])->name('panel.agents.feedback.toggle');
+            Route::patch('/agentes/{agent}/ajustes/{edit}', [AgentController::class, 'updatePromptEdit'])->name('panel.agents.prompt_edit.update');
+            Route::post('/agentes/{agent}/ajustes/{edit}/desfazer', [AgentController::class, 'revertPromptEdit'])->name('panel.agents.prompt_edit.revert');
 
             Route::get('/supervisao', [SupervisionController::class, 'index'])->name('panel.supervision');
+            Route::patch('/supervisao/revisoes/{review}', [SupervisionController::class, 'updateReview'])->name('panel.supervision.review.update');
+            Route::patch('/supervisao/retornos/{feedback}', [SupervisionController::class, 'updateFeedback'])->name('panel.supervision.feedback.update');
+            // Equipes (D-146 a D-149): escritório ao vivo, reuniões e desempenho.
+            Route::get('/escritorio', [TeamController::class, 'office'])->name('panel.office');
+            Route::get('/escritorio/estado', [TeamController::class, 'officeState'])->name('panel.office.state');
+            Route::get('/reunioes', [TeamController::class, 'meetings'])->name('panel.meetings');
+            Route::post('/reunioes', [TeamController::class, 'callMeeting'])->middleware('throttle:10,1')->name('panel.meetings.call');
+            Route::get('/reunioes/{meeting}', [TeamController::class, 'meetings'])->name('panel.meetings.show');
+            Route::get('/reunioes/{meeting}/estado', [TeamController::class, 'meetingState'])->name('panel.meetings.state');
+            Route::get('/alertas', [TeamController::class, 'alerts'])->name('panel.alerts');
+            Route::get('/alertas/{alert}', [AgentAlertController::class, 'show'])->whereUuid('alert')->name('panel.alerts.show');
+            Route::post('/alertas/{alert}/analisar', [AgentAlertController::class, 'analyze'])->whereUuid('alert')->middleware('throttle:10,1')->name('panel.alerts.analyze');
+            Route::post('/alertas/{alert}/visto', [TeamController::class, 'closeAlert'])->whereUuid('alert')->name('panel.alerts.close');
+            Route::get('/desempenho', [TeamController::class, 'performance'])->name('panel.performance');
+
             Route::get('/gestao', [ManagementController::class, 'index'])->name('panel.management');
             Route::get('/assistente/{thread?}', [AssistantController::class, 'index'])->name('panel.assistant');
             Route::post('/assistente', [AssistantController::class, 'send'])->middleware('throttle:30,1')->name('panel.assistant.send');
@@ -82,6 +103,8 @@ Route::middleware(HandleInertiaRequests::class)->group(function (): void {
 
             Route::get('/fluxos', [WorkflowController::class, 'index'])->name('panel.workflows');
             Route::post('/fluxos', [WorkflowController::class, 'store'])->name('panel.workflows.store');
+            Route::post('/fluxos/imagens', [WorkflowController::class, 'uploadImage'])->name('panel.workflows.image');
+            Route::get('/fluxos/imagens/{key}', [WorkflowController::class, 'image'])->name('panel.workflows.image.show');
             Route::get('/fluxos/{workflow}', [WorkflowController::class, 'show'])->name('panel.workflows.show');
             Route::put('/fluxos/{workflow}', [WorkflowController::class, 'update'])->name('panel.workflows.update');
             Route::delete('/fluxos/{workflow}', [WorkflowController::class, 'destroy'])->name('panel.workflows.destroy');
@@ -127,6 +150,8 @@ Route::middleware(HandleInertiaRequests::class)->group(function (): void {
                 Route::get('/auditoria', [AuditController::class, 'index'])->name('panel.audit');
                 Route::get('/configuracoes', [SettingsController::class, 'index'])->name('panel.settings');
                 Route::put('/configuracoes', [SettingsController::class, 'update'])->name('panel.settings.update');
+                Route::put('/configuracoes/webhooks/{supervisor}', [TeamWebhookController::class, 'update'])->whereUuid('supervisor')->name('panel.webhooks.update');
+                Route::post('/configuracoes/webhooks/{supervisor}/novo-endereco', [TeamWebhookController::class, 'rotate'])->whereUuid('supervisor')->name('panel.webhooks.rotate');
                 Route::get('/provedores', [ProviderController::class, 'index'])->name('panel.providers');
                 Route::post('/provedores', [ProviderController::class, 'store'])->name('panel.providers.store');
                 Route::put('/provedores/{connection}', [ProviderController::class, 'update'])->name('panel.providers.update');
@@ -139,6 +164,11 @@ Route::middleware(HandleInertiaRequests::class)->group(function (): void {
         });
     });
 });
+
+// Imagens que o fluxo envia ao cliente (D-143): URL assinada sem validade, sem sessão (o integrador baixa).
+Route::get('/saida/{tenant}/{file}', FlowImageController::class)
+    ->middleware('signed')
+    ->name('flow.image');
 
 // Pré-visualização de anexos do painel: URL assinada de 5 minutos + sessão do painel + acesso ao tenant.
 Route::get('/admin-files/{tenant}/{attachment}', AttachmentPreviewController::class)

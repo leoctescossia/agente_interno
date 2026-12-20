@@ -5,7 +5,10 @@ namespace App\Http\Controllers\App;
 use App\Domain\Ai\Agents\Models\Agent;
 use App\Domain\Ai\Supervision\Models\AgentFeedback;
 use App\Domain\Ai\Supervision\Models\SupervisionReview;
+use App\Domain\Panel\AuditLogger;
 use App\Http\Controllers\App\Concerns\PanelContext;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
@@ -18,6 +21,8 @@ use Inertia\Response;
 final class SupervisionController
 {
     use PanelContext;
+
+    public function __construct(private readonly AuditLogger $audit) {}
 
     private const PER_PAGE = 50;
 
@@ -65,8 +70,11 @@ final class SupervisionController
             'verdict' => $r->verdict,
             'score' => $r->score,
             'summary' => $r->summary,
+            'errorTypes' => array_values(array_unique(array_map(fn (array $e) => SupervisionReview::ERROR_TYPES[$e['tipo']] ?? $e['tipo'], $r->verdict === 'ok' ? [] : ($r->error_types ?? [])))),
             'correction' => $r->correction,
             'correctionStatus' => $r->correction_status,
+            'originalReply' => $r->original_reply,
+            'editedBy' => $r->edited_by !== null ? str_replace('painel:', '', $r->edited_by) : null,
             'error' => $r->error,
             'executionId' => $r->execution_id,
             'testAgentId' => $r->test_agent_id,
@@ -80,9 +88,51 @@ final class SupervisionController
                 'kind' => $f->kind,
                 'text' => $f->text,
                 'active' => $f->active,
+                'editedBy' => $f->edited_by !== null ? str_replace('painel:', '', $f->edited_by) : null,
                 'agent' => self::agent($f->agent),
             ])->values(),
         ];
+    }
+
+    /** D-141: um admin corrige a avaliação de uma revisão (ex.: "grave" que não era grave). */
+    public function updateReview(Request $request, string $review): JsonResponse|RedirectResponse
+    {
+        $this->ensureAdmin($request);
+        $item = SupervisionReview::query()->where('status', SupervisionReview::OK)->findOrFail($review);
+        $data = $request->validate([
+            'verdict' => ['required', Rule::in(SupervisionReview::VERDICTS)],
+            'score' => ['required', 'integer', 'min:0', 'max:10'],
+            'summary' => ['required', 'string', 'max:2000'],
+        ]);
+        $before = $item->only(['verdict', 'score', 'summary']);
+        $item->forceFill([...$data, 'summary' => trim($data['summary']), 'edited_by' => AuditLogger::actor($this->user($request)), 'edited_at' => now()])->save();
+        $this->audit->log('edit_supervision_review', $item, $before, $item->only(['verdict', 'score', 'summary']));
+
+        return $request->wantsJson() ? response()->json(['review' => self::present($item->load(['supervisor', 'feedbacks.agent']))]) : back()->with('status', 'Revisão editada.');
+    }
+
+    /**
+     * D-141: um admin corrige um retorno (texto e tipo). Virar elogio tira do contexto do agente;
+     * virar bronca ou sugestão volta a valer.
+     */
+    public function updateFeedback(Request $request, string $feedback): JsonResponse|RedirectResponse
+    {
+        $this->ensureAdmin($request);
+        $item = AgentFeedback::query()->with('agent')->findOrFail($feedback);
+        $data = $request->validate([
+            'kind' => ['required', Rule::in(AgentFeedback::KINDS)],
+            'text' => ['required', 'string', 'max:2000'],
+        ]);
+        $before = $item->only(['kind', 'text', 'active']);
+        $guiding = in_array($data['kind'], AgentFeedback::GUIDING, true);
+        $active = $guiding && ($item->active || ! in_array($item->kind, AgentFeedback::GUIDING, true));
+        $item->forceFill(['kind' => $data['kind'], 'text' => trim($data['text']), 'active' => $active,
+            'edited_by' => AuditLogger::actor($this->user($request)), 'edited_at' => now()])->save();
+        $this->audit->log('edit_agent_feedback', $item->agent, $before, $item->only(['kind', 'text', 'active']));
+
+        return $request->wantsJson()
+            ? response()->json(['feedback' => ['id' => $item->id, 'kind' => $item->kind, 'text' => $item->text, 'active' => $item->active, 'editedBy' => str_replace('painel:', '', (string) $item->edited_by)]])
+            : back()->with('status', 'Retorno editado.');
     }
 
     /** @return array<string, mixed> */

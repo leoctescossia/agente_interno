@@ -486,8 +486,10 @@ components:
       required: [seq, type, text]
       properties:
         seq: { type: integer, minimum: 1 }
-        type: { type: string, enum: [text] }
+        type: { type: string, enum: [text, image], description: '`image`: imagem enviada pelo fluxo (ex.: exemplo de foto da fatura); baixe de `image_url` e envie como imagem. `text` vem vazio.' }
         text: { type: string }
+        image_url: { type: string, format: uri, description: 'Só em `type: image`. URL assinada, sem validade, para baixar a imagem.' }
+        mime: { type: string, description: 'Só em `type: image`: image/jpeg, image/png ou image/webp.' }
         delay_ms: { type: integer, minimum: 0, description: Atraso sugerido antes de enviar (simulação de digitação). }
 
     Action:

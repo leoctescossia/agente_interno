@@ -2,11 +2,13 @@ import { Link, usePage } from '@inertiajs/react';
 import { Activity, AlertTriangle, ArrowUp, BadgeCheck, FileText, Loader2, Paperclip, Plus, Square, Workflow, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { AgentAvatar, type AgentShape } from '@/components/AgentAvatar';
+import { type ConversationCost, ConversationCostTotal, MessageCost } from '@/components/CostNote';
 import { type Review, SupervisionReviewCard, VERDICT } from '@/components/SupervisionReview';
 import { Badge, Button, IconButton } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { dateTime } from '@/lib/format';
 import { postForm, sendJson } from '@/lib/http';
+import { attachmentProblem } from '@/lib/upload';
 
 interface FlowState {
     conversationKey: string;
@@ -15,10 +17,12 @@ interface FlowState {
         id: string;
         direction: 'in' | 'out';
         text: string;
+        image?: string | null;
         at: string;
         attachments: { id: string; kind: string; name: string | null; status: string; problem: string | null }[];
     }[];
     etapa: string | null;
+    costs?: ConversationCost | null;
     waiting: boolean;
     lastError: string | null;
     executionId: string | null;
@@ -37,6 +41,12 @@ const ATTACHMENT_STATUS: Record<string, string> = {
     failed: 'falhou',
 };
 
+/** A conversa guardada neste navegador; um valor inválido (de um envio que falhou) é ignorado. */
+function savedKey(storageKey: string): string | null {
+    const value = window.localStorage.getItem(storageKey);
+    return value && /^simulador:[a-z0-9]{12}$/.test(value) ? value : null;
+}
+
 /**
  * Conversa de teste pelo fluxo ativo: a mensagem segue o caminho de um cliente real (nó de mídia,
  * agentes publicados, supervisão) e cada resposta vira uma execução no histórico.
@@ -44,7 +54,7 @@ const ATTACHMENT_STATUS: Record<string, string> = {
 export function FlowTestChat({ agent, url }: { agent: { id: string; name: string; shape: AgentShape; color: string }; url: string }) {
     const { tenant } = usePage().props;
     const storageKey = `ane.teste.fluxo.${agent.id}`;
-    const [key, setKey] = useState<string | null>(() => (typeof window === 'undefined' ? null : window.localStorage.getItem(storageKey)));
+    const [key, setKey] = useState<string | null>(() => (typeof window === 'undefined' ? null : savedKey(storageKey)));
     const [state, setState] = useState<FlowState | null>(null);
     const [draft, setDraft] = useState('');
     const [file, setFile] = useState<File | null>(null);
@@ -92,17 +102,24 @@ export function FlowTestChat({ agent, url }: { agent: { id: string; name: string
         window.setTimeout(() => document.getElementById(`revisao-fluxo-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 50);
     };
     const hasSupervision = reviews.length > 0 || reviewPending;
-    useEffect(() => endRef.current?.scrollIntoView({ behavior: 'smooth' }), [state?.messages.length, waiting]);
+    useEffect(() => {
+        endRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }, [state?.messages.length, waiting]);
 
     const reset = () => {
         window.localStorage.removeItem(storageKey);
         setKey(null);
-        setState((s) => (s ? { ...s, messages: [], conversationId: null, executionId: null, lastError: null, waiting: false, etapa: null, reviews: [], reviewPending: false } : s));
+        setState((s) => (s ? { ...s, messages: [], costs: null, conversationId: null, executionId: null, lastError: null, waiting: false, etapa: null, reviews: [], reviewPending: false } : s));
     };
 
     const send = async () => {
         const text = draft.trim();
         if ((!text && !file) || waiting) return;
+        const problem = attachmentProblem(file);
+        if (problem) {
+            setError(problem);
+            return;
+        }
         const body = new FormData();
         if (key) body.append('chave', key);
         body.append('text', text);
@@ -156,6 +173,7 @@ export function FlowTestChat({ agent, url }: { agent: { id: string; name: string
                 {flow && !flow.includesAgent ? <Badge tone="warning">{agent.name} não está neste fluxo</Badge> : null}
                 {state?.etapa ? <Badge tone="accent">etapa {state.etapa}</Badge> : null}
                 <span className="ml-auto flex items-center gap-3">
+                    <ConversationCostTotal cost={state?.costs} />
                     {state?.executionId ? (
                         <Link href={`/painel/${tenant?.slug}/execucoes/${state.executionId}`} className="inline-flex items-center gap-1 text-accent hover:underline">
                             <Activity className="size-3.5" /> ver execução
@@ -195,6 +213,11 @@ export function FlowTestChat({ agent, url }: { agent: { id: string; name: string
                                         </span>
                                     </span>
                                 ))}
+                                {m.image ? (
+                                    <a href={m.image} target="_blank" rel="noreferrer" className="block max-w-[60%] overflow-hidden rounded-3xl border border-line">
+                                        <img src={m.image} alt="Imagem enviada pelo fluxo" className="max-h-80 w-full object-contain" />
+                                    </a>
+                                ) : null}
                                 {m.text ? (
                                     <div
                                         className={cn(
@@ -206,6 +229,7 @@ export function FlowTestChat({ agent, url }: { agent: { id: string; name: string
                                     </div>
                                 ) : null}
                                 <span className="px-2 text-[11px] text-faint">{dateTime(m.at)}</span>
+                                <MessageCost compact cost={state.costs?.byMessage[m.id]} />
                                 {reviews
                                     .filter((r) => r.messageId === m.id)
                                     .map((r) => {
@@ -278,13 +302,13 @@ export function FlowTestChat({ agent, url }: { agent: { id: string; name: string
                                 ref={fileRef}
                                 type="file"
                                 hidden
-                                accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif,application/pdf"
+                                accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif,application/pdf,audio/*,.ogg,.opus,.m4a"
                                 onChange={(e) => setFile(e.target.files?.[0] ?? null)}
                             />
                             <button
                                 type="button"
-                                aria-label="Anexar imagem ou PDF"
-                                title="Anexar imagem ou PDF"
+                                aria-label="Anexar imagem, PDF ou áudio"
+                                title="Anexar imagem, PDF ou áudio"
                                 onClick={() => fileRef.current?.click()}
                                 className="flex size-9 shrink-0 items-center justify-center rounded-full text-muted transition hover:bg-surface-2 hover:text-fg"
                             >

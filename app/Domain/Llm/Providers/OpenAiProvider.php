@@ -11,6 +11,7 @@ use App\Domain\Llm\LlmRequest;
 use App\Domain\Llm\LlmResponse;
 use App\Domain\Llm\ModelCapabilities;
 use App\Domain\Llm\PromptCacheKey;
+use App\Domain\Llm\TranscriptionResponse;
 use App\Domain\Tenancy\TenantContext;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
@@ -122,6 +123,33 @@ final class OpenAiProvider implements LlmProvider
         }
 
         return new EmbeddingResponse($vectors, (string) ($response->json('model') ?? $model), (int) $response->json('usage.prompt_tokens', 0));
+    }
+
+    public function transcribe(string $audio, string $filename, string $model): TranscriptionResponse
+    {
+        [$apiKey, $baseUrl] = self::credentials();
+
+        try {
+            $response = Http::withToken($apiKey)
+                ->baseUrl($baseUrl)
+                ->timeout((int) config('ane.llm.openai.timeout_s'))
+                ->connectTimeout((int) config('ane.llm.openai.connect_timeout_s'))
+                ->retry((int) config('ane.llm.openai.max_retries') + 1, 500, fn ($e) => $e instanceof ConnectionException
+                    || ($e instanceof RequestException && ($e->response->status() === 429 || $e->response->serverError())), throw: false)
+                ->acceptJson()
+                ->attach('file', $audio, $filename)
+                ->post('/audio/transcriptions', ['model' => $model, 'languages' => config('ane.media.audio.languages')]);
+        } catch (ConnectionException $e) {
+            throw new LlmException('Falha de conexão com o provedor: '.$e->getMessage());
+        }
+
+        if (! $response->successful()) {
+            $status = $response->status();
+            throw new LlmException("Provedor respondeu $status: ".($response->json('error.message') ?? ''), $status === 429 || $status >= 500, $status);
+        }
+        $seconds = $response->json('usage.seconds');
+
+        return new TranscriptionResponse(trim((string) $response->json('text')), $model, is_numeric($seconds) ? (float) $seconds : null);
     }
 
     /** @return array<string, mixed> */

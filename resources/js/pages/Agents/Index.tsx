@@ -5,12 +5,13 @@ import { AGENT_COLORS, AGENT_SHAPES, AgentAvatar, type AgentShape } from '@/comp
 import { Dialog } from '@/components/Dialog';
 import { Switch } from '@/components/Switch';
 import { FlowTestChat } from '@/components/FlowTestChat';
-import { type Review, SupervisionReviewCard, VERDICT } from '@/components/SupervisionReview';
+import { FeedbackEditForm, type Review, SupervisionReviewCard, VERDICT } from '@/components/SupervisionReview';
 import { Badge, Button, Field, IconButton, Input, Segmented, Select, Textarea } from '@/components/ui';
 import { AppLayout } from '@/layouts/AppLayout';
 import { cn } from '@/lib/cn';
 import { dateTime, ms, usd } from '@/lib/format';
 import { postForm, sendJson } from '@/lib/http';
+import { attachmentProblem } from '@/lib/upload';
 
 type AgentKind = 'atendimento' | 'supervisao';
 
@@ -44,9 +45,25 @@ interface Feedback {
     kind: 'bronca' | 'sugestao' | 'elogio';
     text: string;
     active: boolean;
+    editedBy: string | null;
     from: string;
     to: string;
     executionId: string | null;
+    createdAt: string;
+}
+
+interface PromptEdit {
+    id: string;
+    status: 'aplicado' | 'recusado' | 'desfeito';
+    reason: string | null;
+    before: string;
+    after: string;
+    from: string;
+    to: string;
+    version: number | null;
+    executionId: string | null;
+    revertedBy: string | null;
+    editedBy: string | null;
     createdAt: string;
 }
 
@@ -55,6 +72,9 @@ interface SupervisionSettings {
     supervisiona: string[];
     amostragem: number;
     corrigir_cliente: boolean;
+    ajustar_atendente: boolean;
+    ajustes_por_dia: number;
+    sugerir_modelo: boolean;
     permissoes: string[];
     relatorio: 'diario' | 'semanal' | 'desligado';
     repeticao: number;
@@ -101,6 +121,7 @@ interface AgentDetail {
     kind: AgentKind;
     supervision: SupervisionSettings | null;
     feedbacks: Feedback[];
+    promptEdits: PromptEdit[];
     name: string;
     role: string;
     shape: AgentShape;
@@ -514,8 +535,12 @@ function TestChat({ agent, url }: { agent: AgentDetail; url: string }) {
         window.setTimeout(() => document.getElementById(`revisao-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 50);
     };
     const hasSupervision = reviews.length > 0 || pending !== null;
+    const repliesCost = entries.reduce((sum, e) => sum + (e.costMicros ?? 0), 0);
+    const chatCost = repliesCost + reviews.reduce((sum, r) => sum + (r.costMicros ?? 0), 0);
 
-    useEffect(() => endRef.current?.scrollIntoView({ behavior: 'smooth' }), [entries, busy]);
+    useEffect(() => {
+        endRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }, [entries, busy]);
 
     const loadList = async () => {
         const { ok, data } = await sendJson<{ chats: TestChatRef[] }>('GET', `${url}/testes`);
@@ -554,6 +579,11 @@ function TestChat({ agent, url }: { agent: AgentDetail; url: string }) {
     const send = async () => {
         const text = draft.trim();
         if ((!text && !file) || busy) return;
+        const problem = attachmentProblem(file);
+        if (problem) {
+            window.alert(problem);
+            return;
+        }
         const body = new FormData();
         if (chatId) body.append('chat_id', chatId);
         body.append('text', text);
@@ -619,6 +649,11 @@ function TestChat({ agent, url }: { agent: AgentDetail; url: string }) {
                 <Button variant="ghost" size="sm" onClick={() => void open(null)} disabled={chatId === null && entries.length === 0}>
                     <Plus className="size-4" /> Nova
                 </Button>
+                {chatCost > 0 ? (
+                    <span className="text-xs whitespace-nowrap text-muted" title={`respostas ${usd(repliesCost)} · supervisão ${usd(chatCost - repliesCost)}`}>
+                        Custo da conversa: <b className="font-medium text-fg">{usd(chatCost)}</b>
+                    </span>
+                ) : null}
                 {chatId ? (
                     <IconButton label="Apagar conversa" onClick={() => void remove()} className="border-0">
                         <Trash2 className="size-4" />
@@ -945,7 +980,7 @@ function ConfigTab({ agent, url, models, tools: allTools, efforts, canEdit, agen
             tools: agent.tools,
             supervision:
                 agent.supervision ??
-                ({ nivel: 'supervisor', supervisiona: [], amostragem: 100, corrigir_cliente: true, permissoes: [], relatorio: 'diario', repeticao: 3 } as SupervisionSettings),
+                ({ nivel: 'supervisor', supervisiona: [], amostragem: 100, corrigir_cliente: true, ajustar_atendente: false, ajustes_por_dia: 2, sugerir_modelo: false, permissoes: [], relatorio: 'diario', repeticao: 3 } as SupervisionSettings),
         }),
         [agent],
     );
@@ -1132,6 +1167,46 @@ function ConfigTab({ agent, url, models, tools: allTools, efforts, canEdit, agen
                                             onChange={(v) => form.setData('supervision', { ...form.data.supervision, corrigir_cliente: v })}
                                         />
                                     </label>
+                                    <label className="flex items-center justify-between gap-3 rounded-2xl bg-surface-2 px-4 py-3 text-sm">
+                                        <span>
+                                            Pode ajustar o prompt dos atendentes
+                                            <span className="block text-xs text-muted">
+                                                Quando o mesmo erro se repete em outra conversa, troca o trecho do prompt e publica sozinho. Trechos entre [FIXO] e [/FIXO] ficam protegidos; você pode desfazer na aba Retornos.
+                                            </span>
+                                        </span>
+                                        <Switch
+                                            checked={form.data.supervision.ajustar_atendente}
+                                            label="Pode ajustar o prompt dos atendentes"
+                                            onChange={(v) => form.setData('supervision', { ...form.data.supervision, ajustar_atendente: v })}
+                                        />
+                                    </label>
+                                    <label className="flex items-center justify-between gap-3 rounded-2xl bg-surface-2 px-4 py-3 text-sm">
+                                        <span>
+                                            Pode sugerir outro modelo para os atendentes
+                                            <span className="block text-xs text-muted">
+                                                Nas reuniões que conduz, propõe a troca com o motivo e o efeito no custo. Só muda se você aprovar em Gestão.
+                                            </span>
+                                        </span>
+                                        <Switch
+                                            checked={form.data.supervision.sugerir_modelo}
+                                            label="Pode sugerir outro modelo para os atendentes"
+                                            onChange={(v) => form.setData('supervision', { ...form.data.supervision, sugerir_modelo: v })}
+                                        />
+                                    </label>
+                                    {form.data.supervision.ajustar_atendente ? (
+                                        <Field label="Ajustes por dia em cada atendente" hint="De 1 a 5.">
+                                            <Input
+                                                inputMode="numeric"
+                                                value={form.data.supervision.ajustes_por_dia}
+                                                onChange={(e) =>
+                                                    form.setData('supervision', {
+                                                        ...form.data.supervision,
+                                                        ajustes_por_dia: Math.min(5, Math.max(1, Number(e.target.value.replace(/\D/g, '')) || 1)),
+                                                    })
+                                                }
+                                            />
+                                        </Field>
+                                    ) : null}
                                 </div>
                             )}
                         </section>
@@ -1225,7 +1300,6 @@ function ConfigTab({ agent, url, models, tools: allTools, efforts, canEdit, agen
 }
 
 function FeedbackTab({ agent, url, canEdit }: { agent: AgentDetail; url: string; canEdit: boolean }) {
-    const { tenant } = usePage().props;
     const supervisor = agent.kind === 'supervisao';
     return (
         <div className="scroll-thin h-full overflow-y-auto">
@@ -1235,9 +1309,21 @@ function FeedbackTab({ agent, url, canEdit }: { agent: AgentDetail; url: string;
                         ? `Retornos que ${agent.name} deu e recebeu. Os recebidos da gerência (broncas e sugestões ativas) entram nas próximas revisões dele.`
                         : `O que a supervisão disse a ${agent.name}. Broncas e sugestões ativas (as ${8} mais recentes) entram no contexto dele em todo atendimento; arquive as que já foram absorvidas.`}
                 </p>
+                {agent.promptEdits.length > 0 ? <PromptEdits edits={agent.promptEdits} url={url} canEdit={canEdit} /> : null}
                 {agent.feedbacks.length === 0 ? <p className="py-10 text-center text-sm text-muted">Nenhum retorno ainda.</p> : null}
                 {agent.feedbacks.map((f) => (
-                    <article key={f.id} className={cn('rounded-2xl border border-line p-4', !f.active && 'opacity-60')}>
+                    <FeedbackCard key={f.id} feedback={f} url={url} canEdit={canEdit} />
+                ))}
+            </div>
+        </div>
+    );
+}
+
+function FeedbackCard({ feedback: f, url, canEdit }: { feedback: Feedback; url: string; canEdit: boolean }) {
+    const { tenant } = usePage().props;
+    const [editing, setEditing] = useState(false);
+    return (
+                    <article className={cn('rounded-2xl border border-line p-4', !f.active && !editing && 'opacity-60')}>
                         <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
                             <Badge tone={FEEDBACK_TONE[f.kind]}>{FEEDBACK_LABEL[f.kind]}</Badge>
                             <span>
@@ -1251,17 +1337,132 @@ function FeedbackTab({ agent, url, canEdit }: { agent: AgentDetail; url: string;
                                     ver atendimento
                                 </Link>
                             ) : null}
+                            {f.editedBy ? <span>· editado por {f.editedBy}</span> : null}
+                            {canEdit && !editing ? (
+                                <button type="button" className="hover:text-fg" onClick={() => setEditing(true)}>
+                                    editar
+                                </button>
+                            ) : null}
                             {canEdit && f.kind !== 'elogio' ? (
                                 <button type="button" className="hover:text-fg" onClick={() => router.post(`${url}/retornos/${f.id}/alternar`, {}, { preserveScroll: true })}>
                                     {f.active ? 'arquivar' : 'reativar'}
                                 </button>
                             ) : null}
                         </div>
-                        <p className="mt-2 text-sm whitespace-pre-wrap">{f.text}</p>
+                        {editing ? (
+                            <FeedbackEditForm
+                                id={f.id}
+                                kind={f.kind}
+                                text={f.text}
+                                onCancel={() => setEditing(false)}
+                                onSaved={() => {
+                                    setEditing(false);
+                                    router.reload();
+                                }}
+                            />
+                        ) : (
+                            <p className="mt-2 text-sm whitespace-pre-wrap">{f.text}</p>
+                        )}
                     </article>
-                ))}
+    );
+}
+
+const EDIT_LABEL: Record<PromptEdit['status'], string> = { aplicado: 'aplicado', recusado: 'recusado pelo sistema', desfeito: 'desfeito' };
+
+function PromptEdits({ edits, url, canEdit }: { edits: PromptEdit[]; url: string; canEdit: boolean }) {
+    const [showRefused, setShowRefused] = useState(false);
+    const refused = edits.filter((e) => e.status === 'recusado').length;
+    const visible = showRefused ? edits : edits.filter((e) => e.status !== 'recusado');
+    return (
+        <section className="space-y-3 pb-3">
+            <div className="flex items-center gap-2">
+                <h3 className="text-sm font-semibold">Ajustes da supervisão no prompt</h3>
+                <span className="flex-1" />
+                {refused > 0 ? (
+                    <button type="button" className="text-xs text-muted hover:text-fg" onClick={() => setShowRefused(!showRefused)}>
+                        {showRefused ? 'esconder recusados' : `ver ${refused} recusado${refused > 1 ? 's' : ''}`}
+                    </button>
+                ) : null}
             </div>
-        </div>
+            {visible.length === 0 ? <p className="text-xs text-muted">Nenhum ajuste aplicado.</p> : null}
+            {visible.map((e) => (
+                <PromptEditCard key={e.id} edit={e} url={url} canEdit={canEdit} />
+            ))}
+        </section>
+    );
+}
+
+function PromptEditCard({ edit: e, url, canEdit }: { edit: PromptEdit; url: string; canEdit: boolean }) {
+    const { tenant } = usePage().props;
+    const [editing, setEditing] = useState(false);
+    const form = useForm({ after: e.after });
+    const save = () =>
+        form.patch(`${url}/ajustes/${e.id}`, {
+            preserveScroll: true,
+            onSuccess: () => setEditing(false),
+        });
+    return (
+                <article className={cn('rounded-2xl border border-line p-4', e.status !== 'aplicado' && 'opacity-70')}>
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+                        <Badge tone={e.status === 'aplicado' ? 'success' : e.status === 'recusado' ? 'warning' : undefined}>{EDIT_LABEL[e.status]}</Badge>
+                        <span>
+                            {e.from} → {e.to}
+                            {e.version ? ` · versão ${e.version}` : ''}
+                        </span>
+                        <span>· {dateTime(e.createdAt)}</span>
+                        {e.revertedBy ? <span>· desfeito por {e.revertedBy}</span> : null}
+                        {e.editedBy ? <span>· editado por {e.editedBy}</span> : null}
+                        <span className="flex-1" />
+                        {e.executionId ? (
+                            <Link href={`/painel/${tenant!.slug}/execucoes/${e.executionId}`} className="text-accent hover:underline">
+                                ver atendimento
+                            </Link>
+                        ) : null}
+                        {canEdit && e.status === 'aplicado' && !editing ? (
+                            <button
+                                type="button"
+                                className="hover:text-fg"
+                                onClick={() => {
+                                    form.setData('after', e.after);
+                                    form.clearErrors();
+                                    setEditing(true);
+                                }}
+                            >
+                                editar
+                            </button>
+                        ) : null}
+                        {canEdit && e.status === 'aplicado' ? (
+                            <button
+                                type="button"
+                                className="hover:text-fg"
+                                onClick={() => confirm('Desfazer o ajuste e voltar ao prompt anterior?') && router.post(`${url}/ajustes/${e.id}/desfazer`, {}, { preserveScroll: true })}
+                            >
+                                desfazer
+                            </button>
+                        ) : null}
+                    </div>
+                    {e.reason ? <p className="mt-2 text-xs text-muted">{e.reason}</p> : null}
+                    <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                        <p className="rounded-xl bg-danger/10 p-2 text-xs whitespace-pre-wrap">{e.before}</p>
+                        {editing ? (
+                            <div className="space-y-2">
+                                <Textarea rows={6} className="text-xs" value={form.data.after} onChange={(ev) => form.setData('after', ev.target.value)} invalid={!!form.errors.after} />
+                                {form.errors.after ? <p className="text-xs text-danger">{form.errors.after}</p> : null}
+                                <p className="text-xs text-muted">Salvar troca este trecho no prompt e publica uma nova versão. "Desfazer" continua voltando ao texto de antes do ajuste.</p>
+                                <div className="flex gap-2">
+                                    <Button size="sm" onClick={save} disabled={form.processing || form.data.after.trim() === ''}>
+                                        Salvar e publicar
+                                    </Button>
+                                    <Button size="sm" variant="ghost" onClick={() => setEditing(false)} disabled={form.processing}>
+                                        Cancelar
+                                    </Button>
+                                </div>
+                            </div>
+                        ) : (
+                            <p className="rounded-xl bg-success/10 p-2 text-xs whitespace-pre-wrap">{e.after}</p>
+                        )}
+                    </div>
+                </article>
     );
 }
 

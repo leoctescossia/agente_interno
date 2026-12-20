@@ -63,7 +63,7 @@ it('valida campos de fatura e identidade, incluindo idade máxima quando o fluxo
     $f = fn (array $values) => array_map(fn ($x) => ['valor' => $x, 'confianca' => 0.9, 'legivel' => true], $values);
 
     $invoice = $v->validate('fatura_energia', $f(['titular_documento' => '529.982.247-25', 'mes_referencia' => '06/2026', 'vencimento' => '10/07/2026', 'valor_total' => '245,90']), $today, 3);
-    expect($invoice['titular_documento']['ok'])->toBeTrue()
+    expect($invoice)->not->toHaveKey('titular_documento')
         ->and($invoice['idade_fatura']['ok'])->toBeFalse()
         ->and($invoice['coerencia_vencimento']['ok'])->toBeTrue()
         ->and($invoice['valor_total']['ok'])->toBeTrue();
@@ -100,6 +100,16 @@ it('confirma campo multilinha/multicoluna quando cada trecho aparece no texto do
         ->and($out['endereco']['confianca'])->toBe(0.99)
         ->and($out['indicacao_debito']['confirmado_por_texto'])->toBeTrue()
         ->and($out['indicacao_debito']['confianca'])->toBe(0.99);
+});
+
+it('campo `resumo` (montado pelo modelo) não é conferido nem penalizado pelo texto do PDF', function () {
+    $fields = ['historico_consumo' => ['valor' => 'NOV26: 318 (33); OUT26: 342 (30)', 'confianca' => 0.93, 'legivel' => true]];
+    $defs = ['historico_consumo' => ['descricao' => '', 'tipo' => 'resumo']];
+
+    $out = (new DocumentValidator)->crossCheck($fields, $defs, "HISTÓRICO DE CONSUMO\nNOV/26 318 33\nOUT/26 342 30", 0.5);
+
+    expect($out['historico_consumo']['confianca'])->toBe(0.93)
+        ->and($out['historico_consumo'])->not->toHaveKey('divergente_do_texto');
 });
 
 it('remove metadados sem perda (JPEG EXIF/GPS e PNG tEXt)', function () {

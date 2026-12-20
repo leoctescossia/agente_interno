@@ -6,6 +6,7 @@ use App\Domain\Ai\Chat\ToolCall;
 use App\Domain\Ai\Runtime\Models\Execution;
 use App\Domain\Ai\Runtime\Models\ExecutionEvent;
 use App\Domain\Ai\Runtime\Models\ExecutionStep;
+use App\Domain\Ai\Workflows\FlowImages;
 use App\Domain\Ai\Workflows\Graph;
 use App\Domain\Ai\Workflows\GraphValidator;
 use App\Domain\Ai\Workflows\WorkflowService;
@@ -17,15 +18,20 @@ use App\Domain\Conversation\Turn\TurnOrchestrator;
 use App\Domain\Delivery\Models\Delivery;
 use App\Domain\Llm\LlmException;
 use App\Domain\Llm\Models\LlmCall;
+use App\Domain\Media\DocumentImpediments;
 use App\Domain\Media\MediaPipeline;
 use App\Domain\Memory\StateRepository;
+use App\Domain\Panel\Role;
+use App\Domain\Tenancy\TenantContext;
 use App\Events\ExecutionUpdated;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Validation\ValidationException;
 use Tests\Support\AgentFlow;
 use Tests\Support\FakeChatDriver;
 use Tests\Support\FakeLlmProvider as Fake;
 use Tests\Support\MediaScenario;
+use Tests\Support\Panel;
 use Tests\Support\SyntheticMedia as S;
 
 beforeEach(function () {
@@ -496,6 +502,114 @@ it('não publica grafo com problemas e marca prompts desatualizados quando a viz
     });
 });
 
+it('outra conta da família depois de uma inelegível: a fatura válida nova substitui os campos da anterior', function () {
+    $flow = ($this->flow)(function (array $graph) {
+        $graph['fields'][] = ['key' => 'baixa_renda', 'label' => 'Baixa renda', 'type' => 'texto'];
+        $graph['fields'][] = ['key' => 'titular_nome', 'label' => 'Titular', 'type' => 'texto', 'pii' => true];
+        $graph['nodes'][] = ['id' => 'midia', 'type' => 'midia', 'position' => ['x' => 0, 'y' => 0], 'data' => [
+            'documentos' => ['fatura_energia' => ['campos_obrigatorios' => ['titular_nome']]],
+        ]];
+        $graph['nodes'][0]['data']['retomar_responsavel'] = false;
+        foreach ($graph['edges'] as &$edge) {
+            if ($edge['id'] === 'e_start') {
+                $edge['target'] = 'midia';
+            }
+        }
+        $graph['edges'][] = ['id' => 'm', 'source' => 'midia', 'target' => 'a_recepcao', 'type' => 'fluxo'];
+
+        return $graph;
+    });
+    $media = new MediaScenario($this, $this->tenant, $this->key);
+    $send = function (array $fields, string $text, string $card) use ($media) {
+        $this->llm->push('midia.classificacao', Fake::classification('fatura_energia', 0.95));
+        $this->llm->push('midia.extracao', Fake::extraction($fields));
+        [$message, $attachment] = $media->upload(S::jpeg(S::card(['CONTA DE LUZ', $card])), text: $text);
+        $media->analyze($attachment);
+        $this->travel(5)->seconds();
+        ($this->as)(fn () => app(TurnOrchestrator::class)->run($message['turn_id']));
+    };
+
+    // 1ª conta: baixa renda → a guarda encerra com a mensagem padrão (que oferece outra conta da família).
+    $flow->driver->push(AgentFlow::out(['mensagens' => ['Vamos seguir!']]));
+    $send(['titular_nome' => ['LEO DA SILVA', 0.95], 'baixa_renda' => ['Desconto Social', 0.93]], 'segue minha conta', 'LEO');
+    expect(($this->replies)(0))->toBe([[DocumentImpediments::message(['baixa_renda'], null, 'LEO DA SILVA')]]);
+
+    // 2ª conta, de outra pessoa, sem baixa renda: segue o atendimento normalmente.
+    $flow->driver->push(AgentFlow::out(['mensagens' => ['Recebi a conta da Ana, vamos seguir!']]));
+    $send(['titular_nome' => ['ANA DA SILVA', 0.95], 'baixa_renda' => [null, 0.0]], 'essa é a da minha mãe', 'ANA');
+
+    $state = ($this->state)();
+    expect($state->field('baixa_renda'))->toBeNull()
+        ->and($state->field('titular_nome')->valor)->toBe('ANA DA SILVA')
+        ->and(($this->replies)())->toBe([
+            [DocumentImpediments::message(['baixa_renda'], null, 'LEO DA SILVA')],
+            ['Recebi a conta da Ana, vamos seguir!'],
+        ]);
+});
+
+it('conta nova com o nome não lido: apaga o titular da anterior e manda perguntar, sem pedir outro arquivo (D-159)', function () {
+    $flow = ($this->flow)(function (array $graph) {
+        $graph['fields'][] = ['key' => 'endereco', 'label' => 'Endereço', 'type' => 'texto', 'pii' => true];
+        $graph['fields'][] = ['key' => 'valor_total', 'label' => 'Valor', 'type' => 'numero'];
+        $graph['fields'][] = ['key' => 'titular_nome', 'label' => 'Titular', 'type' => 'texto', 'pii' => true];
+        $graph['nodes'][] = ['id' => 'midia', 'type' => 'midia', 'position' => ['x' => 0, 'y' => 0], 'data' => [
+            'documentos' => ['fatura_energia' => ['campos_obrigatorios' => ['titular_nome', 'endereco', 'valor_total']]],
+        ]];
+        $graph['nodes'][0]['data']['retomar_responsavel'] = false;
+        foreach ($graph['edges'] as &$edge) {
+            if ($edge['id'] === 'e_start') {
+                $edge['target'] = 'midia';
+            }
+        }
+        $graph['edges'][] = ['id' => 'm', 'source' => 'midia', 'target' => 'a_recepcao', 'type' => 'fluxo'];
+
+        return $graph;
+    });
+    $media = new MediaScenario($this, $this->tenant, $this->key);
+    $send = function (array $fields, string $text, string $card) use ($media) {
+        $this->llm->push('midia.classificacao', Fake::classification('fatura_energia', 0.95));
+        $this->llm->push('midia.extracao', Fake::extraction($fields));
+        [$message, $attachment] = $media->upload(S::jpeg(S::card(['CONTA DE LUZ', $card])), text: $text);
+        $media->analyze($attachment);
+        $this->travel(5)->seconds();
+        ($this->as)(fn () => app(TurnOrchestrator::class)->run($message['turn_id']));
+    };
+
+    $flow->driver->push(AgentFlow::out(['mensagens' => ['Recebi a conta!']]));
+    $send(['titular_nome' => ['LEO DA SILVA', 0.95], 'endereco' => ['RUA A, 1', 0.95], 'valor_total' => ['300,00', 0.99]], 'segue minha conta', 'LEO');
+    expect(($this->state)()->field('titular_nome')->valor)->toBe('LEO DA SILVA');
+
+    $second = ['titular_nome' => ['NOME PALPITE', 0.4], 'endereco' => ['RUA B, 2', 0.5], 'valor_total' => ['213,58', 0.99]];
+    $this->llm->push('midia.extracao', Fake::extraction($second));
+    $this->llm->push('midia.extracao', Fake::extraction($second));
+    $flow->driver->push(AgentFlow::out(['mensagens' => ['Só não consegui ler o nome do titular. Qual é?']]));
+    $this->llm->push('midia.classificacao', Fake::classification('fatura_energia', 0.95));
+    [$message, $attachment] = $media->upload(S::jpeg(S::card(['CONTA DE LUZ', 'OUTRA'])), text: 'essa é outra');
+    $media->analyze($attachment);
+    $this->travel(5)->seconds();
+    ($this->as)(fn () => app(TurnOrchestrator::class)->run($message['turn_id']));
+
+    $state = ($this->state)();
+    expect($state->field('titular_nome'))->toBeNull()->and($state->field('endereco'))->toBeNull()
+        ->and($state->field('valor_total')->valor)->toBe(213.58);
+    $input = $flow->driver->requests[1]['request']->messages[0]->text;
+    expect($input)->toContain('"situacao":"leitura_parcial"')
+        ->toContain('"perguntar_ao_cliente":[{"campo":"titular_nome"},{"campo":"endereco","leitura_incerta":"RUA B, 2"}]')
+        ->toContain('não peça outro arquivo')->not->toContain('NOME PALPITE');
+
+    // Cliente respondeu só o nome: o endereço continua cobrado no turno seguinte; com os dois, some.
+    $flow->driver->push(AgentFlow::out(['mensagens' => ['E o endereço?'], 'dados' => [AgentFlow::field('titular_nome', 'Ana Lima')]]));
+    ($this->say)('Ana Lima');
+    $flow->driver->push(AgentFlow::out(['mensagens' => ['Anotado!'], 'dados' => [AgentFlow::field('endereco', 'Rua B, 2')]]));
+    ($this->say)('rua B, 2');
+    $flow->driver->push(AgentFlow::out(['mensagens' => ['Certo!']]));
+    ($this->say)('ok');
+    $asked = fn (int $i) => $flow->driver->requests[$i]['request']->messages[0]->text;
+    expect($asked(2))->toContain('Falta da fatura já aceita: Titular (`titular_nome`), Endereço (`endereco`)')
+        ->and($asked(3))->toContain('Falta da fatura já aceita: Endereço (`endereco`).')
+        ->and($asked(4))->not->toContain('Falta da fatura já aceita');
+});
+
 it('impedimento de baixa renda lido da fatura prevalece sobre a negativa do cliente e encerra sem oferta', function () {
     $flow = ($this->flow)(function (array $graph) {
         $graph['fields'][] = ['key' => 'baixa_renda', 'label' => 'Baixa renda', 'type' => 'texto'];
@@ -537,7 +651,7 @@ it('impedimento de baixa renda lido da fatura prevalece sobre a negativa do clie
     expect($state->field('baixa_renda')->valor)->toBe('Desconto Social')
         ->and($state->field('baixa_renda')->fonte->value)->toBe('documento')
         ->and(($this->as)(fn () => Conversation::query()->sole()->status))->toBe(ConversationStatus::Encerrada)
-        ->and(($this->replies)(0))->toBe([[App\Domain\Media\DocumentImpediments::message(['baixa_renda'], 'LEO DA SILVA')]])
+        ->and(($this->replies)(0))->toBe([[DocumentImpediments::message(['baixa_renda'], null, 'LEO DA SILVA')]])
         ->and($flow->driver->requests)->toHaveCount(1); // não houve passagem de vez nem nova oferta
 
     ($this->as)(function () {
@@ -549,4 +663,228 @@ it('impedimento de baixa renda lido da fatura prevalece sobre a negativa do clie
             ->and(ExecutionEvent::query()->where('execution_id', $execution->id)->where('type', 'impedimento.documental')->sole()->payload)
             ->toMatchArray(['motivos' => ['baixa_renda'], 'acao_original' => 'transferir', 'transferir_para' => 'especialista']);
     });
+});
+
+it('impedimento é avisado uma vez: no turno seguinte o agente responde, sem passar a vez nem apagar o impedimento (D-147)', function () {
+    $flow = ($this->flow)(function (array $graph) {
+        $graph['fields'][] = ['key' => 'baixa_renda', 'label' => 'Baixa renda', 'type' => 'texto'];
+        $graph['fields'][] = ['key' => 'titular_nome', 'label' => 'Titular', 'type' => 'texto', 'pii' => true];
+        $graph['nodes'][] = ['id' => 'midia', 'type' => 'midia', 'position' => ['x' => 0, 'y' => 0], 'data' => [
+            'mapa' => ['baixa_renda' => 'baixa_renda', 'titular_nome' => 'titular_nome'],
+            'documentos' => ['fatura_energia' => ['campos_obrigatorios' => ['titular_nome']]],
+        ]];
+        $graph['nodes'][0]['data']['retomar_responsavel'] = false;
+        foreach ($graph['edges'] as &$edge) {
+            if ($edge['id'] === 'e_start') {
+                $edge['target'] = 'midia';
+            }
+        }
+        $graph['edges'][] = ['id' => 'm', 'source' => 'midia', 'target' => 'a_recepcao', 'type' => 'fluxo'];
+
+        return $graph;
+    });
+    $flow->driver->push(AgentFlow::out(['mensagens' => ['Vamos seguir!']]));
+    $this->llm->push('midia.classificacao', Fake::classification('fatura_energia', 0.95));
+    $this->llm->push('midia.extracao', Fake::extraction(['titular_nome' => ['LEO DA SILVA', 0.95], 'baixa_renda' => ['Desconto Social', 0.93]]));
+    $media = new MediaScenario($this, $this->tenant, $this->key);
+    [$message, $attachment] = $media->upload(S::jpeg(S::card(['CONTA DE LUZ'])), text: 'segue a conta');
+    $media->analyze($attachment);
+    $this->travel(5)->seconds();
+    ($this->as)(fn () => app(TurnOrchestrator::class)->run($message['turn_id']));
+
+    // O modelo tenta passar a vez e "corrigir" o impedimento; a guarda impede, mas não repete o aviso.
+    $flow->driver->push(AgentFlow::out([
+        'acao' => 'transferir', 'transferir_para' => 'especialista',
+        'mensagens' => ['Entendo, Leo. Se tiver a conta de alguém da família, posso analisar!'],
+        'dados' => [AgentFlow::field('baixa_renda', 'não tem')],
+    ]));
+    ($this->say)('ok, tudo certo');
+
+    $warning = DocumentImpediments::message(['baixa_renda'], null, 'LEO DA SILVA');
+    expect(($this->replies)())->toBe([[$warning], ['Entendo, Leo. Se tiver a conta de alguém da família, posso analisar!']])
+        ->and(($this->state)()->field('baixa_renda')->valor)->toBe('Desconto Social')
+        ->and($flow->driver->requests)->toHaveCount(2)
+        ->and($flow->driver->requests[1]['request']->messages[0]->text)
+        ->toContain('Conta recusada: a fatura recebida tem Tarifa Social (Baixa Renda) ativa');
+    ($this->as)(function () {
+        $execution = Execution::query()->orderByDesc('started_at')->first();
+        expect($execution->transfers)->toBe(0)
+            ->and(ExecutionEvent::query()->where('execution_id', $execution->id)->where('type', 'impedimento.ja_avisado')->exists())->toBeTrue()
+            ->and(ExecutionEvent::query()->where('execution_id', $execution->id)->where('type', 'impedimento.documental')->exists())->toBeFalse();
+    });
+});
+
+it('fatura com impedimento: a mensagem padrão sai mesmo com o agente sem texto ou fora do formato (D-153)', function (array $outputs, bool $agentFailed) {
+    $flow = ($this->flow)(function (array $graph) {
+        $graph['fields'][] = ['key' => 'baixa_renda', 'label' => 'Baixa renda', 'type' => 'texto'];
+        $graph['fields'][] = ['key' => 'titular_nome', 'label' => 'Titular', 'type' => 'texto', 'pii' => true];
+        $graph['nodes'][] = ['id' => 'midia', 'type' => 'midia', 'position' => ['x' => 0, 'y' => 0], 'data' => [
+            'mapa' => ['baixa_renda' => 'baixa_renda', 'titular_nome' => 'titular_nome'],
+            'documentos' => ['fatura_energia' => ['campos_obrigatorios' => ['titular_nome']]],
+        ]];
+        $graph['nodes'][0]['data']['retomar_responsavel'] = false;
+        foreach ($graph['edges'] as &$edge) {
+            if ($edge['id'] === 'e_start') {
+                $edge['target'] = 'midia';
+            }
+        }
+        $graph['edges'][] = ['id' => 'm', 'source' => 'midia', 'target' => 'a_recepcao', 'type' => 'fluxo'];
+
+        return $graph;
+    });
+    foreach ($outputs as $output) {
+        $flow->driver->push(AgentFlow::out($output));
+    }
+    $this->llm->push('midia.classificacao', Fake::classification('fatura_energia', 0.95));
+    $this->llm->push('midia.extracao', Fake::extraction(['titular_nome' => ['LEO DA SILVA', 0.95], 'baixa_renda' => ['Desconto Social', 0.93]]));
+    $media = new MediaScenario($this, $this->tenant, $this->key);
+    [$message, $attachment] = $media->upload(S::jpeg(S::card(['CONTA DE LUZ'])));
+    $media->analyze($attachment);
+    $this->travel(5)->seconds();
+    ($this->as)(fn () => app(TurnOrchestrator::class)->run($message['turn_id']));
+
+    expect(($this->replies)())->toBe([[DocumentImpediments::message(['baixa_renda'], null, 'LEO DA SILVA')]])
+        ->and($flow->driver->requests)->toHaveCount(count($outputs))
+        ->and($flow->driver->requests[0]['request']->messages[0]->text)->toContain('O cliente ainda NÃO foi avisado')->not->toContain('JÁ foi avisado');
+    ($this->as)(fn () => expect(ExecutionEvent::query()->where('type', 'impedimento.sem_agente')->exists())->toBe($agentFailed));
+})->with([
+    'mensagens vazia' => [[['mensagens' => []]], false],
+    'formato errado até o fim' => [[['etapa' => 'inexistente'], ['etapa' => 'inexistente']], true],
+]);
+
+it('e-mail na mensagem do cliente é gravado mesmo quando o agente esquece (D-147)', function () {
+    $flow = ($this->flow)(function (array $graph) {
+        $graph['fields'][] = ['key' => 'email', 'label' => 'E-mail', 'type' => 'email'];
+
+        return $graph;
+    });
+    $flow->driver->push(AgentFlow::out(['mensagens' => ['Recebi seu e-mail!']]));
+    ($this->say)('meu email é Leo.Teste@Exemplo.com.');
+    $flow->driver->push(AgentFlow::out(['mensagens' => ['Anotado.'], 'dados' => [AgentFlow::field('email', 'outro@exemplo.com')]]));
+    ($this->say)('ou manda pra leo2@exemplo.com');
+    $afterAgent = ($this->state)()->field('email')->valor;
+    $flow->driver->push(AgentFlow::out(['mensagens' => ['Qual dos dois?']]));
+    ($this->say)('a@exemplo.com ou b@exemplo.com');
+
+    expect($afterAgent)->toBe('outro@exemplo.com') // o que o agente informou prevalece
+        ->and(($this->state)()->field('email')->valor)->toBe('outro@exemplo.com'); // dois e-mails: ambíguo, não grava
+    ($this->as)(fn () => expect(ExecutionEvent::query()->where('type', 'dados.capturado_da_mensagem')->count())->toBe(1));
+});
+
+it('fechamento fixo: frente e verso em arquivos separados somam "ambos", nome do documento confere com o titular e a mensagem do fluxo substitui a do agente', function () {
+    $flow = ($this->flow)(function (array $graph) {
+        $graph['fields'][] = ['key' => 'titular_nome', 'label' => 'Titular', 'type' => 'texto'];
+        $graph['fields'][] = ['key' => 'documento_nome', 'label' => 'Nome no documento', 'type' => 'texto'];
+        $graph['fields'][] = ['key' => 'documento_lado', 'label' => 'Lado', 'type' => 'texto'];
+        $graph['nodes'][0]['data']['retomar_responsavel'] = false;
+        $graph['nodes'][] = ['id' => 'midia', 'type' => 'midia', 'position' => ['x' => 0, 'y' => 0], 'data' => ['mapa' => ['nome' => 'documento_nome', 'lado' => 'documento_lado']]];
+        $graph['nodes'][] = ['id' => 'lado', 'type' => 'condicao', 'position' => ['x' => 0, 'y' => 0], 'data' => ['regras' => [
+            ['id' => 'completo', 'campo' => 'dados.documento_lado', 'operador' => 'igual', 'valor' => 'ambos'],
+        ]]];
+        $graph['nodes'][] = ['id' => 'nome', 'type' => 'condicao', 'position' => ['x' => 0, 'y' => 0], 'data' => ['regras' => [
+            ['id' => 'confere', 'campo' => 'dados.documento_nome', 'operador' => 'parecido', 'valor' => '{{dados.titular_nome}}'],
+        ]]];
+        $graph['nodes'][] = ['id' => 'fecha', 'type' => 'transformar', 'position' => ['x' => 0, 'y' => 0], 'data' => ['substituir_mensagens' => true, 'atribuicoes' => [
+            ['campo' => 'mensagem', 'valor' => '{{dados.nome_cliente}}, recebi seu documento! ✅'],
+            ['campo' => 'mensagem', 'valor' => 'Perfeito, {{dados.nome_cliente}}! Cadastro concluído.'],
+            ['campo' => 'etapa', 'valor' => 'proposta'],
+        ]]];
+        $graph['edges'] = array_values(array_filter($graph['edges'], fn ($e) => ! in_array($e['id'], ['e_start', 'e_recepcao_out'], true)));
+        array_push($graph['edges'],
+            ['id' => 'g', 'source' => 'gatilho', 'target' => 'midia', 'type' => 'fluxo'],
+            ['id' => 'm', 'source' => 'midia', 'target' => 'a_recepcao', 'type' => 'fluxo'],
+            ['id' => 'a', 'source' => 'a_recepcao', 'target' => 'lado', 'type' => 'fluxo'],
+            ['id' => 'l1', 'source' => 'lado', 'sourceHandle' => 'completo', 'target' => 'nome', 'type' => 'fluxo'],
+            ['id' => 'l2', 'source' => 'lado', 'sourceHandle' => 'senao', 'target' => 'resposta', 'type' => 'fluxo'],
+            ['id' => 'n1', 'source' => 'nome', 'sourceHandle' => 'confere', 'target' => 'fecha', 'type' => 'fluxo'],
+            ['id' => 'n2', 'source' => 'nome', 'sourceHandle' => 'senao', 'target' => 'resposta', 'type' => 'fluxo'],
+            ['id' => 'f', 'source' => 'fecha', 'target' => 'resposta', 'type' => 'fluxo'],
+        );
+
+        return $graph;
+    });
+    $media = new MediaScenario($this, $this->tenant, $this->key);
+    $send = function (string $side, string $reply, array $dados = []) use ($flow, $media) {
+        $flow->driver->push(AgentFlow::out(['mensagens' => [$reply], 'dados' => $dados]));
+        $this->llm->push('midia.classificacao', Fake::classification('documento_identidade', 0.96, 'cnh', $side));
+        $this->llm->push('midia.extracao', Fake::extraction(['nome' => ['WILLIAM DE SOUZA LOPES', 0.95], 'lado' => [$side, 0.95]]));
+        [$message, $attachment] = $media->upload(S::jpeg(S::card(["CNH $side"])), text: "documento ($side)");
+        $media->analyze($attachment);
+        $this->travel(5)->seconds();
+        ($this->as)(fn () => app(TurnOrchestrator::class)->run($message['turn_id']));
+    };
+
+    $send('frente', 'Recebi a frente. Pode mandar o verso?', [AgentFlow::field('nome_cliente', 'Leonardo'), AgentFlow::field('titular_nome', 'WILLIAM LOPES')]);
+    $send('verso', 'Estou finalizando seu cadastro!');
+
+    expect(($this->replies)())->toBe([['Recebi a frente. Pode mandar o verso?'], ['Leonardo, recebi seu documento! ✅', 'Perfeito, Leonardo! Cadastro concluído.']])
+        ->and(($this->state)()->field('documento_lado')->valor)->toBe('ambos')
+        ->and(($this->state)()->etapa())->toBe('proposta');
+});
+
+it('imagem do fluxo: o admin sobe a imagem, o Transformar a envia depois da resposta do agente e o integrador recebe type image com URL assinada', function () {
+    $this->withoutVite();
+    config(['ane.panel.require_mfa' => false]);
+    app(TenantContext::class)->set($this->tenant);
+    $this->actingAs(Panel::user(Role::Admin, [], $this->tenant));
+    $path = tempnam(sys_get_temp_dir(), 'img');
+    file_put_contents($path, S::jpeg(S::card(['EXEMPLO DE FATURA'])));
+    $file = new UploadedFile($path, 'exemplo.jpg', 'image/jpeg', null, true);
+    $base = '/painel/'.$this->tenant->slug;
+    $this->post("$base/fluxos/imagens", ['imagem' => UploadedFile::fake()->create('x.pdf', 10, 'application/pdf')], ['Accept' => 'application/json'])->assertStatus(422);
+    $key = $this->post("$base/fluxos/imagens", ['imagem' => $file], ['Accept' => 'application/json'])->assertOk()->json('key');
+    expect(FlowImages::validKey($key))->toBeTrue();
+
+    $flow = ($this->flow)(function (array $graph) use ($key) {
+        $graph['nodes'][] = ['id' => 'pede', 'type' => 'condicao', 'position' => ['x' => 0, 'y' => 0], 'data' => ['regras' => [
+            ['id' => 'fatura', 'campo' => 'etapa', 'operador' => 'igual', 'valor' => 'proposta'],
+        ]]];
+        $graph['nodes'][] = ['id' => 'exemplo', 'type' => 'transformar', 'position' => ['x' => 0, 'y' => 0], 'data' => ['atribuicoes' => [
+            ['campo' => 'imagem', 'valor' => $key],
+            ['campo' => 'mensagem', 'valor' => '⬆️ Enviei uma imagem de exemplo.'],
+        ]]];
+        $graph['edges'] = array_values(array_filter($graph['edges'], fn ($e) => $e['id'] !== 'e_recepcao_out'));
+        array_push($graph['edges'],
+            ['id' => 'a', 'source' => 'a_recepcao', 'target' => 'pede', 'type' => 'fluxo'],
+            ['id' => 'p1', 'source' => 'pede', 'sourceHandle' => 'fatura', 'target' => 'exemplo', 'type' => 'fluxo'],
+            ['id' => 'p2', 'source' => 'pede', 'sourceHandle' => 'senao', 'target' => 'resposta', 'type' => 'fluxo'],
+            ['id' => 'x', 'source' => 'exemplo', 'target' => 'resposta', 'type' => 'fluxo'],
+        );
+
+        return $graph;
+    });
+    // Três mensagens do agente + imagem + texto: o limite (3) junta só textos; a imagem fica separada.
+    $flow->driver->push(AgentFlow::out(['etapa' => 'proposta', 'mensagens' => ['Um', 'Dois', 'Pode me enviar a fatura?']]));
+    ($this->say)('quero');
+
+    $messages = ($this->as)(fn () => Delivery::query()->where('event', 'response.ready')->sole()->payload['messages']);
+    expect(array_column($messages, 'type'))->toBe(['text', 'text', 'text', 'image'])
+        ->and($messages[2]['text'])->toBe("Pode me enviar a fatura?\n\n⬆️ Enviei uma imagem de exemplo.")
+        ->and($messages[3]['mime'])->toBe('image/jpeg');
+    // O integrador baixa sem sessão; sem assinatura, não.
+    auth()->logout();
+    $url = $messages[3]['image_url'];
+    expect($this->get($url)->assertOk()->headers->get('Content-Type'))->toBe('image/jpeg')
+        ->and($this->get(explode('?', $url)[0])->status())->toBe(403);
+    // No histórico do agente, a imagem vira descrição.
+    $flow->driver->push(AgentFlow::out());
+    ($this->say)('ok');
+    expect($flow->driver->requests[1]['request']->messages[0]->text)->toContain('[imagem de exemplo enviada pelo fluxo]')->not->toContain('[[imagem:');
+});
+
+it('cliente que volta depois de semanas: o agente recebe a data da última conversa, a pausa marcada no histórico e a etapa salva', function () {
+    $flow = ($this->flow)();
+    $flow->driver->push(AgentFlow::out(['etapa' => 'proposta', 'mensagens' => ['Pode me mandar a fatura?']]));
+    ($this->say)('quero o desconto');
+    $this->travel(40)->days();
+    $flow->driver->push(AgentFlow::out(['etapa' => 'proposta']));
+    ($this->say)('oi, voltei');
+
+    $first = $flow->driver->requests[0]['request']->messages[0]->text;
+    $context = $flow->driver->requests[1]['request']->messages[0]->text;
+    expect($first)->not->toContain('O cliente está voltando')
+        ->and($context)->toContain('(há 40 dias). O cliente está voltando')
+        ->toContain('- Etapa atual do cliente: Proposta')
+        ->toContain("Você (atendimento): Pode me mandar a fatura?\n")
+        ->not->toContain('(… 40 dias depois');
 });

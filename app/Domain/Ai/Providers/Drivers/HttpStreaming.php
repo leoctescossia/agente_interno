@@ -14,16 +14,20 @@ use Illuminate\Support\Facades\Http;
  */
 trait HttpStreaming
 {
-    /** @param array<string, string> $headers */
-    protected function client(?string $apiKey, string $baseUrl, array $headers = [], bool $stream = false): PendingRequest
+    /**
+     * @param  array<string, string>  $headers
+     * @param  int|null  $timeoutS  limite total desta chamada (ex.: revisão antes do envio); null = padrão
+     */
+    protected function client(?string $apiKey, string $baseUrl, array $headers = [], bool $stream = false, ?int $timeoutS = null): PendingRequest
     {
+        $total = $timeoutS !== null ? max(1, $timeoutS) : (int) config('ane.ai.timeout_s', 300);
         $request = Http::baseUrl($baseUrl)
             ->acceptJson()
             ->withHeaders($headers)
-            ->connectTimeout((int) config('ane.ai.connect_timeout_s', 10))
-            ->timeout((int) config('ane.ai.timeout_s', 300));
+            ->connectTimeout(min($total, (int) config('ane.ai.connect_timeout_s', 10)))
+            ->timeout($total);
         if ($stream) {
-            $request = $request->withOptions(['stream' => true, 'read_timeout' => (int) config('ane.ai.read_timeout_s', 120)]);
+            $request = $request->withOptions(['stream' => true, 'read_timeout' => min($total, (int) config('ane.ai.read_timeout_s', 120))]);
         }
 
         return $apiKey !== null && $apiKey !== '' ? $request->withToken($apiKey) : $request;

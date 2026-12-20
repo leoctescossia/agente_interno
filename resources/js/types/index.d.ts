@@ -18,6 +18,18 @@ export interface TenantRef {
     name: string;
 }
 
+export interface AgentAlert {
+    id: string;
+    agent: string;
+    name: string;
+    text: string;
+    at: string;
+    /** Análise da causa (D-152); null = aviso antigo, sem análise. */
+    analysis: 'analisando' | 'pronta' | 'falhou' | null;
+    /** Correções esperando aprovação. */
+    pending: number;
+}
+
 export interface SharedProps {
     appName: string;
     auth: { user: AuthUser | null };
@@ -27,6 +39,7 @@ export interface SharedProps {
     errors: Record<string, string>;
     realtime: RealtimeConfig | null;
     pendingProposals: number;
+    agentAlerts: AgentAlert[];
     [key: string]: unknown;
 }
 

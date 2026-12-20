@@ -37,6 +37,9 @@ final class MediaProblem extends RuntimeException
 
     public const BAIXA_CONFIANCA = 'baixa_confianca';
 
+    /** Fatura boa em que faltou ler só o que o cliente sabe dizer: pergunta-se, sem pedir outro arquivo (D-159). */
+    public const LEITURA_PARCIAL = 'leitura_parcial';
+
     /** Problemas que impedem usar o arquivo (o fluxo deve pedir outro). */
     public const BLOCKING = [self::ILEGIVEL, self::CORTADO, self::DESFOCADO, self::REFLEXO, self::ESCURO, self::INCOMPLETO,
         self::CORROMPIDO, self::SENHA, self::FORMATO, self::GRANDE, self::BAIXA_CONFIANCA];
@@ -56,6 +59,7 @@ final class MediaProblem extends RuntimeException
         self::FORMATO => 'esse formato de arquivo não é aceito',
         self::GRANDE => 'o arquivo é grande demais',
         self::DUPLICADO => 'esse arquivo já tinha sido enviado',
+        self::LEITURA_PARCIAL => 'não consegui ler um dos dados da conta',
         self::BAIXA_CONFIANCA => 'algumas informações não ficaram nítidas',
     ];
 

@@ -4,11 +4,17 @@ namespace App\Domain\Media;
 
 use App\Domain\Ai\Workflows\WorkflowRepository;
 use App\Domain\Conversation\Models\Conversation;
+use App\Domain\Conversation\Models\Message;
 use App\Domain\Conversation\Models\MessageAttachment;
 use App\Domain\Llm\LlmCallContext;
+use App\Domain\Llm\LlmException;
+use App\Domain\Llm\LlmGateway;
 use App\Domain\Llm\Models\LlmCall;
+use App\Domain\Media\Audio\AudioTypeDetector;
+use App\Domain\Media\Audio\VoiceMessage;
 use App\Domain\Media\Consensus\MediaConsensus;
 use App\Domain\Media\Fetch\AttachmentFetcher;
+use App\Domain\Media\Fetch\FetchFailed;
 use App\Domain\Media\Image\HeicConverter;
 use App\Domain\Media\Image\ImageToolkit;
 use App\Domain\Media\Image\MetadataStripper;
@@ -23,6 +29,7 @@ use App\Domain\Media\Vision\VisionClassifier;
 use App\Domain\Media\Vision\VisionExtractor;
 use App\Domain\Support\Parameters\ParameterSnapshot;
 use App\Domain\Tenancy\TenantContext;
+use App\Domain\Webhooks\Models\TeamWebhook;
 use Illuminate\Support\Facades\Storage;
 use Throwable;
 
@@ -37,6 +44,11 @@ use Throwable;
 final class MediaPipeline
 {
     private const FINAL = ['analyzed', 'rejected', 'purged', 'failed'];
+
+    private const AUDIO = 'audio';
+
+    /** Dados da fatura que qualquer cliente sabe dizer; os técnicos nunca são perguntados. */
+    private const ASKABLE = ['titular_nome', 'endereco'];
 
     private const DOCUMENT_TYPES = ['fatura_energia', 'documento_identidade'];
 
@@ -57,6 +69,8 @@ final class MediaPipeline
         private readonly DocumentValidator $validator,
         private readonly ProblemConsolidator $problems,
         private readonly WorkflowRepository $workflows,
+        private readonly AudioTypeDetector $audio,
+        private readonly LlmGateway $llm,
     ) {}
 
     public function process(MessageAttachment $attachment): void
@@ -66,10 +80,17 @@ final class MediaPipeline
         }
         $started = hrtime(true);
         $conversation = Conversation::query()->findOrFail($attachment->conversation_id);
-        [$params, $documents] = $this->flowConfig();
+        [$params, $documents] = $this->flowConfig($conversation);
 
         try {
             $bytes = $this->obtain($attachment);
+
+            $audio = $this->audio->detect($bytes, $attachment->kind === self::AUDIO);
+            if ($audio !== null) {
+                $this->transcribe($attachment, $bytes, $audio);
+
+                return;
+            }
 
             if ($this->reuseDuplicate($attachment)) {
                 return;
@@ -89,6 +110,12 @@ final class MediaPipeline
     /** Depois de esgotar as tentativas (modelo fora, download falhando): registra a falha para o fluxo. */
     public function fail(MessageAttachment $attachment, Throwable $error): void
     {
+        if (self::isVoice($attachment)) {
+            VoiceMessage::write($attachment, null);
+            $attachment->update(['status' => 'failed', 'error' => mb_substr($error->getMessage(), 0, 1000)]);
+
+            return;
+        }
         MediaAnalysis::query()->updateOrCreate(['attachment_id' => $attachment->id, 'page' => 1], [
             'conversation_id' => $attachment->conversation_id,
             'pipeline_version' => (string) config('ane.media.pipeline_version'),
@@ -100,16 +127,32 @@ final class MediaPipeline
     }
 
     /**
-     * Parâmetros do fluxo ativo e a configuração por documento do nó Mídia (sem fluxo: padrões,
+     * Parâmetros do fluxo da conversa e a configuração por documento do nó Mídia (sem fluxo: padrões,
      * todos os campos do tipo).
      *
      * @return array{0: ParameterSnapshot, 1: array<string, mixed>}
      */
-    private function flowConfig(): array
+    private function flowConfig(Conversation $conversation): array
     {
-        $version = $this->workflows->activeVersion();
+        $version = $this->workflows->versionFor($conversation);
 
         return [$this->workflows->parameters($version), $this->workflows->mediaConfig($version)];
+    }
+
+    /** Baixa pelo link principal; se ele falhar, pelo reserva (o original da Meta, D-157). */
+    private function download(MessageAttachment $attachment, string $url): string
+    {
+        $token = TeamWebhook::query()->whereIn('api_client_id', Conversation::query()->whereKey($attachment->conversation_id)->select('api_client_id'))->first()?->meta_token;
+        $fallback = $attachment->fallback_url;
+        try {
+            return $this->fetcher->fetch($url, $token);
+        } catch (FetchFailed|MediaProblem $e) {
+            if ($fallback === null || (AttachmentFetcher::isMeta($fallback) && $token === null) || ($e instanceof MediaProblem && $e->problem === MediaProblem::GRANDE)) {
+                throw $e;
+            }
+
+            return $this->fetcher->fetch($fallback, $token);
+        }
     }
 
     private function obtain(MessageAttachment $attachment): string
@@ -121,7 +164,7 @@ final class MediaPipeline
         if ($attachment->storage_path !== null && $disk->exists($attachment->storage_path)) {
             $bytes = (string) $disk->get($attachment->storage_path);
         } elseif ($attachment->source_url !== null) {
-            $bytes = $this->fetcher->fetch($attachment->source_url);
+            $bytes = $this->download($attachment, $attachment->source_url);
         } else {
             throw new MediaProblem(MediaProblem::CORROMPIDO, 'sem_arquivo');
         }
@@ -214,7 +257,8 @@ final class MediaPipeline
         $low = $this->images->jpeg($image, (int) config('ane.media.low_px'));
         $high = $this->images->jpeg($image, (int) config('ane.media.high_px'));
 
-        return [new MediaUnit(1, $low, fn () => $high, null, $this->metrics->measure($image))];
+        return [new MediaUnit(1, $low, fn () => $high, null, $this->metrics->measure($image),
+            topLoader: fn () => $this->images->top($this->images->load($bytes), (int) config('ane.media.high_px')))];
     }
 
     /** @return list<MediaUnit> */
@@ -333,7 +377,11 @@ final class MediaPipeline
 
             $validations = $analysis->validations;
             if ($analysis->classification === 'fatura_energia' && $isPrimary) {
-                $validations['fatura'] = $this->invoiceValidity($analysis, $problems, $config, $minConfidence);
+                $unread = $this->askableFields($analysis, $problems, $config, (float) $params->get('midia.campo_confianca_min'));
+                if ($unread !== []) {
+                    $problems = [MediaProblem::LEITURA_PARCIAL];
+                }
+                $validations['fatura'] = $this->invoiceValidity($analysis, $problems, $config, $minConfidence, $unread);
             }
 
             $analysis->fill([
@@ -380,6 +428,8 @@ final class MediaPipeline
         $text = implode("\n", array_filter(array_map(fn ($pair) => $pair[1]->text, $pages)));
         $usesText = mb_strlen($text) >= (int) config('ane.media.pdf_min_text_chars');
         $definitions = $custom['campos'] ?? $this->schemas->get($type)->definition['campos'];
+        // Texto que não traz nenhum dado do documento (ex.: CNH-e) não serve de conferência.
+        $usesText = $usesText && $this->validator->textHasData($fields, $definitions, $text);
         if ($usesText) {
             $fields = $this->validator->crossCheck($fields, $definitions, $text, (float) $params->get('midia.fator_divergencia_texto'));
         }
@@ -396,7 +446,12 @@ final class MediaPipeline
             if ($weak === []) {
                 break;
             }
-            $retry = $this->extractor->extract($type, $images, $weak, $context, 'Releia com atenção SOMENTE estes campos: '.implode(', ', $weak).'.', $custom);
+            $focus = 'Releia com atenção SOMENTE estes campos: '.implode(', ', $weak).'.';
+            $top = $type === 'fatura_energia' && count($pages) === 1 ? $pages[0][1]->top() : null;
+            if ($top !== null) {
+                $focus .= ' A segunda imagem é a parte de cima da mesma página, ampliada.';
+            }
+            $retry = $this->extractor->extract($type, $top !== null ? [...$images, $top] : $images, $weak, $context, $focus, $custom);
             $passes++;
             foreach ($retry['campos'] as $name => $field) {
                 // Impedimento já confirmado pelo consenso não é apagado/trocado por uma nova leitura.
@@ -460,18 +515,37 @@ final class MediaPipeline
     }
 
     /**
+     * Fatura boa em que só faltou ler o que o cliente sabe dizer (D-159). Vazio = não é o caso: ou está
+     * tudo lido, ou o problema é do arquivo (foto ruim, cortada, sem o valor) e cabe pedir outro.
+     *
      * @param  list<string>  $problems
      * @param  array<string, mixed>  $config
-     * @return array{valida: bool, motivos: list<string>}
+     * @return list<string>
      */
-    private function invoiceValidity(MediaAnalysis $analysis, array $problems, array $config, float $minConfidence): array
+    private function askableFields(MediaAnalysis $analysis, array $problems, array $config, float $minField): array
+    {
+        $read = fn (string $f): bool => ($analysis->fields[$f]['valor'] ?? null) !== null && (float) ($analysis->fields[$f]['confianca'] ?? 0) >= $minField;
+        $unread = array_values(array_filter(self::stringList($config['campos_obrigatorios'] ?? []), fn (string $f) => ! $read($f)));
+        $fileIsBad = array_diff($problems, [MediaProblem::INCOMPLETO, MediaProblem::BAIXA_CONFIANCA]) !== [];
+        $tooOld = ($analysis->validations['idade_fatura']['ok'] ?? true) === false;
+
+        return $fileIsBad || $tooOld || ! $read('valor_total') || array_diff($unread, self::ASKABLE) !== [] ? [] : $unread;
+    }
+
+    /**
+     * @param  list<string>  $problems
+     * @param  array<string, mixed>  $config
+     * @param  list<string>  $unread  campos a confirmar com o cliente, que não invalidam a fatura
+     * @return array{valida: bool, motivos: list<string>, a_confirmar?: list<string>}
+     */
+    private function invoiceValidity(MediaAnalysis $analysis, array $problems, array $config, float $minConfidence, array $unread = []): array
     {
         $reasons = [];
         if ((float) $analysis->classification_confidence < $minConfidence) {
             $reasons[] = 'classificacao_incerta';
         }
         foreach ((array) ($config['campos_obrigatorios'] ?? []) as $field) {
-            if (($analysis->fields[$field]['valor'] ?? null) === null) {
+            if (($analysis->fields[$field]['valor'] ?? null) === null && ! in_array($field, $unread, true)) {
                 $reasons[] = "campo_ausente:$field";
             }
         }
@@ -482,7 +556,7 @@ final class MediaPipeline
             $reasons[] = 'fatura_antiga';
         }
 
-        return ['valida' => $reasons === [], 'motivos' => array_values(array_unique($reasons))];
+        return ['valida' => $reasons === [], 'motivos' => array_values(array_unique($reasons)), ...($unread !== [] ? ['a_confirmar' => $unread] : [])];
     }
 
     /**
@@ -495,8 +569,44 @@ final class MediaPipeline
         return array_values(array_filter((array) $value, 'is_string'));
     }
 
+    private static function isVoice(MessageAttachment $attachment): bool
+    {
+        return $attachment->kind === self::AUDIO || str_starts_with((string) $attachment->detected_mime, 'audio/');
+    }
+
+    /**
+     * Mensagem de voz (D-158): vira texto na própria mensagem, sem análise de documento.
+     *
+     * @param  array{mime: string, extension: string}  $type
+     */
+    private function transcribe(MessageAttachment $attachment, string $bytes, array $type): void
+    {
+        $attachment->update(['detected_mime' => $type['mime']]);
+        if (strlen($bytes) > (int) config('ane.media.audio.max_bytes')) {
+            throw new MediaProblem(MediaProblem::GRANDE, 'audio');
+        }
+        $turnId = Message::query()->whereKey($attachment->message_id)->value('turn_id');
+        try {
+            $response = $this->llm->transcribe($bytes, 'audio.'.$type['extension'], new LlmCallContext($attachment->conversation_id, $turnId));
+        } catch (LlmException $e) {
+            // 400: o provedor não conseguiu abrir este áudio. Repetir não adianta.
+            throw $e->httpStatus === 400 ? new MediaProblem(MediaProblem::CORROMPIDO, 'audio') : $e;
+        }
+        if ($response->text === '') {
+            throw new MediaProblem(MediaProblem::ILEGIVEL, 'audio sem fala');
+        }
+        VoiceMessage::write($attachment, $response->text);
+        $attachment->update(['status' => 'analyzed', 'problem' => null]);
+    }
+
     private function reject(MessageAttachment $attachment, MediaProblem $problem, int|float $started): void
     {
+        if (self::isVoice($attachment)) {
+            VoiceMessage::write($attachment, null);
+            $attachment->update(['status' => 'rejected', 'problem' => $problem->problem]);
+
+            return;
+        }
         MediaAnalysis::query()->updateOrCreate(['attachment_id' => $attachment->id, 'page' => 1], [
             'conversation_id' => $attachment->conversation_id,
             'pipeline_version' => (string) config('ane.media.pipeline_version'),

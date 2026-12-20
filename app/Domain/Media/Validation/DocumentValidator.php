@@ -35,12 +35,7 @@ final class DocumentValidator
         }
 
         if ($type === 'fatura_energia') {
-            if (($doc = $value('titular_documento')) !== null) {
-                $digits = (string) preg_replace('/\D/', '', $doc);
-                $v['titular_documento'] = strlen($digits) === 11
-                    ? ['ok' => Cpf::isValid($doc), 'regra' => 'cpf_digitos']
-                    : ['ok' => Cnpj::isValid($doc), 'regra' => 'cnpj_digitos'];
-            }
+            // O CPF/CNPJ do titular não é conferido: várias distribuidoras o imprimem escondido (***.733.40*-**) (D-156).
             $reference = BrDates::month($value('mes_referencia'));
             if ($value('mes_referencia') !== null) {
                 $v['mes_referencia'] = $reference === null ? ['ok' => false, 'regra' => 'mes_invalido'] : ['ok' => true, 'regra' => 'mes_valido', 'detalhe' => $reference->format('Y-m')];
@@ -110,7 +105,9 @@ final class DocumentValidator
         $digits = (string) preg_replace('/\D/', '', $text);
 
         foreach ($fields as $name => $field) {
-            if (($field['valor'] ?? null) === null) {
+            // `resumo`: o modelo monta o valor a partir de várias partes do documento (ex.: histórico de
+            // consumo, lista de itens), então ele nunca aparece literal no texto e não é conferido.
+            if (($field['valor'] ?? null) === null || ! self::checkable($definitions[$name] ?? [])) {
                 continue;
             }
             $value = (string) $field['valor'];
@@ -128,6 +125,32 @@ final class DocumentValidator
         }
 
         return $fields;
+    }
+
+    /**
+     * O texto do PDF traz os dados do documento? Basta um campo conferível encontrado. Na CNH-e e
+     * em outros PDFs em que os dados estão numa imagem, o texto embutido é só cabeçalho/assinatura
+     * digital: aí ele não serve de conferência e não pode rebaixar a leitura do modelo.
+     *
+     * @param  array<string, array<string, mixed>>  $fields
+     * @param  array<string, array{descricao: string, tipo?: string}>  $definitions
+     */
+    public function textHasData(array $fields, array $definitions, string $text): bool
+    {
+        $checked = array_filter($this->crossCheck($fields, $definitions, $text, 1.0), fn (array $f) => array_key_exists('confirmado_por_texto', $f));
+
+        return $checked === [] || in_array(true, array_column($checked, 'confirmado_por_texto'), true);
+    }
+
+    /**
+     * `resumo` (montado de várias partes) e `classificacao` (julgamento do modelo: tipo, lado) nunca
+     * aparecem literais no texto: não são conferidos.
+     *
+     * @param  array<string, mixed>  $definition
+     */
+    private static function checkable(array $definition): bool
+    {
+        return ! in_array($definition['tipo'] ?? null, ['resumo', 'classificacao'], true);
     }
 
     public static function number(string $value): ?float

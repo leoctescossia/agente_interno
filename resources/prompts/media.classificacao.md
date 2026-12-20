@@ -11,6 +11,6 @@ tipo:
 
 subtipo (só para documento_identidade): cnh, rg, cin, outro. lado: frente, verso, ambos (documento aberto mostrando os dois lados) ou desconhecido. Para outros tipos, use null.
 
-qualidade: marque true quando o problema existe — cortado (parte do documento fora da imagem), cantos_visiveis (os 4 cantos do documento aparecem), reflexo (brilho que esconde informação), desfocado, escuro, foto_de_tela (foto de uma tela/monitor).
+qualidade: marque true quando o problema existe — cortado (parte da página principal do documento fora da imagem; num print ou captura de fatura digital com a primeira página inteira, o corte de uma página seguinte na borda NÃO é cortado), cantos_visiveis (os 4 cantos do documento aparecem), reflexo (brilho que esconde informação), desfocado, escuro, foto_de_tela (foto de uma tela/monitor).
 
 confianca: sua certeza sobre `tipo`, de 0 a 1. Não verifique autenticidade: só classifique.

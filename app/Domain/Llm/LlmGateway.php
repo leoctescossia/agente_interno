@@ -90,7 +90,39 @@ final class LlmGateway
         return $response;
     }
 
-    private function record(LlmRequest $request, LlmCallContext $context, string $model, ?LlmResponse $response, int|float $started, int $attempt, ?string $error): void
+    /**
+     * Transcrição de áudio (D-158). Cobrada por minuto, não por tokens: o custo sai da duração informada.
+     *
+     * @throws LlmException
+     */
+    public function transcribe(string $audio, string $filename, LlmCallContext $context): TranscriptionResponse
+    {
+        $model = (string) config('ane.media.audio.model');
+        if ($this->breaker->isOpen($model)) {
+            throw new LlmException("Disjuntor aberto para $model.");
+        }
+
+        $started = hrtime(true);
+        $request = new LlmRequest('media', 'midia.transcricao', []);
+        try {
+            $response = $this->provider->transcribe($audio, $filename, $model);
+        } catch (LlmException $e) {
+            if ($e->retryable) {
+                $this->breaker->recordFailure($model);
+            }
+            $this->record($request, $context, $model, null, $started, 1, $e->getMessage());
+            throw $e;
+        }
+
+        $this->breaker->recordSuccess($model);
+        $cost = $response->seconds !== null ? (int) round($response->seconds / 60 * (int) config('ane.media.audio.price_per_minute_micros')) : null;
+        $this->record($request, $context, $model, new LlmResponse('', null, $response->model), $started, 1, null, fn () => $cost);
+
+        return $response;
+    }
+
+    /** @param (\Closure(): (int|null))|null $cost custo próprio, quando não é por tokens */
+    private function record(LlmRequest $request, LlmCallContext $context, string $model, ?LlmResponse $response, int|float $started, int $attempt, ?string $error, ?\Closure $cost = null): void
     {
         LlmCall::create([
             'conversation_id' => $context->conversationId,
@@ -104,7 +136,7 @@ final class LlmGateway
             'cached_tokens' => $response->cachedTokens ?? 0,
             'output_tokens' => $response->outputTokens ?? 0,
             'reasoning_tokens' => $response->reasoningTokens ?? 0,
-            'cost_micros' => $response !== null ? $this->costs->cost($response, $model) : null,
+            'cost_micros' => $response !== null ? ($cost !== null ? $cost() : $this->costs->cost($response, $model)) : null,
             'latency_ms' => (int) ((hrtime(true) - $started) / 1_000_000),
             'attempt' => $attempt,
             'status' => $error === null ? 'ok' : 'error',

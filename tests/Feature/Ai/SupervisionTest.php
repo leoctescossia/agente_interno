@@ -14,6 +14,7 @@ use App\Domain\Ai\Workflows\GraphValidator;
 use App\Domain\Conversation\Models\Message;
 use App\Domain\Conversation\Turn\TurnOrchestrator;
 use App\Domain\Delivery\Models\Delivery;
+use App\Domain\Media\Models\MediaAnalysis;
 use App\Domain\Panel\Role;
 use App\Domain\Tenancy\TenantContext;
 use App\Jobs\SuperviseTurnJob;
@@ -21,7 +22,10 @@ use Illuminate\Support\Facades\Queue;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\Support\AgentFlow;
 use Tests\Support\FakeChatDriver;
+use Tests\Support\FakeLlmProvider;
+use Tests\Support\MediaScenario;
 use Tests\Support\Panel;
+use Tests\Support\SyntheticMedia;
 
 function review(array $over = []): ChatResult
 {
@@ -33,6 +37,8 @@ function review(array $over = []): ChatResult
 }
 
 beforeEach(function () {
+    // Estes testes cobrem a revisão DEPOIS do envio (com a revisão antes do envio desligada); a de antes, D-139, em SupervisionBeforeSendTest.
+    config(['ane.supervision.before_send' => false]);
     ['key' => $this->key, 'tenant' => $this->tenant] = $this->makeClient();
     $this->as = fn (Closure $fn) => $this->asTenant($this->tenant, $fn);
     $this->flow = ($this->as)(fn () => AgentFlow::make(agents: ['recepcao' => ['name' => 'Clara']]));
@@ -224,13 +230,13 @@ it('supervisora recebe os dados do cliente e o consenso/análise de mídia do tu
     ($this->supervise)();
 
     // Turno 2: fatura com Desconto Social lido de arquivo do cliente.
-    $this->llm->push('midia.classificacao', Tests\Support\FakeLlmProvider::classification('fatura_energia', 0.95));
-    $this->llm->push('midia.extracao', Tests\Support\FakeLlmProvider::extraction([
+    $this->llm->push('midia.classificacao', FakeLlmProvider::classification('fatura_energia', 0.95));
+    $this->llm->push('midia.extracao', FakeLlmProvider::extraction([
         'titular_nome' => ['ANA LIMA', 0.95],
         'baixa_renda' => ['Desconto Social', 0.93],
     ]));
-    $media = new Tests\Support\MediaScenario($this, $this->tenant, $this->key);
-    [$message, $attachment] = $media->upload(Tests\Support\SyntheticMedia::jpeg(Tests\Support\SyntheticMedia::card(['CONTA DE LUZ'])), text: 'segue minha conta');
+    $media = new MediaScenario($this, $this->tenant, $this->key);
+    [$message, $attachment] = $media->upload(SyntheticMedia::jpeg(SyntheticMedia::card(['CONTA DE LUZ'])), text: 'segue minha conta');
     $media->analyze($attachment);
     $this->flow->driver->push(AgentFlow::out(['mensagens' => ['Qualquer oferta']]));
     $this->flow->driver->push(review(['avaliacao' => 'grave', 'nota' => 2, 'resumo' => 'Ofertou mesmo com impedimento documental.']));
@@ -249,3 +255,32 @@ it('supervisora recebe os dados do cliente e o consenso/análise de mídia do tu
         ->toContain('"baixa_renda":{"valor":"Desconto Social"')
         ->toContain('prevalece sobre a negativa do cliente');
 });
+
+it('tipo do erro: guarda por agente, ignora o desconhecido e a revisão vale sem a classificação', function () {
+    $this->flow->driver->push(AgentFlow::out(['mensagens' => ['A instalação leva 5 dias.']]));
+    $this->flow->driver->push(review(['erros' => [['agente' => 'clara', 'tipo' => 'inventou'], ['agente' => 'clara', 'tipo' => 'inventou'], ['agente' => 'clara', 'tipo' => 'nada'], ['agente' => 'fantasma', 'tipo' => 'regra']]]));
+    ($this->say)('quanto tempo leva?');
+    ($this->supervise)();
+    $this->flow->driver->push(AgentFlow::out(['mensagens' => ['Certo.']]));
+    $this->flow->driver->push(review(['avaliacao' => 'ok', 'nota' => 9, 'retornos' => [], 'correcao_cliente' => []]));
+    ($this->say)('ok');
+    ($this->supervise)();
+
+    ($this->as)(function () {
+        $id = $this->flow->agents['recepcao']->id;
+        [$first, $second] = SupervisionReview::query()->orderBy('created_at')->get()->all();
+        expect($first->error_types)->toEqual([['agente' => $id, 'tipo' => 'inventou']])->and($first->deliriumOf($id))->toBe(['inventou'])
+            ->and($second->error_types)->toBeNull()->and($second->status)->toBe('ok');
+    });
+});
+
+it('supervisora é avisada de que falha de leitura não é defeito do arquivo (D-159)', function (array $problems, array $validity, string $expected) {
+    $analysis = (new MediaAnalysis)->forceFill(['problems' => $problems, 'validations' => ['fatura' => $validity],
+        'fields' => ['titular_nome' => ['valor' => null], 'valor_total' => ['valor' => '213,58']]]);
+    $notes = (new ReflectionMethod(Supervisor::class, 'readingNotes'))->invoke(null, $analysis);
+
+    expect(implode(' ', $notes))->toContain($expected);
+})->with([
+    'parcial' => [['leitura_parcial'], ['valida' => true, 'motivos' => [], 'a_confirmar' => ['titular_nome']], 'pedir outro arquivo, é erro do agente'],
+    'incompleta' => [['incompleto'], ['valida' => false, 'motivos' => []], 'Não lidos: titular_nome.'],
+]);

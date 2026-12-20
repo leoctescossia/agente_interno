@@ -20,7 +20,7 @@ final class ManagementContract
     /** @param list<string> $permissions */
     public static function instructions(array $permissions): string
     {
-        $kinds = array_map(fn (string $p) => '- '.self::PERMISSION_HELP[$p], ManagementProposal::kindsFor($permissions));
+        $kinds = self::kindsHelp($permissions);
 
         return implode("\n", [
             '# Como entregar a análise',
@@ -32,6 +32,15 @@ final class ManagementContract
             ...$kinds,
             'Campos que não se aplicam ao tipo ficam null.',
         ]);
+    }
+
+    /**
+     * @param  list<string>  $permissions
+     * @return list<string>
+     */
+    public static function kindsHelp(array $permissions): array
+    {
+        return array_map(fn (string $p) => '- '.self::PERMISSION_HELP[$p], ManagementProposal::kindsFor($permissions));
     }
 
     /**

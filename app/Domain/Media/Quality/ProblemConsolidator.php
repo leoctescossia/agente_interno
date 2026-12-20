@@ -43,7 +43,12 @@ final class ProblemConsolidator
         }
 
         // Só foto pode sair cortada: página de PDF é gerada do próprio arquivo, sem cantos de papel.
-        if (! $fromPdf && ($model['cortado'] ?? false) && ! ($model['cantos_visiveis'] ?? true)) {
+        // Corte só invalida quando custa informação: com todos os campos obrigatórios lidos, legíveis e
+        // confiáveis, o corte está fora do que importa (ex.: print da fatura digital que termina no
+        // meio da página 2, de propaganda; print nunca mostra os cantos do papel).
+        $requiredRead = $required !== [] && array_filter($required, fn ($f) => ($fields[$f]['valor'] ?? null) === null || ! ($fields[$f]['legivel'] ?? false)
+            || (float) ($fields[$f]['confianca'] ?? 0) < (float) $p->get('midia.campo_confianca_min')) === [];
+        if (! $fromPdf && ($model['cortado'] ?? false) && ! ($model['cantos_visiveis'] ?? true) && ! $requiredRead) {
             $problems[] = MediaProblem::CORTADO;
         }
 

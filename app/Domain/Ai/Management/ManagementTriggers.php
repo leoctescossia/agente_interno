@@ -43,6 +43,7 @@ final class ManagementTriggers
             }
             foreach ($scolded as $agentId) {
                 $count = AgentFeedback::query()->where('agent_id', $agentId)->where('kind', 'bronca')
+                    ->whereNull('meeting_id') // a bronca na reunião comenta erros já contados nas revisões
                     ->where('created_at', '>=', now()->subDays(self::REPEAT_WINDOW_DAYS))->count();
                 $recent = ManagementReport::query()->where('manager_id', $manager->id)->where('trigger', ManagementReport::REPEAT)
                     ->where('focus_agent_id', $agentId)->where('created_at', '>=', now()->subHours(self::REPEAT_COOLDOWN_HOURS))->exists();

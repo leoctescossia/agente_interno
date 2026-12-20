@@ -6,6 +6,7 @@ use App\Domain\Llm\Contracts\LlmProvider;
 use App\Domain\Llm\EmbeddingResponse;
 use App\Domain\Llm\LlmRequest;
 use App\Domain\Llm\LlmResponse;
+use App\Domain\Llm\TranscriptionResponse;
 use Closure;
 use Throwable;
 
@@ -80,6 +81,23 @@ final class FakeLlmProvider implements LlmProvider
         }
 
         return new EmbeddingResponse($vectors, $model, array_sum(array_map(fn ($t) => (int) ceil(strlen($t) / 4), $texts)));
+    }
+
+    /** Próximas transcrições (texto ou falha); sem roteiro, "ok". @var list<string|Throwable> */
+    public array $transcripts = [];
+
+    /** @var list<string> nomes dos áudios recebidos */
+    public array $audios = [];
+
+    public function transcribe(string $audio, string $filename, string $model): TranscriptionResponse
+    {
+        $this->audios[] = $filename;
+        $next = array_shift($this->transcripts) ?? 'ok';
+        if ($next instanceof Throwable) {
+            throw $next;
+        }
+
+        return new TranscriptionResponse($next, $model, 20.0);
     }
 
     /** @param array<string, mixed> $json */

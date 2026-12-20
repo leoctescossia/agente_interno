@@ -4,6 +4,7 @@ namespace App\Http\Middleware;
 
 use App\Domain\Ai\Management\Models\ManagementProposal;
 use App\Domain\Tenancy\Models\Tenant;
+use App\Http\Controllers\App\TeamController;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
@@ -48,6 +49,8 @@ class HandleInertiaRequests extends Middleware
             // Propostas dos gerentes esperando decisão (selo no menu Gestão).
             'pendingProposals' => fn (): int => $request->attributes->get('panel_tenant') instanceof Tenant
                 ? ManagementProposal::query()->where('status', ManagementProposal::PENDING)->count() : 0,
+            // Avisos sobre agentes, em todas as telas (D-151).
+            'agentAlerts' => fn (): array => $request->attributes->get('panel_tenant') instanceof Tenant ? TeamController::openAlerts() : [],
             'flash' => [
                 'status' => fn () => $request->session()->get('status'),
                 'error' => fn () => $request->session()->get('error'),

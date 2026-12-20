@@ -17,6 +17,7 @@ x-app: &app
     REDIS_PORT: 6379
   volumes:
     - .:/var/www/html:z
+    - ./docker/php.ini:/usr/local/etc/php/conf.d/zz-ane.ini:ro,z
   depends_on:
     postgres: { condition: service_healthy }
     redis: { condition: service_healthy }
@@ -63,7 +64,8 @@ services:
 
   app:
     <<: *app
-    command: ["php", "artisan", "serve", "--host=0.0.0.0", "--port=8080"]
+    # Vários processos: a chamada do webhook espera a resposta do agente e não pode travar o painel (D-157).
+    command: ["sh", "-c", "PHP_CLI_SERVER_WORKERS=12 exec php artisan serve --host=0.0.0.0 --port=8080 --no-reload"]
     ports: ["127.0.0.1:8080:8080"]
 
   horizon:
@@ -73,6 +75,22 @@ services:
   scheduler:
     <<: *app
     command: ["php", "artisan", "schedule:work"]
+
+  # Backup diário em ./backups (14 dias). Restaurar: pg_restore --clean --if-exists -d ane <arquivo>.
+  backup:
+    image: docker.io/pgvector/pgvector:pg17
+    entrypoint: ["sh", "/backup-loop.sh"]
+    environment:
+      PGHOST: postgres
+      PGUSER: ane
+      PGPASSWORD: ane
+      PGDATABASE: ane
+      KEEP_DAYS: 14
+    volumes:
+      - ./backups:/backups:z
+      - ./docker/postgres/backup-loop.sh:/backup-loop.sh:ro,z
+    depends_on:
+      postgres: { condition: service_healthy }
 
 volumes:
   pgdata:

@@ -98,6 +98,7 @@ export const OPERATOR_LABEL: Record<string, string> = {
     nao_existe: 'está vazio',
     maior: 'é maior que',
     menor: 'é menor que',
+    parecido: 'é o mesmo nome que',
 };
 
 export const FIELD_TYPE_LABEL: Record<string, string> = {

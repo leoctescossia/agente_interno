@@ -11,7 +11,8 @@ podman compose up -d postgres redis
 - Jobs são capturados (`Queue::fake`) e executados explicitamente pelos testes, para controlar o relógio (debounce) e a ordem.
 - Dublês existem só em `tests/Support`: `FakeLlmProvider` (mídia e embeddings), `FakeChatDriver` (provedores dos agentes, com fila de respostas e registro dos pedidos), `AgentFlow` (provedor falso + agentes publicados + fluxo ativo) e `ScriptedTurnHandler`.
 - Callbacks: o destino HTTP é simulado com `Http::fake` (é o sistema do chamador, externo ao núcleo).
-- Na imagem PHP 8.4: `podman compose run --rm --no-deps -T -e DB_HOST=postgres -e DB_PORT=5432 -e REDIS_HOST=redis -e REDIS_PORT=6379 app ./vendor/bin/pest`
+- Na imagem PHP 8.4: `podman compose run --rm --no-deps -T -e DB_HOST=postgres -e DB_PORT=5432 -e REDIS_HOST=redis -e REDIS_PORT=6379 app ./vendor/bin/pest`, ou, com o ambiente de pé, `podman exec ane-nucleo_app_1 ./vendor/bin/pest`
+- **Trava:** os testes recriam o banco e esvaziam o Redis. `phpunit.xml` força `ane_test` e os bancos 14 e 15 mesmo dentro do container, e `tests/Support/GuardsTestDatabase` recusa rodar se a configuração final apontar para outro lugar (D-145).
 
 ## Plataforma de agentes (fases B a D)
 
@@ -107,6 +108,7 @@ Testes HTTP com asserções do Inertia (`assertInertia`) em `/painel/{slug}`; `t
 | Assistente do painel: edita rascunho, confirmação publica, evento volta ao modelo, fluxo novo e ativação, erros de ferramenta e do modelo, só admin, conversas por pessoa | `Ai/AssistantTest` |
 | Anexos na conversa de teste: imagem e PDF viram imagem para modelo com visão, texto do PDF junto, miniatura, recusa de outro formato, apagar limpa os arquivos, modelo sem visão recebe só a etiqueta | `Ai/AgentsPanelTest` |
 | Supervisão nas conversas de teste (modo local): desligada por padrão, liga nas Configurações, revisão sem amostragem, retorno ao agente, correção na conversa ou atrasada, orientação no prompt do teste, bloqueada fora do modo local | `Ai/TestChatSupervisionTest` |
+| Equipes: índices, classificação, pesquisa de satisfação, agenda e escala das reuniões, metas, sugestão de modelo com aprovação, escritório, telas e perfis | `Ai/TeamTest` |
 | Arquivos na base: PDF com texto sem modelo, imagem lida por modelo com visão e máscara de dados pessoais, recusas, falha do modelo, arquivo original só para admin, chave da OpenAI do painel como alternativa ao .env | `Knowledge/KnowledgeFilesTest` |
 | Envio em lote na base: um documento por arquivo, título do nome do arquivo ou informado, erro por arquivo sem parar os outros, só admin | `Knowledge/KnowledgeFilesTest` |
 | Pastas e etiquetas: criar, subpasta, ciclo recusado, apagar só vazia, organizar documento, etiquetas normalizadas no cadastro, no lote e na edição, busca filtrada por etiqueta | `Knowledge/KnowledgeFilesTest`, `Knowledge/KnowledgeBaseTest` |

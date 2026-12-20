@@ -4,6 +4,7 @@ namespace App\Http\Controllers\App;
 
 use App\Domain\Ai\Agents\Models\Agent;
 use App\Domain\Ai\Runtime\Models\Execution;
+use App\Domain\Ai\Workflows\FlowImages;
 use App\Domain\Ai\Workflows\Graph;
 use App\Domain\Ai\Workflows\GraphValidator;
 use App\Domain\Ai\Workflows\Models\Workflow;
@@ -11,6 +12,7 @@ use App\Domain\Ai\Workflows\Models\WorkflowVersion;
 use App\Domain\Ai\Workflows\WorkflowService;
 use App\Domain\Panel\AuditLogger;
 use App\Domain\Tenancy\TenantContext;
+use App\Domain\Webhooks\Models\TeamWebhook;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -199,10 +201,30 @@ final class WorkflowController
         if ($model->active) {
             return back()->with('error', 'Ative outro fluxo antes de arquivar este.');
         }
+        if (TeamWebhook::query()->where('workflow_id', $model->id)->where('enabled', true)->exists()) {
+            return back()->with('error', 'Este fluxo atende o webhook de uma equipe. Troque o fluxo ou desligue o webhook em Configurações antes de arquivar.');
+        }
         $model->forceFill(['archived_at' => now()])->save();
         $this->audit->log('archive_workflow', $model, after: ['name' => $model->name]);
 
         return redirect('/painel/'.$this->tenants->tenant()->slug.'/fluxos')->with('status', 'Fluxo arquivado.');
+    }
+
+    /** Imagem para o fluxo enviar ao cliente (atribuição "imagem" do nó Transformar, D-143). */
+    public function uploadImage(Request $request, FlowImages $images): JsonResponse
+    {
+        $this->ensureAdmin($request);
+        $request->validate(['imagem' => ['required', 'file', 'max:'.(FlowImages::MAX_BYTES / 1024)]]);
+        $key = $images->store($request->file('imagem'));
+
+        return response()->json(['key' => $key, 'url' => $images->url($key)]);
+    }
+
+    public function image(string $key, FlowImages $images): RedirectResponse
+    {
+        abort_unless($images->exists($key), 404);
+
+        return redirect()->away($images->url($key));
     }
 
     private function find(string $id): Workflow

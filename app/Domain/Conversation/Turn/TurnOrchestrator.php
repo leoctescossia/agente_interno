@@ -3,6 +3,8 @@
 namespace App\Domain\Conversation\Turn;
 
 use App\Domain\Ai\Runtime\Models\Execution;
+use App\Domain\Ai\Team\Satisfaction;
+use App\Domain\Ai\Workflows\FlowImages;
 use App\Domain\Conversation\Enums\MessageStatus;
 use App\Domain\Conversation\Enums\TurnStatus;
 use App\Domain\Conversation\Models\Conversation;
@@ -13,6 +15,7 @@ use App\Domain\Delivery\Models\Delivery;
 use App\Domain\Delivery\OutboxWriter;
 use App\Domain\Llm\Models\LlmCall;
 use App\Domain\Media\Models\MediaAnalysis;
+use App\Domain\Media\Pdf\PasswordedFiles;
 use App\Domain\Memory\StateRepository;
 use App\Domain\Support\ConversationLock;
 use App\Domain\Tenancy\TenantContext;
@@ -40,6 +43,9 @@ final class TurnOrchestrator
         private readonly OutboxWriter $outbox,
         private readonly TenantContext $tenants,
         private readonly StateRepository $states,
+        private readonly FlowImages $images,
+        private readonly Satisfaction $satisfaction,
+        private readonly PasswordedFiles $passworded,
     ) {}
 
     /**
@@ -63,6 +69,10 @@ final class TurnOrchestrator
             $mediaWait = $this->secondsWaitingForMedia($turn);
             if ($mediaWait > 0) {
                 return $mediaWait;
+            }
+            // O cliente mandou a senha de um PDF fechado: abre, e o turno espera a leitura dele (D-160).
+            if ($this->openPasswordedFiles($turn)) {
+                return 2;
             }
         }
 
@@ -144,6 +154,17 @@ final class TurnOrchestrator
         }
 
         return 2;
+    }
+
+    private function openPasswordedFiles(Turn $turn): bool
+    {
+        try {
+            return $this->passworded->open($turn);
+        } catch (Throwable $e) {
+            report($e); // sem abrir, o agente pede para conferir a senha
+
+            return false;
+        }
     }
 
     /** Congela o intervalo de mensagens e marca o turno como em execução. */
@@ -233,11 +254,13 @@ final class TurnOrchestrator
                 'part' => $i + 1,
                 'direction' => Message::DIRECTION_OUT,
                 'role' => 'ane',
-                'content' => $message->text,
+                'content' => $message->image !== null ? FlowImages::token($message->image) : $message->text,
                 'received_at' => $now,
                 'shadow' => $turn->shadow,
             ]);
         }
+
+        $this->satisfaction->commit($conversation, $turn, $result->audit['csat'] ?? null);
 
         if ($result->status !== null) {
             $conversation->status = $result->status;
@@ -289,7 +312,9 @@ final class TurnOrchestrator
 
         $messages = [];
         foreach ($result->messages as $i => $message) {
-            $messages[] = ['seq' => $i + 1, 'type' => 'text', 'text' => $message->text, 'delay_ms' => $message->delayMs];
+            $messages[] = $message->image !== null
+                ? ['seq' => $i + 1, 'type' => 'image', 'text' => '', 'image_url' => $this->images->url($message->image), 'mime' => FlowImages::mime($message->image), 'delay_ms' => $message->delayMs]
+                : ['seq' => $i + 1, 'type' => 'text', 'text' => $message->text, 'delay_ms' => $message->delayMs];
         }
 
         return [

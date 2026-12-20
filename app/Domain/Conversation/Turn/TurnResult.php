@@ -42,7 +42,7 @@ final readonly class TurnResult
     public function toArray(): array
     {
         return [
-            'messages' => array_map(fn (OutboundMessage $m) => ['text' => $m->text, 'delay_ms' => $m->delayMs], $this->messages),
+            'messages' => array_map(fn (OutboundMessage $m) => ['text' => $m->text, 'delay_ms' => $m->delayMs, ...($m->image !== null ? ['image' => $m->image] : [])], $this->messages),
             'actions' => $this->actions,
             'etapa' => $this->etapa,
             'status' => $this->status?->value,

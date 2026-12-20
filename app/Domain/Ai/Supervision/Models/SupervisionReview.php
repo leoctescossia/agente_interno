@@ -27,7 +27,11 @@ use Illuminate\Support\Carbon;
  * @property string|null $verdict
  * @property int|null $score
  * @property string|null $summary
+ * @property list<array{agente: string, tipo: string}>|null $error_types erros por agente (id); nulo = revisão sem classificação (D-151)
  * @property list<string>|null $correction
+ * @property list<string>|null $original_reply
+ * @property string|null $edited_by
+ * @property Carbon|null $edited_at
  * @property string $correction_status
  * @property string|null $model_label
  * @property int|null $cost_micros
@@ -49,6 +53,18 @@ class SupervisionReview extends DomainModel
 
     public const VERDICTS = ['ok', 'ajustar', 'grave'];
 
+    /** Tipo de cada erro apontado na revisão (D-151). */
+    public const ERROR_TYPES = [
+        'inventou' => 'afirmou sem base',
+        'insistiu' => 'insistiu no mesmo erro',
+        'ignorou_cliente' => 'ignorou o que o cliente informou',
+        'regra' => 'descumpriu uma regra ou a ordem',
+        'forma' => 'tom ou formato',
+    ];
+
+    /** Os que indicam delírio: o agente perdeu o contato com o material. */
+    public const DELIRIUM = ['inventou', 'insistiu', 'ignorou_cliente'];
+
     public const CORRECTION_NONE = 'nenhuma';
 
     public const CORRECTION_SENT = 'enviada';
@@ -59,12 +75,15 @@ class SupervisionReview extends DomainModel
     /** A conversa já seguiu (novo turno) quando a revisão terminou: a correção não foi enviada. */
     public const CORRECTION_LATE = 'atrasada';
 
-    protected $fillable = ['tenant_id', 'supervisor_id', 'supervisor_version_id', 'conversation_id', 'turn_id', 'execution_id', 'test_chat_id', 'test_agent_id', 'test_message_id', 'status', 'verdict',
-        'score', 'summary', 'correction', 'correction_status', 'model_label', 'cost_micros', 'latency_ms', 'error'];
+    /** Revisão antes do envio (D-139): a resposta corrigida foi enviada no lugar da do agente. */
+    public const CORRECTION_REPLACED = 'substituida';
+
+    protected $fillable = ['tenant_id', 'supervisor_id', 'supervisor_version_id', 'conversation_id', 'turn_id', 'execution_id', 'test_chat_id', 'test_agent_id', 'test_message_id', 'original_reply', 'edited_by', 'edited_at', 'status', 'verdict',
+        'score', 'summary', 'error_types', 'correction', 'correction_status', 'model_label', 'cost_micros', 'latency_ms', 'error'];
 
     protected function casts(): array
     {
-        return ['correction' => 'array', 'score' => 'integer', 'cost_micros' => 'integer', 'latency_ms' => 'integer'];
+        return ['correction' => 'array', 'error_types' => 'array', 'original_reply' => 'array', 'edited_at' => 'datetime', 'score' => 'integer', 'cost_micros' => 'integer', 'latency_ms' => 'integer'];
     }
 
     /** @return BelongsTo<Agent, $this> */
@@ -77,6 +96,18 @@ class SupervisionReview extends DomainModel
     public function execution(): BelongsTo
     {
         return $this->belongsTo(Execution::class);
+    }
+
+    /**
+     * Tipos de delírio deste agente na revisão. Avaliação corrigida para `ok` por uma pessoa não conta.
+     *
+     * @return list<string>
+     */
+    public function deliriumOf(string $agentId): array
+    {
+        $mine = array_filter($this->verdict === 'ok' ? [] : ($this->error_types ?? []), fn (array $e) => $e['agente'] === $agentId && in_array($e['tipo'], self::DELIRIUM, true));
+
+        return array_values(array_unique(array_column($mine, 'tipo')));
     }
 
     /** @return HasMany<AgentFeedback, $this> */

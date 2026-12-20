@@ -122,7 +122,7 @@ Perguntas que alteram regra de negócio ou infraestrutura. Nenhuma bloqueia a Fa
 | Q9 | Há contrato de retenção zero com a OpenAI? | 5 | Assumir que não há e enviar ao modelo o mínimo necessário. |
 | Q10 | Volume esperado (conversas e mensagens por dia, pico) e meta de latência por resposta? | 1 | Dimensionamento inicial do §6.1 da arquitetura. |
 | Q11 | Callback único por tenant ou por chave de API (vários sistemas chamadores no mesmo tenant)? | 1 | Por `api_client` (cobre os dois casos). |
-| Q12 | Tamanhos-limite de mídia: tamanho máximo, páginas e dimensões? | 5 | 15 MB, 10 páginas, 8000 px no maior lado (parâmetros). |
+| Q12 | Tamanhos-limite de mídia: tamanho máximo, páginas e dimensões? | 5 | 50 MB (era 15 MB até 19/12/2026), 10 páginas, 8000 px no maior lado (parâmetros). |
 | Q13 | Quando o cliente fornece o dado pedido **e** faz uma dúvida na mesma fala, a etapa avança no mesmo turno? | 4 | Não: grava o dado, responde a dúvida e retoma a etapa; avança no turno seguinte (parâmetro `fluxo.avancar_com_duvida = false`). Ver RESPOSTAS_E_ANALISES §A.4. |
 
 ## Plano de fases revisado (proposta)

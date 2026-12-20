@@ -17,10 +17,13 @@ use Illuminate\Support\Carbon;
  * @property string $agent_id
  * @property string $from_agent_id
  * @property string|null $review_id
+ * @property string|null $meeting_id combinado de uma reunião (D-148): vale até a próxima
  * @property string $kind
  * @property string $text
  * @property bool $active
  * @property string|null $archived_by
+ * @property string|null $edited_by
+ * @property Carbon|null $edited_at
  * @property Carbon $created_at
  * @property-read Agent $agent
  * @property-read Agent $fromAgent
@@ -40,13 +43,13 @@ class AgentFeedback extends DomainModel
     /** Quantos retornos ativos entram no contexto, dos mais recentes. */
     public const IN_CONTEXT = 8;
 
-    protected $fillable = ['tenant_id', 'agent_id', 'from_agent_id', 'review_id', 'kind', 'text', 'active', 'archived_by'];
+    protected $fillable = ['tenant_id', 'agent_id', 'from_agent_id', 'review_id', 'meeting_id', 'kind', 'text', 'active', 'archived_by', 'edited_by', 'edited_at'];
 
     protected $attributes = ['active' => true];
 
     protected function casts(): array
     {
-        return ['active' => 'boolean'];
+        return ['active' => 'boolean', 'edited_at' => 'datetime'];
     }
 
     /** @return BelongsTo<Agent, $this> */

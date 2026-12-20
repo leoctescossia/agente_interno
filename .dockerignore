@@ -13,3 +13,4 @@ storage/logs/*
 public/build
 public/hot
 tests/Fixtures/media
+backups

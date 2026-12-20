@@ -11,6 +11,7 @@ final class MediaUnit
 
     /**
      * @param  Closure(): string  $highLoader  variante de alta resolução (gerada só se houver extração)
+     * @param  (Closure(): string)|null  $topLoader  parte de cima ampliada (só foto), usada na segunda leitura
      * @param  array{foco: float, brilho: float, reflexo: float, largura: int, altura: int}|null  $metrics
      */
     public function __construct(
@@ -20,10 +21,16 @@ final class MediaUnit
         public readonly ?string $text,
         public readonly ?array $metrics,
         public readonly bool $fromPdf = false,
+        private readonly ?Closure $topLoader = null,
     ) {}
 
     public function high(): string
     {
         return $this->high ??= ($this->highLoader)();
+    }
+
+    public function top(): ?string
+    {
+        return $this->topLoader !== null ? ($this->topLoader)() : null;
     }
 }

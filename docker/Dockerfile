@@ -9,7 +9,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && docker-php-ext-install pdo_pgsql pgsql intl zip bcmath pcntl gd exif \
     && rm -rf /var/lib/apt/lists/*
 # Mídia (Fase 5): GD + exif (imagens), poppler (PDF: pdfinfo/pdftotext/pdftoppm),
-# libheif-examples (heif-convert/heif-enc para HEIC), qpdf (fixtures de PDF com senha nos testes).
+# libheif-examples (heif-convert/heif-enc para HEIC), qpdf (abre PDF com a senha do cliente).
 
 COPY docker/php.ini /usr/local/etc/php/conf.d/zz-ane.ini
 COPY --from=docker.io/library/composer:2 /usr/bin/composer /usr/bin/composer

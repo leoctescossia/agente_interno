@@ -142,11 +142,22 @@ final class DocumentImpediments
         if ($value === null) {
             return false;
         }
-        $number = DocumentValidator::number($value);
-        if ($number !== null) {
-            return $number > 0;
-        }
         $text = self::fold($value);
+        // Quantidade em kWh na frase decide sozinha: "Saldo de créditos expirados no ciclo ref 12/26:
+        // 0,00 kWh" é zero (antes os dígitos da frase inteira viravam 12260 e encerravam o atendimento).
+        if (preg_match_all('/(\d[\d.]*(?:,\d+)?)\s*kwh/', $text, $kwh)) {
+            foreach ($kwh[1] as $amount) {
+                if ((DocumentValidator::number($amount) ?? 0.0) > 0) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+        // Só lê como número um valor que é número (frase com data/referência não é quantidade).
+        if (preg_match('/^\s*-?[\d.,]+\s*$/', $value)) {
+            return (DocumentValidator::number($value) ?? 0.0) > 0;
+        }
         if (self::negativeText($text)) {
             return false;
         }
@@ -159,23 +170,29 @@ final class DocumentImpediments
     }
 
     /**
+     * Mensagem padrão de impedimento documental: chama o CLIENTE pelo nome (quem está conversando,
+     * não o titular da fatura), diz de quem é a conta quando o titular é outra pessoa, não usa emoji
+     * (é uma negativa) e oferece analisar outra conta da família.
+     *
      * @param  list<string>  $motivos
+     * @param  string|null  $clientName  nome de quem conversa (`nome_cliente`)
+     * @param  string|null  $holderName  titular lido na fatura (`titular_nome`)
      */
-    public static function message(array $motivos, ?string $name = null): string
+    public static function message(array $motivos, ?string $clientName = null, ?string $holderName = null): string
     {
         $motivos = self::order($motivos);
-        if (in_array(self::ENERGIA_INJETADA, $motivos, true) || $motivos === []) {
-            return 'Ah, entendi! 😊 Como sua unidade já recebe energia injetada, não conseguimos aplicar o benefício da Alle.
+        $client = self::firstName($clientName);
+        $holder = $holderName !== null && trim($holderName) !== '' ? mb_convert_case(mb_strtolower(trim($holderName)), MB_CASE_TITLE, 'UTF-8') : null;
+        // Diz de quem é a conta só quando o titular parece ser outra pessoa (primeiro nome diferente).
+        $otherHolder = $holder !== null && ($client === null || self::fold($client) !== self::fold((string) self::firstName($holder)));
+        $opening = ($client !== null ? "$client, analisei" : 'Analisei').' a conta que você me enviou'.($otherHolder ? " (em nome de $holder)" : '');
+        $offer = 'Mas, se houver outra conta de luz na família, de pais, filhos, irmãos ou cônjuge, pode me enviar que eu fico feliz em analisar essa outra conta!';
 
-Mas posso analisar outra conta da sua família. Se tiver, é só me enviar! ⚡💚';
+        if (in_array(self::ENERGIA_INJETADA, $motivos, true) || $motivos === []) {
+            return "$opening e vi que ela já recebe energia injetada, ou seja, a unidade já gera a própria energia. Nesse caso, não conseguimos aplicar o desconto da Alle nessa conta.\n\n$offer";
         }
 
-        $firstName = self::firstName($name);
-        $greeting = $firstName !== null ? "Entendi, $firstName!" : 'Entendi!';
-
-        return $greeting.' 😊 Como você já recebe o benefício da Baixa Renda, não conseguimos aplicar o desconto da Alle.
-
-Mas posso analisar outra conta da sua família para receber o benefício. Se tiver, é só me enviar! ⚡💚';
+        return "$opening e vi que ela tem a Tarifa Social (Baixa Renda) ativa. Contas com a Tarifa Social não podem receber o desconto da Alle, por isso não conseguimos ativar o benefício nessa conta.\n\n$offer";
     }
 
     public static function firstName(?string $name): ?string

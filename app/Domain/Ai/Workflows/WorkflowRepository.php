@@ -5,7 +5,9 @@ namespace App\Domain\Ai\Workflows;
 use App\Domain\Ai\Agents\Models\Agent;
 use App\Domain\Ai\Workflows\Models\Workflow;
 use App\Domain\Ai\Workflows\Models\WorkflowVersion;
+use App\Domain\Conversation\Models\Conversation;
 use App\Domain\Support\Parameters\ParameterSnapshot;
+use App\Domain\Webhooks\Models\TeamWebhook;
 
 /** Leitura do fluxo em uso pelo tenant atual. */
 final class WorkflowRepository
@@ -18,6 +20,18 @@ final class WorkflowRepository
         }
 
         return WorkflowVersion::query()->with('workflow')->find($workflow->published_version_id);
+    }
+
+    /** Fluxo que atende uma conversa: o da equipe, se ela veio por webhook (D-157); senão, o ativo. */
+    public function versionFor(Conversation $conversation): ?WorkflowVersion
+    {
+        $webhook = $conversation->api_client_id === null ? null
+            : TeamWebhook::query()->with('workflow')->where('api_client_id', $conversation->api_client_id)->first();
+        if ($webhook === null) {
+            return $this->activeVersion();
+        }
+
+        return $webhook->hasUsableWorkflow() ? WorkflowVersion::query()->with('workflow')->find($webhook->workflow?->published_version_id) : null;
     }
 
     public function parameters(?WorkflowVersion $version): ParameterSnapshot

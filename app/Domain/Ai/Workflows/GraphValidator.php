@@ -158,6 +158,7 @@ final class GraphValidator
                     foreach ((array) ($data['atribuicoes'] ?? []) as $set) {
                         $field = is_array($set) ? (string) ($set['campo'] ?? '') : '';
                         $ok = in_array($field, ['etapa', 'nota', 'mensagem'], true)
+                            || ($field === 'imagem' && FlowImages::validKey((string) ($set['valor'] ?? '')))
                             || (str_starts_with($field, 'dados.') && $graph->field(substr($field, 6)) !== null);
                         if (! $ok) {
                             $add($node['id'], "Atribuição inválida: `$field`.");

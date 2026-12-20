@@ -10,6 +10,7 @@ use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Str;
 use RuntimeException;
+use Tests\Support\GuardsTestDatabase;
 
 /**
  * Concorrência real: processos PHP separados (tests/Concurrency/worker.php) disputando o mesmo banco
@@ -18,6 +19,7 @@ use RuntimeException;
 abstract class ConcurrencyTestCase extends BaseTestCase
 {
     use DatabaseTruncation;
+    use GuardsTestDatabase;
 
     protected function setUp(): void
     {

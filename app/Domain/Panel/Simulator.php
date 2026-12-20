@@ -3,6 +3,7 @@
 namespace App\Domain\Panel;
 
 use App\Domain\Ai\Runtime\Models\Execution;
+use App\Domain\Ai\Workflows\FlowImages;
 use App\Domain\Conversation\Enums\MessageStatus;
 use App\Domain\Conversation\Enums\TurnStatus;
 use App\Domain\Conversation\IngestResult;
@@ -59,13 +60,15 @@ final class Simulator
             'messages' => $messages->map(fn (Message $m) => [
                 'id' => $m->id,
                 'direction' => $m->direction,
-                'text' => (string) $m->content,
+                'text' => FlowImages::fromToken((string) $m->content) !== null ? '' : (string) $m->content,
+                'image' => ($image = FlowImages::fromToken((string) $m->content)) !== null ? app(FlowImages::class)->url($image) : null,
                 'status' => $m->status?->value,
                 'at' => $m->created_at->toIso8601String(),
                 'attachments' => $m->attachments->map(fn (MessageAttachment $a) => ['id' => $a->id, 'kind' => $a->kind, 'name' => $a->filename, 'status' => $a->status, 'problem' => $a->problem])->values(),
             ])->values(),
             'etapa' => $state?->etapa(),
             'agent' => $state !== null ? ($state->core['agente_responsavel'] ?? null) : null,
+            'costs' => $conversation !== null ? ConversationCosts::of($conversation->id) : null,
             'waiting' => $lastTurn !== null && ! $lastTurn->status->isFinal(),
             'lastError' => $lastTurn?->error,
             'executionId' => $execution?->id,
@@ -130,7 +133,11 @@ final class Simulator
             $mime = (string) $file->getMimeType();
             $payload['attachments'] = [[
                 'id' => 'f1',
-                'kind' => str_starts_with($mime, 'image/') ? 'image' : 'document',
+                'kind' => match (true) {
+                    str_starts_with($mime, 'image/') => 'image',
+                    str_starts_with($mime, 'audio/'), $mime === 'application/ogg', $mime === 'video/ogg' => 'audio',
+                    default => 'document',
+                },
                 'mime' => $mime,
                 'filename' => mb_substr($file->getClientOriginalName(), 0, 255),
                 'size' => (int) $file->getSize(),

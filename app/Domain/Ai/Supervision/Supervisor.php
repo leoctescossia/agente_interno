@@ -15,6 +15,8 @@ use App\Domain\Ai\Runtime\Models\Execution;
 use App\Domain\Ai\Runtime\Models\ExecutionStep;
 use App\Domain\Ai\Supervision\Models\AgentFeedback;
 use App\Domain\Ai\Supervision\Models\SupervisionReview;
+use App\Domain\Ai\Team\DeliriumWatch;
+use App\Domain\Ai\Workflows\FlowImages;
 use App\Domain\Ai\Workflows\Models\WorkflowVersion;
 use App\Domain\Ai\Workflows\WorkflowRepository;
 use App\Domain\Conversation\Models\Conversation;
@@ -26,9 +28,14 @@ use App\Domain\Knowledge\Tools\KnowledgeSearchTool;
 use App\Domain\Knowledge\Tools\ToolContext;
 use App\Domain\Knowledge\Tools\ToolRunner;
 use App\Domain\Llm\LlmException;
+use App\Domain\Media\Audio\VoiceMessage;
+use App\Domain\Media\MediaProblem;
 use App\Domain\Media\Models\MediaAnalysis;
+use App\Domain\Media\Pdf\PasswordedFiles;
+use App\Domain\Memory\ConversationState;
 use App\Domain\Memory\FieldValue;
 use App\Domain\Memory\StateRepository;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -49,6 +56,7 @@ final class Supervisor
         private readonly WorkflowRepository $workflows,
         private readonly OutboxWriter $outbox,
         private readonly StateRepository $states,
+        private readonly PromptEditor $editor,
     ) {}
 
     /**
@@ -101,10 +109,55 @@ final class Supervisor
 
         return $this->evaluate($supervisor, $version, $settings, $supervised, $base,
             fn (ProviderModel $model) => $this->toolset($version, $model, WorkflowVersion::query()->find($execution->workflow_version_id), $execution->conversation_id, $turn->id),
-            fn () => $this->brief($supervisor, $execution, $turn, $supervised),
+            fn (Collection $previous) => $this->brief($supervisor, $execution, $turn, $supervised, $previous),
             new ChatCallContext('supervisao:'.$supervisor->key, 'supervisao', $execution->conversation_id, $turn->id),
-            fn (array $correction) => $this->sendCorrection($turn, $correction),
+            fn (array $correction) => config('ane.supervision.before_send') ? SupervisionReview::CORRECTION_LATE : $this->sendCorrection($turn, $correction),
+            $settings['ajustar_atendente'],
         );
+    }
+
+    /**
+     * Revisão ANTES do envio (D-139): dentro do turno, com a resposta do agente ainda em rascunho.
+     * Se o supervisor corrigir (e puder falar com o cliente), a resposta corrigida vai no lugar da
+     * do agente, numa resposta só. Sem resposta a tempo, a do agente segue como está.
+     *
+     * @param  list<string>  $drafts  resposta do agente, ainda não enviada
+     * @param  list<MediaAnalysis>  $media  análises aplicadas neste turno
+     * @return array{review: SupervisionReview, mensagens: list<string>|null}|null
+     */
+    public function reviewBeforeSend(Agent $supervisor, Execution $execution, Turn $turn, array $drafts, ConversationState $state, array $media, int $budgetS): ?array
+    {
+        $version = $supervisor->publishedVersion;
+        if ($version === null || SupervisionReview::query()->where('supervisor_id', $supervisor->id)->where('execution_id', $execution->id)->exists()) {
+            return null;
+        }
+        $settings = Agent::supervisionSettings($version->settings);
+        $supervised = self::supervisedIn($execution, $settings['supervisiona']);
+        if ($supervised === []) {
+            return null;
+        }
+        $base = [
+            'supervisor_id' => $supervisor->id, 'supervisor_version_id' => $version->id, 'conversation_id' => $execution->conversation_id,
+            'turn_id' => $turn->id, 'execution_id' => $execution->id,
+        ];
+        $replacement = null;
+        $review = $this->evaluate($supervisor, $version, $settings, $supervised, $base,
+            fn (ProviderModel $model) => $this->toolset($version, $model, WorkflowVersion::query()->find($execution->workflow_version_id), $execution->conversation_id, $turn->id),
+            fn (Collection $previous) => $this->brief($supervisor, $execution, $turn, $supervised, $previous, $drafts, $state, $media),
+            new ChatCallContext('supervisao:'.$supervisor->key, 'supervisao', $execution->conversation_id, $turn->id),
+            function (array $correction) use (&$replacement): string {
+                $replacement = array_slice($correction, 0, 2);
+
+                return SupervisionReview::CORRECTION_REPLACED;
+            },
+            $settings['ajustar_atendente'],
+            microtime(true) + $budgetS,
+        );
+        if ($replacement !== null) {
+            $review->forceFill(['original_reply' => $drafts])->save();
+        }
+
+        return ['review' => $review, 'mensagens' => $replacement];
     }
 
     /**
@@ -133,7 +186,7 @@ final class Supervisor
 
         return $this->evaluate($supervisor, $version, $settings, $supervised, $base,
             fn (ProviderModel $model) => $this->toolset($version, $model, $this->workflows->activeVersion(), null, null),
-            fn () => $this->testBrief($supervisor, $chat, $messageId, $supervised),
+            fn (Collection $previous) => $this->testBrief($supervisor, $chat, $messageId, $supervised, $previous),
             new ChatCallContext('supervisao:'.$supervisor->key, 'supervisao'),
             fn (array $correction) => $this->appendTestCorrection($chat, $messageId, $supervisor, $correction),
         );
@@ -146,12 +199,16 @@ final class Supervisor
      * @param  array<string, AgentVersion>  $supervised
      * @param  array<string, mixed>  $base
      * @param  \Closure(ProviderModel): array<string, array{tool: ChatTool, run: \Closure(array<string, mixed>): array<string, mixed>}>  $tools
-     * @param  \Closure(): string  $brief
+     * @param  \Closure(Collection<int, AgentFeedback>): string  $brief
      * @param  \Closure(list<string>): string  $correct
+     * @param  bool  $canEdit  pode ajustar o prompt do atendente (D-138); nunca na conversa de teste do agente
+     * @param  float|null  $deadline  revisão antes do envio (D-139): instante limite (microtime)
      */
     private function evaluate(Agent $supervisor, AgentVersion $version, array $settings, array $supervised, array $base,
-        \Closure $tools, \Closure $brief, ChatCallContext $context, \Closure $correct): SupervisionReview
+        \Closure $tools, \Closure $brief, ChatCallContext $context, \Closure $correct, bool $canEdit = false, ?float $deadline = null): SupervisionReview
     {
+        // Lidos uma vez: as referências r1, r2… do material são as mesmas que resolvem `repete`.
+        $previous = self::previousFeedbacks($supervisor, $supervised);
         $model = ProviderModel::query()->with('connection')->where('enabled', true)->find($version->provider_model_id)
             ?? ($version->fallback_model_id !== null ? ProviderModel::query()->with('connection')->where('enabled', true)->find($version->fallback_model_id) : null);
         if ($model === null) {
@@ -159,12 +216,14 @@ final class Supervisor
         }
 
         try {
-            [$output, $result] = $this->ask($supervisor, $version, $model, $brief(), $tools($model), $context, array_keys($supervised));
+            [$output, $result] = $this->ask($supervisor, $version, $model, $brief($previous), $tools($model), $context, array_keys($supervised),
+                $canEdit ? self::promptsSection($supervised) : null, $deadline);
         } catch (LlmException $e) {
             return SupervisionReview::create([...$base, 'status' => SupervisionReview::FAILED, 'model_label' => $model->label, 'error' => mb_substr($e->getMessage(), 0, 2000)]);
         }
 
-        return DB::transaction(function () use ($base, $output, $result, $model, $supervisor, $supervised, $settings, $correct): SupervisionReview {
+        $edits = [];
+        $review = DB::transaction(function () use ($base, $output, $result, $model, $supervisor, $supervised, $settings, $correct, &$edits): SupervisionReview {
             $correction = $output['avaliacao'] !== 'ok' ? $output['correcao_cliente'] : [];
             $review = SupervisionReview::create([
                 ...$base,
@@ -172,6 +231,7 @@ final class Supervisor
                 'verdict' => $output['avaliacao'],
                 'score' => $output['nota'],
                 'summary' => $output['resumo'],
+                'error_types' => $output['erros'] === null ? null : array_map(fn (array $e) => ['agente' => $supervised[$e['agente']]->agent_id, 'tipo' => $e['tipo']], $output['erros']),
                 'correction' => $correction !== [] ? $correction : null,
                 'correction_status' => SupervisionReview::CORRECTION_NONE,
                 'model_label' => $model->label,
@@ -183,11 +243,14 @@ final class Supervisor
                 if ($target === null) {
                     continue;
                 }
-                AgentFeedback::create([
+                $created = AgentFeedback::create([
                     'agent_id' => $target->agent_id, 'from_agent_id' => $supervisor->id, 'review_id' => $review->id,
                     'kind' => $feedback['tipo'], 'text' => $feedback['texto'],
                     'active' => in_array($feedback['tipo'], AgentFeedback::GUIDING, true),
                 ]);
+                if ($feedback['trecho_atual'] !== null && $feedback['trecho_novo'] !== null) {
+                    $edits[] = [$created, $feedback, $target];
+                }
             }
             if ($correction !== []) {
                 $review->correction_status = $settings['corrigir_cliente'] ? $correct($correction) : SupervisionReview::CORRECTION_DISABLED;
@@ -196,22 +259,83 @@ final class Supervisor
 
             return $review;
         });
+
+        foreach ($supervised as $agentVersion) {
+            DeliriumWatch::check($review, $agentVersion->agent_id);
+        }
+
+        // Fora da transação da revisão: um ajuste recusado ou com erro não desfaz a revisão nem os retornos.
+        if ($canEdit && $edits !== []) {
+            [$created, $feedback, $target] = $edits[0]; // no máximo um ajuste por revisão
+            $repeated = self::resolveRef($feedback['repete'], $previous);
+            $this->editor->apply($supervisor, $settings, $review, $created, $repeated, $target,
+                ['trecho_atual' => (string) $feedback['trecho_atual'], 'trecho_novo' => (string) $feedback['trecho_novo']]);
+        }
+
+        return $review;
+    }
+
+    /**
+     * Retornos do supervisor que ainda valem para os supervisionados, dos mais recentes (até 10).
+     *
+     * @param  array<string, AgentVersion>  $supervised
+     * @return Collection<int, AgentFeedback>
+     */
+    private static function previousFeedbacks(Agent $supervisor, array $supervised): Collection
+    {
+        return AgentFeedback::query()->where('from_agent_id', $supervisor->id)->where('active', true)
+            ->whereIn('agent_id', array_map(fn (AgentVersion $v) => $v->agent_id, $supervised))
+            ->with(['agent', 'review'])->orderByDesc('created_at')->orderByDesc('id')->limit(10)->get();
+    }
+
+    /** @param Collection<int, AgentFeedback> $previous */
+    private static function resolveRef(?string $ref, Collection $previous): ?AgentFeedback
+    {
+        if ($ref === null || preg_match('/^\s*`?r(\d+)`?\s*$/i', $ref, $m) !== 1) {
+            return null;
+        }
+
+        return $previous->values()->get((int) $m[1] - 1);
+    }
+
+    /**
+     * Prompt publicado de cada supervisionado (só quando o supervisor pode ajustá-lo). Rascunhos e
+     * versões antigas não entram: o ajuste só vale sobre a versão que está no ar.
+     *
+     * @param  array<string, AgentVersion>  $supervised
+     */
+    private static function promptsSection(array $supervised): ?string
+    {
+        $out = [];
+        $agents = Agent::query()->whereIn('id', array_map(fn (AgentVersion $v) => $v->agent_id, $supervised))->get()->keyBy('id');
+        foreach ($supervised as $key => $version) {
+            if (! $version->exists || $agents->get($version->agent_id)?->published_version_id !== $version->id) {
+                continue;
+            }
+            $out[] = "## Prompt atual de {$version->name} (`$key`), versão {$version->version}";
+            $out[] = '<<<PROMPT';
+            $out[] = $version->prompt;
+            $out[] = 'PROMPT>>>';
+        }
+
+        return $out === [] ? null : "# Prompts dos agentes que você pode ajustar (copie `trecho_atual` daqui, literalmente)\n".implode("\n", $out);
     }
 
     /**
      * @param  array<string, array{tool: ChatTool, run: \Closure(array<string, mixed>): array<string, mixed>}>  $tools
      * @param  list<string>  $keys
-     * @return array{0: array{avaliacao: string, nota: int, resumo: string, retornos: list<array{agente: string, tipo: string, texto: string}>, correcao_cliente: list<string>}, 1: array{cost: int, latency: int}}
+     * @return array{0: array{avaliacao: string, nota: int, resumo: string, erros: list<array{agente: string, tipo: string}>|null, retornos: list<array{agente: string, tipo: string, texto: string, repete: string|null, trecho_atual: string|null, trecho_novo: string|null}>, correcao_cliente: list<string>}, 1: array{cost: int, latency: int}}
      *
      * @throws LlmException
      */
-    private function ask(Agent $supervisor, AgentVersion $version, ProviderModel $model, string $brief, array $tools, ChatCallContext $context, array $keys): array
+    private function ask(Agent $supervisor, AgentVersion $version, ProviderModel $model, string $brief, array $tools, ChatCallContext $context, array $keys, ?string $prompts = null, ?float $deadline = null): array
     {
+        $canEdit = $prompts !== null;
         $request = new ChatRequest(
-            system: trim($version->prompt)."\n\n".SupervisionContract::instructions(),
+            system: trim($version->prompt)."\n\n".SupervisionContract::instructions($canEdit, $deadline !== null).($canEdit ? "\n\n".$prompts : ''),
             messages: [ChatMessage::user($brief)],
             tools: array_values(array_map(fn (array $t) => $t['tool'], $tools)),
-            outputSchema: SupervisionContract::schema($keys),
+            outputSchema: SupervisionContract::schema($keys, $canEdit),
             schemaName: 'revisao_supervisor',
             effort: ! $model->caps()->effort ? null : match ($version->effort) {
                 'low' => 'low', 'high' => 'high', 'xhigh' => 'xhigh', 'max' => 'max', default => 'medium',
@@ -225,6 +349,14 @@ final class Supervisor
         $retries = self::FORMAT_RETRIES;
 
         while (true) {
+            if ($deadline !== null) {
+                // Cada chamada usa só o tempo que resta da revisão antes do envio.
+                $left = (int) floor($deadline - microtime(true));
+                if ($left < 5) {
+                    throw new LlmException('O tempo da revisão antes do envio acabou: a resposta do agente seguiu como estava.', retryable: false);
+                }
+                $request = $request->with(['timeoutS' => $left]);
+            }
             $result = $this->gateway->chat($model, $request, $context);
             $cost += (int) $result->costMicros;
             $latency += $result->latencyMs;
@@ -284,18 +416,27 @@ final class Supervisor
         ]];
     }
 
-    /** @param array<string, AgentVersion> $supervised */
-    private function brief(Agent $supervisor, Execution $execution, Turn $turn, array $supervised): string
+    /**
+     * @param  array<string, AgentVersion>  $supervised
+     * @param  Collection<int, AgentFeedback>  $previous
+     * @param  list<string>|null  $pending  revisão antes do envio: a resposta do agente, ainda não enviada
+     * @param  list<MediaAnalysis>|null  $mediaNow  revisão antes do envio: análises deste turno (ainda não marcadas como aplicadas)
+     */
+    private function brief(Agent $supervisor, Execution $execution, Turn $turn, array $supervised, Collection $previous,
+        ?array $pending = null, ?ConversationState $stateNow = null, ?array $mediaNow = null): string
     {
         $out = self::agentsSection($supervised);
 
         $conversation = Conversation::query()->find($execution->conversation_id);
         $state = null;
         if ($conversation !== null) {
-            $state = $this->states->load($conversation);
+            $state = $stateNow ?? $this->states->load($conversation);
             $out[] = '';
             $out[] = '# Situação';
             $out[] = '- Etapa do cliente depois do turno: '.($execution->etapa ?? $state->etapa() ?? 'não classificada');
+            foreach (PasswordedFiles::notes($turn) as $note) {
+                $out[] = "- (informado também ao agente) $note";
+            }
         }
 
         if ($state !== null) {
@@ -316,7 +457,9 @@ final class Supervisor
             }
         }
 
-        $media = $this->mediaBrief($execution->conversation_id, $turn->id);
+        $media = $mediaNow !== null
+            ? array_values(array_filter($mediaNow, fn (MediaAnalysis $a) => ($a->signals['parte_de'] ?? null) === null))
+            : $this->mediaBrief((string) $execution->conversation_id, $turn->id);
         if ($media !== []) {
             $out[] = '';
             $out[] = '# Análises de mídia deste turno (arquivos enviados pelo cliente)';
@@ -357,6 +500,9 @@ final class Supervisor
                 if ($fields !== []) {
                     $out[] = '  Campos lidos: '.mb_substr((string) json_encode($fields, JSON_UNESCAPED_UNICODE), 0, 3000);
                 }
+                foreach (self::readingNotes($analysis) as $note) {
+                    $out[] = "  $note";
+                }
                 if ($analysis->validations !== []) {
                     $out[] = '  Validações: '.mb_substr((string) json_encode($analysis->validations, JSON_UNESCAPED_UNICODE), 0, 1200);
                 }
@@ -371,7 +517,13 @@ final class Supervisor
         foreach ($messages as $m) {
             $mark = $m->turn_id === $turn->id ? '► ' : '';
             $who = $m->direction === Message::DIRECTION_OUT ? 'Atendimento' : 'Cliente';
-            $out[] = "$mark$who: ".mb_substr((string) $m->content, 0, 2000);
+            $out[] = "$mark$who: ".mb_substr(FlowImages::describe((string) $m->content), 0, 2000);
+        }
+        foreach (VoiceMessage::guidance($messages->map(fn (Message $m) => (string) $m->content)->implode("\n")) as $line) {
+            $out[] = "(Orientação do sistema ao agente: $line)";
+        }
+        foreach ($pending ?? [] as $text) {
+            $out[] = '► Atendimento (resposta do agente, AINDA NÃO ENVIADA): '.mb_substr($text, 0, 2000);
         }
 
         $out[] = '';
@@ -396,7 +548,37 @@ final class Supervisor
             }
         }
 
-        return implode("\n", [...$out, ...self::memorySection($supervisor, $supervised)]);
+        return implode("\n", [...$out, ...self::memorySection($supervisor, $previous, $execution->conversation_id)]);
+    }
+
+    /**
+     * Falha de leitura não é defeito do arquivo: sem isto, o supervisor aprova pedido de reenvio indevido (D-159).
+     *
+     * @return list<string>
+     */
+    private static function readingNotes(MediaAnalysis $analysis): array
+    {
+        if ((bool) ($analysis->signals['falha_analise'] ?? false)) {
+            return ['FALHA TÉCNICA do nosso sistema ao ler o arquivo, informada ao agente. O certo é pedir o mesmo arquivo de novo, sem culpar o arquivo.'];
+        }
+        if ($analysis->status === MediaAnalysis::REJECTED && $analysis->problems !== []) {
+            $causes = array_map(fn (string $p) => (MediaProblem::LABELS[$p] ?? $p)." (`$p`)", $analysis->problems);
+
+            return ['Causa da recusa, CONFIRMADA pelo sistema e informada ao agente: '.implode('; ', $causes).'. Dizer essa causa ao cliente e pedir o que a resolve está certo; não é invenção.'];
+        }
+        $ask = array_filter((array) ($analysis->validations['fatura']['a_confirmar'] ?? []), 'is_string');
+        if ($ask !== []) {
+            return ['LEITURA PARCIAL: a fatura é boa e foi aceita; o sistema é que não leu com certeza: '.implode(', ', $ask).'. '
+                .'O certo é perguntar ao cliente só esses dados. Dizer que a fatura está incompleta ou ruim, ou pedir outro arquivo, é erro do agente.'];
+        }
+        if (in_array(MediaProblem::INCOMPLETO, $analysis->problems, true)) {
+            $missing = array_keys(array_filter((array) ($analysis->fields ?? []), fn ($f) => ! is_array($f) || ($f['valor'] ?? null) === null));
+
+            return ['"incompleto" quer dizer que o sistema não leu algum campo obrigatório; não prova que o cliente mandou o arquivo incompleto. Não lidos: '.implode(', ', $missing).'. '
+                .'Ao pedir outro envio, o agente deve dizer o que não conseguiu ler, sem afirmar que o cliente errou; se o cliente disser que já enviou completo, repetir o mesmo pedido é falha.'];
+        }
+
+        return [];
     }
 
     /**
@@ -439,12 +621,13 @@ final class Supervisor
     }
 
     /**
-     * Orientações da gerência para o supervisor e retornos dele que ainda valem.
+     * Orientações da gerência para o supervisor e retornos dele que ainda valem, com a referência
+     * (r1, r2…) e se são desta conversa ou de outra (para o ajuste por erro repetido, D-138).
      *
-     * @param  array<string, AgentVersion>  $supervised
+     * @param  Collection<int, AgentFeedback>  $previous
      * @return list<string>
      */
-    private static function memorySection(Agent $supervisor, array $supervised): array
+    private static function memorySection(Agent $supervisor, Collection $previous, ?string $conversationId): array
     {
         $out = [];
         $orders = AgentFeedback::query()->where('agent_id', $supervisor->id)->where('active', true)->whereIn('kind', AgentFeedback::GUIDING)
@@ -457,14 +640,12 @@ final class Supervisor
             }
         }
 
-        $previous = AgentFeedback::query()->where('from_agent_id', $supervisor->id)->where('active', true)
-            ->whereIn('agent_id', array_map(fn (AgentVersion $v) => $v->agent_id, $supervised))
-            ->with('agent')->orderByDesc('created_at')->limit(10)->get();
         if ($previous->isNotEmpty()) {
             $out[] = '';
             $out[] = '# Retornos seus que ainda valem (não repita o que já foi dito; cobre se o agente insistir no erro)';
-            foreach ($previous as $feedback) {
-                $out[] = "- Para {$feedback->agent->name} ({$feedback->kind}): {$feedback->text}";
+            foreach ($previous->values() as $i => $feedback) {
+                $where = $conversationId !== null && $feedback->review?->conversation_id === $conversationId ? 'esta conversa' : 'outra conversa';
+                $out[] = '- r'.($i + 1)." · para {$feedback->agent->name} ({$feedback->kind}, $where): {$feedback->text}";
             }
         }
 
@@ -483,8 +664,11 @@ final class Supervisor
         return null;
     }
 
-    /** @param array<string, AgentVersion> $supervised */
-    private function testBrief(Agent $supervisor, AgentTestChat $chat, string $messageId, array $supervised): string
+    /**
+     * @param  array<string, AgentVersion>  $supervised
+     * @param  Collection<int, AgentFeedback>  $previous
+     */
+    private function testBrief(Agent $supervisor, AgentTestChat $chat, string $messageId, array $supervised, Collection $previous): string
     {
         $out = self::agentsSection($supervised);
         $out[] = '';
@@ -509,7 +693,7 @@ final class Supervisor
             $out[] = "$mark$who:$attachment ".mb_substr((string) ($m['text'] ?? ''), 0, 2000);
         }
 
-        return implode("\n", [...$out, ...self::memorySection($supervisor, $supervised)]);
+        return implode("\n", [...$out, ...self::memorySection($supervisor, $previous, null)]);
     }
 
     /**

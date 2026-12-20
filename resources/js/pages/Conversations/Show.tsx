@@ -1,6 +1,7 @@
 import { Link, router, useForm, usePage } from '@inertiajs/react';
 import { ArrowLeft, Eye, EyeOff, FileWarning, FlaskConical, Paperclip, PencilLine } from 'lucide-react';
 import { Fragment, useState } from 'react';
+import { type ConversationCost, ConversationCostTotal, costParts, MessageCost } from '@/components/CostNote';
 import { Dialog } from '@/components/Dialog';
 import { Empty, Json, StatusBadge, Table, Td } from '@/components/data';
 import { Badge, Button, Field, IconButton, Input, Segmented, Select, Textarea } from '@/components/ui';
@@ -22,6 +23,7 @@ interface TimelineItem {
     direction: 'in' | 'out';
     role: string;
     text: string;
+    image?: string | null;
     seq: number | null;
     status: string | null;
     shadow: boolean;
@@ -64,7 +66,6 @@ interface Props {
         status: string;
         etapa: string | null;
         agent: string | null;
-        costMicros: number;
         lastInboundAt: string | null;
         lastOutboundAt: string | null;
         apiClient: string | null;
@@ -73,6 +74,7 @@ interface Props {
     };
     revealed: boolean;
     timeline: TimelineItem[];
+    costs: ConversationCost;
     state: {
         version: number;
         rows: StateRow[];
@@ -129,7 +131,7 @@ export default function ConversationShow(props: Props) {
                             {conversation.key} <StatusBadge kind="conversation" value={conversation.status} />
                         </div>
                         <div className="truncate text-xs text-muted">
-                            Etapa {conversation.etapa ?? '—'} · responsável {conversation.agent ? `@${conversation.agent}` : '—'} · {usd(conversation.costMicros)} · {conversation.apiClient ?? 'sem cliente de API'}
+                            Etapa {conversation.etapa ?? '—'} · responsável {conversation.agent ? `@${conversation.agent}` : '—'} · <ConversationCostTotal cost={props.costs} /> · {conversation.apiClient ?? 'sem cliente de API'}
                             {conversation.shadow ? ' · modo sombra' : ''}
                         </div>
                     </div>
@@ -170,7 +172,7 @@ export default function ConversationShow(props: Props) {
             {revealed ? <div className="mx-6 mt-4 rounded-2xl bg-warning/10 px-4 py-2 text-xs text-warning">Dados pessoais revelados por tempo limitado. O acesso foi registrado na auditoria.</div> : null}
 
             <div className="p-6">
-                {tab === 'conversa' ? <Timeline items={props.timeline} /> : null}
+                {tab === 'conversa' ? <Timeline items={props.timeline} costs={props.costs} /> : null}
                 {tab === 'estado' ? <StatePanel state={props.state} /> : null}
                 {tab === 'turnos' ? <Turns {...props} url={url} base={base} /> : null}
                 {tab === 'midia' ? <Media media={props.media} revealed={revealed} /> : null}
@@ -185,10 +187,14 @@ export default function ConversationShow(props: Props) {
     );
 }
 
-function Timeline({ items }: { items: TimelineItem[] }) {
+function Timeline({ items, costs }: { items: TimelineItem[]; costs: ConversationCost }) {
     if (items.length === 0) return <Empty>Sem mensagens.</Empty>;
     return (
         <div className="mx-auto max-w-3xl space-y-3">
+            <p className="text-center text-xs text-muted">
+                <ConversationCostTotal cost={costs} />
+                {costParts(costs) ? ` (${costParts(costs)})` : ''}
+            </p>
             {items.map((m) => (
                 <div key={m.id} className={cn('flex', m.direction === 'in' ? 'justify-start' : 'justify-end')}>
                     <div className="max-w-[78%] space-y-1">
@@ -199,7 +205,12 @@ function Timeline({ items }: { items: TimelineItem[] }) {
                                 m.shadow && 'opacity-60',
                             )}
                         >
-                            {m.text || (m.attachments.length ? null : '—')}
+                            {m.image ? (
+                                <a href={m.image} target="_blank" rel="noreferrer">
+                                    <img src={m.image} alt="Imagem enviada pelo fluxo" className="max-h-72 rounded-2xl" />
+                                </a>
+                            ) : null}
+                            {m.text || (m.attachments.length || m.image ? null : '—')}
                             {m.attachments.map((a) => (
                                 <div key={a.id} className="mt-1 flex items-center gap-2 text-xs">
                                     <Paperclip className="size-3.5" />
@@ -222,6 +233,11 @@ function Timeline({ items }: { items: TimelineItem[] }) {
                             {m.status ? ` · ${m.status}` : ''}
                             {m.shadow ? ' · sombra' : ''}
                         </div>
+                        {costs.byMessage[m.id] ? (
+                            <div className="text-right">
+                                <MessageCost cost={costs.byMessage[m.id]} />
+                            </div>
+                        ) : null}
                     </div>
                 </div>
             ))}
