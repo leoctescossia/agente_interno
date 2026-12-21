@@ -33,3 +33,6 @@ Thumbs.db
 .env.production
 .env.production.db
 /backups
+
+# Pacotes de backup/instalação de produção
+ane-producao-*.tar.gz

@@ -52,5 +52,8 @@ CMD ["php-fpm"]
 
 # ---------- web: nginx com os arquivos públicos ----------
 FROM docker.io/library/nginx:1.29-bookworm AS web
-COPY docker/production/nginx.conf /etc/nginx/conf.d/default.conf
+# Como template: a imagem do nginx troca ${NGINX_LOCAL_RESOLVERS} (e só as variáveis definidas) na partida;
+# NGINX_ENTRYPOINT_LOCAL_RESOLVERS faz a imagem preencher essa variável com o DNS do container.
+ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1
+COPY docker/production/nginx.conf /etc/nginx/templates/default.conf.template
 COPY --from=vendor /var/www/html/public /var/www/html/public
