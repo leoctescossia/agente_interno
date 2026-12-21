@@ -20,6 +20,7 @@ use App\Http\Controllers\App\TeamController;
 use App\Http\Controllers\App\TeamWebhookController;
 use App\Http\Controllers\App\TwoFactorController;
 use App\Http\Controllers\App\UserController;
+use App\Http\Controllers\App\WebhookHistoryController;
 use App\Http\Controllers\App\WorkflowController;
 use App\Http\Controllers\Panel\AttachmentPreviewController;
 use App\Http\Controllers\Panel\FlowImageController;
@@ -150,6 +151,7 @@ Route::middleware(HandleInertiaRequests::class)->group(function (): void {
                 Route::get('/auditoria', [AuditController::class, 'index'])->name('panel.audit');
                 Route::get('/configuracoes', [SettingsController::class, 'index'])->name('panel.settings');
                 Route::put('/configuracoes', [SettingsController::class, 'update'])->name('panel.settings.update');
+                Route::get('/webhooks/historico', [WebhookHistoryController::class, 'index'])->name('panel.webhooks.history');
                 Route::put('/configuracoes/webhooks/{supervisor}', [TeamWebhookController::class, 'update'])->whereUuid('supervisor')->name('panel.webhooks.update');
                 Route::post('/configuracoes/webhooks/{supervisor}/novo-endereco', [TeamWebhookController::class, 'rotate'])->whereUuid('supervisor')->name('panel.webhooks.rotate');
                 Route::get('/provedores', [ProviderController::class, 'index'])->name('panel.providers');

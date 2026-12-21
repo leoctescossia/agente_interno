@@ -132,6 +132,7 @@ return [
         'wait_s' => 90,
         'max_wait_s' => 120,
         'rate_per_minute' => 600,
+        'receipts_days' => 90,   // por quanto tempo o histórico de chamadas recebidas fica guardado
     ],
     // Long-poll de GET /messages/{id}?wait=
     'wait' => [

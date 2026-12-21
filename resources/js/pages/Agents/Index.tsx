@@ -197,10 +197,6 @@ export default function AgentsIndex(props: Props) {
     const [creating, setCreating] = useState(false);
     const [tab, setTab] = useState<Tab>(props.compare ? 'versoes' : 'conversa');
 
-    useEffect(() => {
-        if (!selected && agents.length > 0) router.replace({ url: `${base}/${agents[0].id}`, preserveState: false });
-    }, [selected, agents, base]);
-
     const favorites = agents.filter((a) => a.favorite).slice(0, 6);
     const others = agents.filter((a) => !favorites.includes(a));
     const groups: { label: string; list: AgentItem[] }[] = [

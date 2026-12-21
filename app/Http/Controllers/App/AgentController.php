@@ -60,12 +60,19 @@ final class AgentController
         private readonly TenantContext $tenants,
     ) {}
 
-    public function index(Request $request, ?string $agent = null): Response
+    public function index(Request $request, ?string $agent = null): Response|RedirectResponse
     {
         $list = Agent::query()->active()->with(['model.connection', 'publishedVersion'])->orderByDesc('favorite')->orderBy('name')->get();
         $selected = $agent !== null ? $list->firstWhere('id', $agent) : null;
         if ($agent !== null && $selected === null) {
             abort(404);
+        }
+        // Sem agente escolhido, abre o primeiro já no servidor: o redirecionamento feito pelo navegador
+        // competia com o clique do usuário e deixava a tela sem responder.
+        if ($agent === null && $list->isNotEmpty()) {
+            $request->session()->reflash();   // mantém o aviso de "agente arquivado/criado" até a próxima tela
+
+            return redirect($this->url($list->first()));
         }
 
         $compare = null;

@@ -24,6 +24,7 @@ import {
     Trophy,
     Workflow,
 } from 'lucide-react';
+import { useEffect } from 'react';
 import { AgentAlerts } from '@/components/AgentAlerts';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { ThemeToggle } from '@/components/ThemeToggle';
@@ -82,6 +83,7 @@ const NAV: { title: string; items: NavItem[] }[] = [
 ];
 
 export function AppLayout({ title, children, aside, header }: { title: string; children: React.ReactNode; aside?: React.ReactNode; header?: React.ReactNode }) {
+    useReleaseBodyLock();
     const page = usePage();
     const { auth, tenant, tenants, flash } = page.props;
     const user = auth.user!;
@@ -182,6 +184,33 @@ function initials(name: string): string {
         .slice(0, 2)
         .map((p) => p[0]?.toUpperCase() ?? '')
         .join('');
+}
+
+/**
+ * O Radix trava o clique da página (`pointer-events: none` no body) enquanto um diálogo ou menu está aberto.
+ * Se a tela troca durante o fechamento (navegação do Inertia), o travamento às vezes fica para trás e a página
+ * para de responder. Aqui ele é solto quando já não há nenhum diálogo ou menu aberto.
+ */
+function useReleaseBodyLock(): void {
+    useEffect(() => {
+        const layerOpen = () => document.querySelector('[role="dialog"][data-state="open"], [role="menu"][data-state="open"], [role="alertdialog"][data-state="open"]') !== null;
+        const release = () => {
+            if (document.body.style.pointerEvents === 'none' && !layerOpen()) document.body.style.pointerEvents = '';
+        };
+        let timer: number | undefined;
+        const observer = new MutationObserver(() => {
+            window.clearTimeout(timer);
+            timer = window.setTimeout(release, 400);
+        });
+        observer.observe(document.body, { attributes: true, attributeFilter: ['style'] });
+        const off = router.on('finish', () => window.setTimeout(release, 400));
+        release();
+        return () => {
+            observer.disconnect();
+            window.clearTimeout(timer);
+            off();
+        };
+    }, []);
 }
 
 const menuContent = 'z-50 min-w-[220px] rounded-2xl border border-line bg-surface p-1.5 shadow-soft';

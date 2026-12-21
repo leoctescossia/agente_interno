@@ -16,6 +16,7 @@ use App\Domain\Media\MediaPipeline;
 use App\Domain\Panel\Role;
 use App\Domain\Tenancy\TenantContext;
 use App\Domain\Webhooks\Models\TeamWebhook;
+use App\Domain\Webhooks\Models\WebhookReceipt;
 use App\Domain\Webhooks\TeamWebhooks;
 use App\Domain\Webhooks\WebhookReplies;
 use App\Jobs\AnalyzeAttachmentJob;
@@ -221,4 +222,45 @@ it('guarda o token da Meta sem devolvê-lo ao painel nem à auditoria', function
         ->and(DB::table('team_webhooks')->value('meta_token'))->not->toContain('EAAsegredo')
         ->and(json_encode(DB::table('audit_logs')->get()))->not->toContain('EAAsegredo');
     $this->get($url)->assertInertia(fn (Assert $p) => $p->where('webhooks.0.hasMetaToken', true)->missing('webhooks.0.meta_token'))->assertDontSee('EAAsegredo');
+});
+
+it('histórico: guarda o que chegou e o que foi respondido, inclusive o que foi recusado', function () {
+    ($this->send)([[1, 'oi']])->assertOk();
+    $this->postJson('/api/webhook/'.$this->webhook->token, ['contact' => ['wa_id' => '5584999990000']], ['Authorization' => 'Bearer segredo'])->assertStatus(422);
+    ($this->as)(fn () => $this->webhook->forceFill(['enabled' => false])->save());
+    ($this->send)([[2, 'oi de novo']])->assertForbidden();
+    ($this->send)([[3, 'x']], [], str_repeat('a', 48))->assertNotFound(); // endereço desconhecido: não dá para saber de quem é
+
+    $rows = ($this->as)(fn () => WebhookReceipt::query()->orderBy('received_at')->get());
+    expect($rows)->toHaveCount(3)
+        ->and($rows[0])->http_status->toBe(200)->contact->toBe('5584999990000')->messages_count->toBe(1)->duration_ms->not->toBeNull()
+        ->and(json_decode($rows[0]->body, true)['messages'][0]['body'])->toBe('oi')
+        ->and($rows[1])->http_status->toBe(422)->result->toBe('rejeitada')
+        ->and($rows[1]->headers)->not->toHaveKey('authorization') // segredos do pedido não vão para o histórico
+        ->and($rows[2])->http_status->toBe(403)->result->toBe('rejeitada')->error_code->toBe('webhook_disabled');
+});
+
+it('histórico: o painel mostra, filtra e só o admin enxerga', function () {
+    ($this->send)([[1, 'oi']])->assertOk();
+    ($this->send)([[2, 'olá']], ['contact' => ['wa_id' => '5584888880000']])->assertOk();
+    $url = "/painel/{$this->tenant->slug}/webhooks/historico";
+
+    $this->actingAs(Panel::user(Role::Admin, tenant: $this->tenant));
+    $this->get($url)->assertInertia(fn (Assert $p) => $p->component('Webhooks/History')->has('receipts.data', 2)->where('receipts.data.0.team', 'Equipe Marta'));
+    $this->get("$url?contato=8888")->assertInertia(fn (Assert $p) => $p->has('receipts.data', 1)->where('receipts.data.0.contact', '5584888880000'));
+    $id = ($this->as)(fn () => WebhookReceipt::query()->where('contact', '5584888880000')->value('id'));
+    $this->get("$url?ver=$id")->assertInertia(fn (Assert $p) => $p->where('selected.id', $id)->where('selected.body', fn (string $b) => json_decode($b, true)['messages'][0]['body'] === 'olá'));
+
+    $this->actingAs(Panel::user(Role::Leitura, tenant: $this->tenant));
+    $this->get($url)->assertForbidden();
+});
+
+it('histórico: o expurgo apaga só o que passou do prazo', function () {
+    ($this->send)([[1, 'oi']])->assertOk();
+    $this->travel(91)->days();
+    ($this->send)([[2, 'oi']])->assertOk();
+
+    $this->artisan('ane:purge-webhook-receipts')->assertSuccessful();
+
+    expect(($this->as)(fn () => WebhookReceipt::query()->count()))->toBe(1);
 });

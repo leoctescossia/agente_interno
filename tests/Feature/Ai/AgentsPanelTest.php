@@ -239,3 +239,12 @@ it('o prompt gerado considera etapas, vizinhos e campos do fluxo ativo', functio
     expect($brief)->toContain('Qualificação')->toContain('pode_passar_a_vez_para')->toContain('Especialista')->toContain('Consumo médio (kWh)')
         ->and($flow->agents['recepcao']->fresh()->prompt_outdated)->toBeFalse();
 });
+
+it('abrir a lista de agentes já escolhe o primeiro no servidor (sem redirecionar pelo navegador)', function () {
+    $this->actingAs($this->admin);
+    $this->get($this->base)->assertOk(); // sem agentes, mostra a lista vazia
+
+    $this->post($this->base, ['name' => 'Clara', 'avatar_shape' => 'gota', 'avatar_color' => '#3366aa'])->assertRedirect();
+    $id = Agent::query()->where('name', 'Clara')->value('id');
+    $this->get($this->base)->assertRedirect($this->base.'/'.$id);
+});

@@ -4,17 +4,21 @@ namespace App\Http\Api\Webhook;
 
 use App\Domain\Ai\Team\TeamRoster;
 use App\Domain\Tenancy\TenantContext;
+use App\Domain\Webhooks\Models\TeamWebhook;
+use App\Domain\Webhooks\Models\WebhookReceipt;
 use App\Domain\Webhooks\TeamWebhooks;
+use App\Domain\Webhooks\WebhookReceipts;
 use App\Http\Api\Problem;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Context;
 use Symfony\Component\HttpFoundation\Response;
+use Throwable;
 
 /** O segredo do endereço identifica a equipe (D-157). O chat só tem um campo de URL, sem cabeçalhos. */
 final class AuthenticateWebhook
 {
-    public function __construct(private readonly TeamWebhooks $webhooks, private readonly TenantContext $tenants, private readonly TeamRoster $roster) {}
+    public function __construct(private readonly TeamWebhooks $webhooks, private readonly TenantContext $tenants, private readonly TeamRoster $roster, private readonly WebhookReceipts $receipts) {}
 
     public function handle(Request $request, Closure $next): Response
     {
@@ -24,6 +28,8 @@ final class AuthenticateWebhook
         }
 
         $this->tenants->set($webhook->tenant);
+        // Guarda a chamada antes de qualquer validação: o histórico mostra tudo que chegou neste endereço.
+        $this->record($webhook, $request);
         if (! $webhook->enabled || $this->roster->find($webhook->supervisor_id) === null) {
             throw new Problem(403, 'webhook_disabled', 'O webhook desta equipe está desligado.');
         }
@@ -38,8 +44,25 @@ final class AuthenticateWebhook
         return $next($request);
     }
 
+    private function record(TeamWebhook $webhook, Request $request): void
+    {
+        try {
+            $request->attributes->set('webhook_receipt', $this->receipts->open($webhook, $request));
+        } catch (Throwable $e) {
+            report($e); // o histórico nunca derruba o atendimento
+        }
+    }
+
     public function terminate(Request $request, Response $response): void
     {
+        $receipt = $request->attributes->get('webhook_receipt');
+        if ($receipt instanceof WebhookReceipt) {
+            try {
+                $this->receipts->close($receipt, $response);
+            } catch (Throwable $e) {
+                report($e);
+            }
+        }
         $this->tenants->clear();
     }
 }

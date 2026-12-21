@@ -1,4 +1,4 @@
-import { router, usePage } from '@inertiajs/react';
+import { Link, router, usePage } from '@inertiajs/react';
 import { Check, Copy, RefreshCw, Webhook } from 'lucide-react';
 import { useState } from 'react';
 import { Switch } from '@/components/Switch';
@@ -20,11 +20,15 @@ export interface TeamWebhook {
 const isLocal = (url: string) => /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|\[?::1)/.test(new URL(url).hostname);
 
 export function TeamWebhooks({ webhooks, maxWait }: { webhooks: TeamWebhook[]; maxWait: number }) {
+    const { tenant } = usePage().props;
     return (
         <section className="rounded-3xl border border-line bg-surface p-5">
             <header className="mb-1 flex items-center gap-2">
                 <Webhook className="size-4 text-muted" />
                 <h2 className="text-sm font-semibold">Webhooks das equipes</h2>
+                <Link href={`/painel/${tenant?.slug}/webhooks/historico`} className="ml-auto text-xs text-accent hover:underline">
+                    Ver histórico de recebimentos
+                </Link>
             </header>
             <p className="mb-4 text-sm text-muted">
                 Cole o endereço da equipe no campo de webhook do número, no sistema de chats. Ele envia as mensagens e os arquivos, e a resposta do agente volta na mesma chamada.
