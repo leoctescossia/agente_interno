@@ -1,0 +1,36 @@
+# Servidor web do Núcleo Ane (FrankenPHP). Só HTTP: o TLS termina no proxy do host (Traefik do Easypanel).
+{
+	admin off
+	auto_https off
+	frankenphp {
+		# Cada conversa esperando resposta no webhook das equipes ocupa uma thread por até 120 s (ane.webhook.max_wait_s).
+		num_threads 40
+		max_threads 80
+	}
+}
+
+{$SERVER_NAME::8080} {
+	root * /var/www/html/public
+	encode zstd gzip
+	request_body {
+		max_size 55MB   # anexos multipart (ane.media.max_upload_bytes = 50 MB) + payload
+	}
+
+	# Reverb (tempo real do painel): só o WebSocket (/app), na mesma origem. A API HTTP do Reverb (/apps)
+	# fica interna: o app publica direto em 127.0.0.1:8081.
+	handle /app/* {
+		reverse_proxy 127.0.0.1:8081
+	}
+
+	@static path /build/* /css/* /js/* /fonts/*
+	header @static Cache-Control "public, max-age=31536000, immutable"
+
+	# Nada de arquivos ocultos (exceto .well-known).
+	@hidden {
+		path_regexp hidden /\.
+		not path /.well-known/*
+	}
+	respond @hidden 404
+
+	php_server
+}

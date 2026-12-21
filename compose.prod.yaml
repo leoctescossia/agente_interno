@@ -1,5 +1,7 @@
 # Produção num único host (D-91). Para banco e Redis gerenciados, remova os serviços postgres/redis
 # e aponte DB_HOST/REDIS_HOST no .env.production.
+# O serviço `app` é um container só (FrankenPHP + supervisor: web, Horizon, scheduler e Reverb). No .env.production
+# use REVERB_HOST=127.0.0.1 (o Reverb roda dentro do mesmo container).
 #
 #   podman compose -f compose.prod.yaml build
 #   podman compose -f compose.prod.yaml run --rm app php artisan migrate --force
@@ -7,58 +9,24 @@
 #   podman compose -f compose.prod.yaml up -d
 name: ane-prod
 
-x-app: &app
-  image: localhost/ane-app:prod
-  build:
-    context: .
-    dockerfile: docker/production/Dockerfile
-    target: app
-  env_file: .env.production
-  restart: unless-stopped
-  volumes:
-    # Só necessário com ANE_MEDIA_DISK=media (disco local); com media_s3 pode ser removido.
-    - media:/var/www/html/storage/app/private/media
-  depends_on:
-    postgres: { condition: service_healthy }
-    redis: { condition: service_healthy }
-
 services:
   app:
-    <<: *app
-    healthcheck:
-      test: ["CMD-SHELL", "php -r 'exit(@fsockopen(\"127.0.0.1\", 9000) ? 0 : 1);'"]
-      interval: 10s
-      timeout: 3s
-      retries: 5
-
-  web:
-    image: localhost/ane-web:prod
+    image: localhost/ane-app:prod
     build:
       context: .
       dockerfile: docker/production/Dockerfile
-      target: web
+    env_file: .env.production
     restart: unless-stopped
-    ports: ["8080:8080"]   # atrás do balanceador com TLS
-    depends_on:
-      app: { condition: service_healthy }
-      reverb: { condition: service_started }
-
-  horizon:
-    <<: *app
-    command: ["php", "artisan", "horizon"]
+    ports: ["${ANE_WEB_BIND:-127.0.0.1:8080}:8080"]   # atrás do balanceador com TLS
     stop_grace_period: 160s   # deixa o turno em andamento terminar (timeout do ProcessTurnJob: 150 s)
-
-  scheduler:
-    <<: *app
-    command: ["php", "artisan", "schedule:work"]
-
-  # Tempo real do painel (execuções ao vivo). O nginx (`web`) encaminha o WebSocket (/app) para cá; o navegador
-  # conecta na mesma origem do painel. O app publica em REVERB_HOST=reverb, REVERB_PORT=8081, REVERB_SCHEME=http.
-  reverb:
-    <<: *app
-    command: ["php", "artisan", "reverb:start", "--host=0.0.0.0", "--port=8081"]
+    volumes:
+      # Só necessário com ANE_MEDIA_DISK=media (disco local); com media_s3 pode ser removido.
+      - media:/var/www/html/storage/app/private/media
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
     healthcheck:
-      test: ["CMD-SHELL", "php -r 'exit(@fsockopen(\"127.0.0.1\", 8081) ? 0 : 1);'"]
+      test: ["CMD-SHELL", "php -r 'exit(@fsockopen(\"127.0.0.1\", 8080) ? 0 : 1);'"]
       interval: 10s
       timeout: 3s
       retries: 5

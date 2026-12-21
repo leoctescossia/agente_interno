@@ -4,18 +4,22 @@ Guia para subir, monitorar e manter o Núcleo Ane. As decisões estão em [`DECI
 
 ## 1. Componentes
 
-| Serviço | Imagem | Função |
+| Processo (dentro do container `app`) | Função |
+|---|---|
+| `web` (FrankenPHP/Caddy) | API (`/api`), painel (`/painel`, login em `/entrar`) e estáticos. Porta 8080 só em HTTP, atrás do proxy com TLS (Traefik do Easypanel, balanceador). Encaminha o WebSocket (`/app`) para o Reverb, na mesma origem. |
+| `horizon` | Filas `turns`, `media`, `deliveries`, `knowledge`, `default` (dry-run). |
+| `scheduler` | Sweepers (rede de segurança da fila), expurgo de mídia e do histórico de webhooks, batimento do health. |
+| `reverb` | Tempo real do painel (execuções ao vivo, simulador), em `127.0.0.1:8081`. Fora do ar, o painel só deixa de atualizar sozinho. |
+
+A imagem é uma só (`ane-app`, `docker/production/Dockerfile`): não há nginx nem php-fpm, e o `supervisor` mantém os quatro processos (`docker/production/supervisord.conf`). Se um cair, ele sobe de novo. No `.env.production`, use `REVERB_HOST=127.0.0.1`.
+
+| Serviço externo | | Função |
 |---|---|---|
-| `web` | `ane-web` (nginx) | Estáticos (`public/`) e proxy para o php-fpm. Porta 8080, atrás do balanceador com TLS. |
-| `app` | `ane-app` (php-fpm) | API (`/api`) e painel (`/painel`, login em `/entrar`). |
-| `horizon` | `ane-app` | Filas `turns`, `media`, `deliveries`, `knowledge`, `default` (dry-run). |
-| `scheduler` | `ane-app` | Sweepers (rede de segurança da fila), expurgo de mídia, batimento do health. |
-| `reverb` | `ane-app` | Tempo real do painel (execuções ao vivo, simulador). O nginx encaminha o WebSocket (`/app`) na mesma origem; o app publica direto em `reverb:8081`. Fora do ar, o painel só deixa de atualizar sozinho. |
 | PostgreSQL 17 + pgvector | | Fonte da verdade. Precisa de backup. |
 | Redis 7 | | Fila, locks, debounce, cache e sessão. Não precisa de backup (tudo é refeito a partir do banco). Use `maxmemory-policy noeviction`. |
 | S3 (bucket privado) | | Arquivos de mídia (`ANE_MEDIA_DISK=media_s3`). |
 
-A imagem `ane-web` leva o painel React já compilado (`public/build`, estágio `assets` do Dockerfile); a configuração de tempo real não entra no build: vai ao navegador em tempo de execução. A imagem `ane-app` não tem dependências de desenvolvimento, roda como `www-data`, usa opcache sem revalidação (código só muda com imagem nova) e gera os caches de config/rotas/views ao iniciar (`docker/production/entrypoint.sh`).
+A imagem leva o painel React já compilado (`public/build`, estágio `assets` do Dockerfile); a configuração de tempo real não entra no build: vai ao navegador em tempo de execução. Ela não tem dependências de desenvolvimento, roda como `www-data`, usa opcache sem revalidação (código só muda com imagem nova) e gera os caches de config/rotas/views ao iniciar (`docker/production/entrypoint.sh`).
 
 ## 2. Primeiro deploy
 
@@ -112,3 +116,12 @@ scripts/pg-restore-check.sh          # restaura o mais recente num banco tempor�
 - Cabeçalhos em todas as respostas: `X-Content-Type-Options`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy`, `Permissions-Policy` e HSTS em HTTPS.
 - Painel: 2FA obrigatório (`ANE_PANEL_REQUIRE_MFA=true`), cookies `Secure`/`HttpOnly`, sessão criptografada.
 - Restrinja `/painel`, `/entrar` e `/horizon` por rede (VPN ou lista de IPs) se possível; a API (`/api`) é a única superfície que precisa ficar pública para o sistema chamador.
+
+## Easypanel (ou outro host de containers com proxy próprio)
+
+- Crie um serviço de aplicação a partir do `docker/production/Dockerfile` (contexto na raiz do repositório) e aponte o domínio para a **porta 8080**. O TLS fica com o proxy do Easypanel: preencha `ANE_TRUSTED_PROXIES` (IP/CIDR do proxy ou `*`) e `APP_URL` com `https://...`.
+- Variáveis: as do `.env.production.example`, sendo `DB_HOST`/`REDIS_HOST` os nomes dos serviços de banco e Redis no Easypanel (com o prefixo do projeto) e `REVERB_HOST=127.0.0.1`. `APP_KEY`, `ANE_API_KEY_PEPPER`, `REVERB_APP_KEY` e `REVERB_APP_SECRET` são obrigatórios.
+- Migrations: rode `php artisan migrate --force` no terminal do serviço a cada deploy (a imagem não as roda sozinha).
+- Uma réplica só. O container leva Horizon, scheduler e Reverb; várias réplicas duplicariam esses processos.
+- Dê ao serviço um tempo de parada de pelo menos 160 s (o Horizon deixa o turno em andamento terminar).
+- O Postgres precisa ser a imagem `pgvector/pgvector:pg17` (a extensão `vector` é criada pela migration).

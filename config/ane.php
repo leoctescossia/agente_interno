@@ -95,7 +95,7 @@ return [
         // 3: texto do PDF sem os dados do documento (CNH-e) não rebaixa a leitura (D-146).
         // 4: saldo de créditos "ref 12/26: 0,00 kWh" não é energia injetada (D-146).
         'pipeline_version' => '5',
-        // Mudou? Ajuste junto: docker/php.ini, docker/production/nginx.conf e resources/js/lib/upload.ts.
+        // Mudou? Ajuste junto: docker/php.ini, docker/production/Caddyfile e resources/js/lib/upload.ts.
         'max_upload_bytes' => 50 * 1024 * 1024,
         'max_download_bytes' => 50 * 1024 * 1024,
         'download_timeout_s' => 20,

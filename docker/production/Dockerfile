@@ -1,20 +1,21 @@
-# Imagem de PRODUÇÃO do Núcleo Ane (D-91).
-#   podman build -f docker/production/Dockerfile --target app -t ane-app .   → php-fpm (API, painel, Horizon, scheduler, Reverb)
-#   podman build -f docker/production/Dockerfile --target web -t ane-web .   → nginx (estáticos + proxy para o php-fpm)
+# Imagem de PRODUÇÃO do Núcleo Ane (D-91), um container só, para o Easypanel (ou qualquer host de containers).
+#   podman build -f docker/production/Dockerfile -t ane-app .
+#
+# FrankenPHP (PHP com o servidor HTTP Caddy embutido): não há nginx nem php-fpm. O proxy do host (Traefik do
+# Easypanel) fala HTTP com a porta 8080. O supervisor mantém no mesmo container: o servidor web (API e painel),
+# o Horizon (filas), o scheduler e o Reverb (tempo real; o Caddy encaminha /app para ele, na mesma origem).
+# Migrations NÃO rodam aqui: rode `php artisan migrate --force` como passo separado do deploy.
 
-# ---------- base: PHP com as extensões e ferramentas de mídia ----------
-FROM docker.io/library/php:8.4-fpm-bookworm AS base
+# ---------- base: PHP (FrankenPHP) com as extensões e ferramentas de mídia ----------
+FROM docker.io/dunglas/frankenphp:1-php8.4-bookworm AS base
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        libpq-dev libicu-dev libzip-dev libpng-dev libjpeg62-turbo-dev libwebp-dev libfreetype6-dev \
-        poppler-utils qpdf libheif-examples \
-    && docker-php-ext-configure gd --with-jpeg --with-webp --with-freetype \
-    && docker-php-ext-install pdo_pgsql pgsql intl zip bcmath pcntl gd exif opcache \
-    && rm -rf /var/lib/apt/lists/*
+        poppler-utils qpdf libheif-examples supervisor \
+    && rm -rf /var/lib/apt/lists/* \
+    && install-php-extensions pdo_pgsql pgsql intl zip bcmath pcntl gd exif opcache
 
 COPY docker/php.ini /usr/local/etc/php/conf.d/zz-ane.ini
 COPY docker/production/php-production.ini /usr/local/etc/php/conf.d/zz-ane-production.ini
-COPY docker/production/www.conf /usr/local/etc/php-fpm.d/zz-ane.conf
 WORKDIR /var/www/html
 
 # ---------- assets: painel React compilado (Vite) ----------
@@ -39,21 +40,19 @@ RUN composer dump-autoload --optimize --classmap-authoritative --no-dev \
     && php artisan package:discover --ansi \
     && rm -f bootstrap/cache/config.php bootstrap/cache/routes-*.php
 
-# ---------- app: php-fpm, usuário sem privilégios ----------
+# ---------- app: o que roda em produção, com usuário sem privilégios ----------
 FROM base AS app
 COPY --from=vendor --chown=www-data:www-data /var/www/html /var/www/html
 COPY docker/production/entrypoint.sh /usr/local/bin/ane-entrypoint
+COPY docker/production/Caddyfile /etc/caddy/Caddyfile
+COPY docker/production/supervisord.conf /etc/supervisor/ane-supervisord.conf
 RUN chmod +x /usr/local/bin/ane-entrypoint \
     && mkdir -p storage/app/private storage/framework/cache storage/framework/sessions storage/framework/views storage/logs \
-    && chown -R www-data:www-data storage bootstrap/cache
+        /data/caddy /config/caddy \
+    && chown -R www-data:www-data storage bootstrap/cache /data /config
+# O Caddy guarda estado em XDG_*; o usuário sem privilégios só escreve nesses diretórios.
+ENV XDG_DATA_HOME=/data XDG_CONFIG_HOME=/config SERVER_NAME=:8080
 USER www-data
+EXPOSE 8080
 ENTRYPOINT ["ane-entrypoint"]
-CMD ["php-fpm"]
-
-# ---------- web: nginx com os arquivos públicos ----------
-FROM docker.io/library/nginx:1.29-bookworm AS web
-# Como template: a imagem do nginx troca ${NGINX_LOCAL_RESOLVERS} (e só as variáveis definidas) na partida;
-# NGINX_ENTRYPOINT_LOCAL_RESOLVERS faz a imagem preencher essa variável com o DNS do container.
-ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1
-COPY docker/production/nginx.conf /etc/nginx/templates/default.conf.template
-COPY --from=vendor /var/www/html/public /var/www/html/public
+CMD ["supervisord", "-c", "/etc/supervisor/ane-supervisord.conf"]
