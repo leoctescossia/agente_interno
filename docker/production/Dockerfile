@@ -54,5 +54,10 @@ RUN chmod +x /usr/local/bin/ane-entrypoint \
 ENV XDG_DATA_HOME=/data XDG_CONFIG_HOME=/config SERVER_NAME=:8080
 USER www-data
 EXPOSE 8080
+# A imagem base verifica o admin do Caddy (:2019), que está desligado no Caddyfile: sem esta troca o container
+# ficaria "unhealthy" e o Swarm o recriaria em loop. Aqui só conta se o servidor web responde (qualquer status
+# HTTP serve: um banco fora do ar não deve reiniciar o container). start-period cobre a subida do PHP.
+HEALTHCHECK --interval=15s --timeout=5s --start-period=60s --retries=5 \
+    CMD curl -s -o /dev/null --max-time 4 http://127.0.0.1:8080/api/health || exit 1
 ENTRYPOINT ["ane-entrypoint"]
 CMD ["supervisord", "-c", "/etc/supervisor/ane-supervisord.conf"]
