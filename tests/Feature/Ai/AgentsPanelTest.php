@@ -13,8 +13,10 @@ use App\Domain\Llm\Models\LlmCall;
 use App\Domain\Panel\Models\AuditLog;
 use App\Domain\Panel\Role;
 use App\Domain\Tenancy\TenantContext;
+use App\Providers\AppServiceProvider;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\URL;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\Support\AgentFlow;
 use Tests\Support\FakeChatDriver;
@@ -247,4 +249,15 @@ it('abrir a lista de agentes já escolhe o primeiro no servidor (sem redireciona
     $this->post($this->base, ['name' => 'Clara', 'avatar_shape' => 'gota', 'avatar_color' => '#3366aa'])->assertRedirect();
     $id = Agent::query()->where('name', 'Clara')->value('id');
     $this->get($this->base)->assertRedirect($this->base.'/'.$id);
+});
+
+it('atrás de proxy https, o redirecionamento do servidor sai em https (APP_URL https)', function () {
+    $this->actingAs($this->admin);
+    $this->post($this->base, ['name' => 'Clara', 'avatar_shape' => 'gota', 'avatar_color' => '#3366aa'])->assertRedirect();
+
+    config(['app.url' => 'https://painel.exemplo.com']);
+    AppServiceProvider::forceHttpsFromAppUrl();
+
+    $this->get($this->base)->assertRedirectContains('https://');
+    URL::forceScheme('http'); // não vaza para os outros testes
 });

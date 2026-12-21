@@ -11,6 +11,7 @@ import {
     Bot,
     ChevronsUpDown,
     Coins,
+    Contact,
     FlaskConical,
     LogOut,
     MessagesSquare,
@@ -65,6 +66,7 @@ const NAV: { title: string; items: NavItem[] }[] = [
     {
         title: 'Atendimento',
         items: [
+            { label: 'Clientes', icon: Contact, path: 'clientes' },
             { label: 'Conversas', icon: MessagesSquare, path: 'conversas' },
             { label: 'Entregas', icon: Send, path: 'entregas' },
             { label: 'Base de conhecimento', icon: BookOpen, path: 'conhecimento' },

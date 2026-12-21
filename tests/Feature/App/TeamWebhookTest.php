@@ -11,6 +11,8 @@ use App\Domain\Conversation\Models\Message;
 use App\Domain\Conversation\Models\MessageAttachment;
 use App\Domain\Conversation\Models\Turn;
 use App\Domain\Conversation\Turn\TurnOrchestrator;
+use App\Domain\Delivery\Enums\DeliveryStatus;
+use App\Domain\Delivery\Models\Delivery;
 use App\Domain\Media\Fetch\HostResolver;
 use App\Domain\Media\MediaPipeline;
 use App\Domain\Panel\Role;
@@ -19,8 +21,11 @@ use App\Domain\Webhooks\Models\TeamWebhook;
 use App\Domain\Webhooks\Models\WebhookReceipt;
 use App\Domain\Webhooks\TeamWebhooks;
 use App\Domain\Webhooks\WebhookReplies;
+use App\Domain\Webhooks\WhatsAppSender;
 use App\Jobs\AnalyzeAttachmentJob;
+use App\Jobs\SendWhatsAppRepliesJob;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\Support\AgentFlow;
 use Tests\Support\Panel;
@@ -263,4 +268,53 @@ it('histórico: o expurgo apaga só o que passou do prazo', function () {
     $this->artisan('ane:purge-webhook-receipts')->assertSuccessful();
 
     expect(($this->as)(fn () => WebhookReceipt::query()->count()))->toBe(1);
+});
+
+it('com o envio pela Meta ligado, o texto antes da imagem segue na resposta e a imagem com o que vem depois sai pela Meta, na ordem, avisando o agregador', function () {
+    Queue::fake();
+    $this->webhook->forceFill(['meta_token' => 'token-meta', 'send_images' => true, 'outbound_log_url' => 'https://agregador.test/api/n8n/log-outbound', 'outbound_sent_by' => 'cobranca'])->saveQuietly();
+    $url = 'https://app.test/saida/t/exemplo.png?signature=abc';
+    $seed = fn () => ($this->as)(fn () => Delivery::create(['conversation_id' => Conversation::query()->sole()->id, 'api_client_id' => $this->webhook->api_client_id, 'delivery_seq' => Delivery::query()->max('delivery_seq') + 1,
+        'event' => Delivery::EVENT_RESPONSE_READY, 'status' => DeliveryStatus::Skipped, 'payload' => ['messages' => [
+            ['seq' => 1, 'type' => 'text', 'text' => 'Preciso da sua conta.'], ['seq' => 2, 'type' => 'image', 'text' => '', 'image_url' => $url],
+            ['seq' => 3, 'type' => 'text', 'text' => 'Enviei um exemplo de foto.', 'delay_ms' => 1500],
+        ]]]));
+    $call = fn (int $id) => ($this->send)([[$id, 'oi']], ['number' => ['phone_number_id' => '1581189455078390']]);
+
+    ($this->send)([[1, 'oi']])->assertOk();
+    $seed();
+    $call(2)->assertOk()->assertHeader('Ane-Status', 'respondida')->assertExactJson([['reply' => 'Preciso da sua conta.']]);
+    Queue::assertPushed(SendWhatsAppRepliesJob::class, fn ($job) => $job->phoneNumberId === '1581189455078390' && $job->to === '5584999990000' && $job->delay === 3
+        && array_column($job->messages, 'type') === ['image', 'text'] && $job->messages[0]['image_url'] === $url);
+
+    // O job manda cada item pela Meta, na ordem, e avisa o agregador (sem autenticação) com o wamid de cada um.
+    Http::fake(['graph.facebook.com/*' => Http::sequence()->push(['messages' => [['id' => 'wamid.IMG']]])->push(['messages' => [['id' => 'wamid.TXT']]]), 'agregador.test/*' => Http::response(['ok' => true])]);
+    $job = Queue::pushedJobs()[SendWhatsAppRepliesJob::class][0]['job'];
+    $this->travelTo(now()); // sem esperar de verdade entre as mensagens
+    $job->handle(app(TenantContext::class), app(WhatsAppSender::class));
+    $sent = Http::recorded()->map(fn ($pair) => $pair[0])->values();
+    expect($sent->map(fn ($r) => parse_url($r->url(), PHP_URL_HOST).'|'.($r['type'] ?? '?'))->all())->toBe([
+        'graph.facebook.com|image', 'agregador.test|image', 'graph.facebook.com|text', 'agregador.test|text']);
+    expect($sent[0]->hasHeader('Authorization', 'Bearer token-meta'))->toBeTrue()->and($sent[0]['image']['link'])->toBe($url)->and($sent[0]['to'])->toBe('5584999990000')
+        ->and($sent[1]->hasHeader('Authorization'))->toBeFalse()->and($sent[1]['wamid'])->toBe('wamid.IMG')->and($sent[1]['media_link'])->toBe($url)->and($sent[1]['sent_by'])->toBe('cobranca')
+        ->and($sent[2]['text']['body'])->toBe('Enviei um exemplo de foto.')->and($sent[3]['body'])->toBe('Enviei um exemplo de foto.')->and($sent[3]['wamid'])->toBe('wamid.TXT');
+});
+
+it('envio pela Meta desligado ou sem o token: tudo segue na resposta, a imagem como link', function () {
+    $url = 'https://app.test/saida/t/exemplo.png?signature=abc';
+    $seed = fn () => ($this->as)(fn () => Delivery::create(['conversation_id' => Conversation::query()->sole()->id, 'api_client_id' => $this->webhook->api_client_id, 'delivery_seq' => Delivery::query()->max('delivery_seq') + 1,
+        'event' => Delivery::EVENT_RESPONSE_READY, 'status' => DeliveryStatus::Skipped, 'payload' => ['messages' => [
+            ['seq' => 1, 'type' => 'text', 'text' => 'Segue:'], ['seq' => 2, 'type' => 'image', 'text' => '', 'image_url' => $url]]]]));
+    $call = fn (int $id) => ($this->send)([[$id, 'oi']], ['number' => ['phone_number_id' => '1581189455078390']]);
+    $expected = [['reply' => "Segue:\n\n$url"]];
+    Queue::fake();
+    ($this->send)([[1, 'oi']])->assertOk();
+
+    $seed();
+    $call(2)->assertOk()->assertExactJson($expected); // desligado
+    $this->webhook->forceFill(['send_images' => true])->saveQuietly();
+    $seed();
+    $call(3)->assertOk()->assertExactJson($expected); // sem token da Meta
+    Queue::assertNotPushed(SendWhatsAppRepliesJob::class);
+
 });

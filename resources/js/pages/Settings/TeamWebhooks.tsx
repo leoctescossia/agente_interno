@@ -12,6 +12,9 @@ export interface TeamWebhook {
     workflowId: string | null;
     waitS: number;
     hasMetaToken: boolean;
+    sendImages: boolean;
+    outboundLogUrl: string | null;
+    outboundSentBy: string;
     lastReceivedAt: string | null;
     workflows: { id: string; name: string }[];
 }
@@ -26,14 +29,22 @@ export function TeamWebhooks({ webhooks, maxWait }: { webhooks: TeamWebhook[]; m
             <header className="mb-1 flex items-center gap-2">
                 <Webhook className="size-4 text-muted" />
                 <h2 className="text-sm font-semibold">Webhooks das equipes</h2>
-                <Link href={`/painel/${tenant?.slug}/webhooks/historico`} className="ml-auto text-xs text-accent hover:underline">
-                    Ver histórico de recebimentos
-                </Link>
+                <span className="ml-auto flex gap-4 text-xs">
+                    <Link href={`/painel/${tenant?.slug}/configuracoes/distribuicao`} className="text-accent hover:underline">
+                        Distribuição de clientes
+                    </Link>
+                    <Link href={`/painel/${tenant?.slug}/webhooks/historico`} className="text-accent hover:underline">
+                        Ver histórico de recebimentos
+                    </Link>
+                </span>
             </header>
             <p className="mb-4 text-sm text-muted">
-                Cole o endereço da equipe no campo de webhook do número, no sistema de chats. Ele envia as mensagens e os arquivos, e a resposta do agente volta na mesma chamada.
+                Cole o endereço da equipe no campo de webhook do número, no sistema de chats. Ele envia as mensagens e os arquivos, e a resposta do agente volta
+                na mesma chamada.
             </p>
-            {webhooks.length === 0 ? <p className="text-sm text-faint">Nenhuma equipe ainda. Uma equipe é um supervisor publicado com os atendentes dele.</p> : null}
+            {webhooks.length === 0 ? (
+                <p className="text-sm text-faint">Nenhuma equipe ainda. Uma equipe é um supervisor publicado com os atendentes dele.</p>
+            ) : null}
             <div className="divide-y divide-line">
                 {webhooks.map((w) => (
                     <TeamRow key={w.id} webhook={w} maxWait={maxWait} />
@@ -47,9 +58,15 @@ function TeamRow({ webhook: w, maxWait }: { webhook: TeamWebhook; maxWait: numbe
     const { tenant } = usePage().props;
     const [saving, setSaving] = useState(false);
     const [metaToken, setMetaToken] = useState('');
+    const [logUrl, setLogUrl] = useState(w.outboundLogUrl ?? '');
+    const [sentBy, setSentBy] = useState(w.outboundSentBy);
     const [copied, setCopied] = useState(false);
     const base = `/painel/${tenant?.slug}/configuracoes/webhooks/${w.id}`;
-    const options = { preserveScroll: true, onStart: () => setSaving(true), onFinish: () => setSaving(false) };
+    const options = {
+        preserveScroll: true,
+        onStart: () => setSaving(true),
+        onFinish: () => setSaving(false),
+    };
     const save = (data: Record<string, string | number | boolean | null>) => router.put(base, data, options);
     const waits = [...new Set([25, 55, 90, maxWait, w.waitS])].filter((s) => s <= maxWait).sort((a, b) => a - b);
 
@@ -70,7 +87,9 @@ function TeamRow({ webhook: w, maxWait }: { webhook: TeamWebhook; maxWait: numbe
                 <div className="min-w-0 flex-1">
                     <p className="text-sm font-medium">{w.name}</p>
                     <p className="mt-0.5 text-xs text-faint">
-                        {w.lastReceivedAt ? `Última mensagem recebida em ${new Date(w.lastReceivedAt).toLocaleString('pt-BR')}` : 'Nenhuma mensagem recebida ainda'}
+                        {w.lastReceivedAt
+                            ? `Última mensagem recebida em ${new Date(w.lastReceivedAt).toLocaleString('pt-BR')}`
+                            : 'Nenhuma mensagem recebida ainda'}
                     </p>
                 </div>
                 <Switch checked={w.enabled} onChange={(v) => save({ enabled: v })} label={`Webhook da ${w.name}`} disabled={saving} />
@@ -89,7 +108,10 @@ function TeamRow({ webhook: w, maxWait }: { webhook: TeamWebhook; maxWait: numbe
                         </div>
                     </Field>
                     {isLocal(w.url) ? (
-                        <p className="text-xs text-warning">Este endereço só funciona neste computador. Para o sistema de chats alcançar, abra o painel pelo endereço público do servidor e copie de lá.</p>
+                        <p className="text-xs text-warning">
+                            Este endereço só funciona neste computador. Para o sistema de chats alcançar, abra o painel pelo endereço público do servidor e
+                            copie de lá.
+                        </p>
                     ) : null}
                     <div className="grid gap-3 sm:grid-cols-2">
                         <Field label="Fluxo que atende">
@@ -106,7 +128,10 @@ function TeamRow({ webhook: w, maxWait }: { webhook: TeamWebhook; maxWait: numbe
                                 ))}
                             </Select>
                         </Field>
-                        <Field label="Espera máxima pela resposta" hint="Use menos que o tempo limite do sistema de chats. O que passar do tempo sai na próxima mensagem do cliente.">
+                        <Field
+                            label="Espera máxima pela resposta"
+                            hint="Use menos que o tempo limite do sistema de chats. O que passar do tempo sai na próxima mensagem do cliente."
+                        >
                             <Select value={w.waitS} disabled={saving} onChange={(e) => save({ wait_s: Number(e.target.value) })}>
                                 {waits.map((s) => (
                                     <option key={s} value={s}>
@@ -118,7 +143,7 @@ function TeamRow({ webhook: w, maxWait }: { webhook: TeamWebhook; maxWait: numbe
                     </div>
                     <Field
                         label="Token da Meta (opcional)"
-                        hint="Só é usado quando o link principal do arquivo falha e é preciso baixar direto da Meta. É o mesmo token da credencial “META API OFICIAL” do n8n, sem a palavra Bearer."
+                        hint="Baixa o arquivo direto da Meta quando o link principal falha e, se “Enviar imagens” estiver ligado, envia as imagens do agente. É o mesmo token da credencial “META API OFICIAL” do n8n, sem a palavra Bearer."
                     >
                         <div className="flex items-center gap-2">
                             <Input
@@ -132,7 +157,16 @@ function TeamRow({ webhook: w, maxWait }: { webhook: TeamWebhook; maxWait: numbe
                                 type="button"
                                 size="sm"
                                 disabled={saving || metaToken.trim() === ''}
-                                onClick={() => router.put(base, { meta_token: metaToken.trim() }, { ...options, onSuccess: () => setMetaToken('') })}
+                                onClick={() =>
+                                    router.put(
+                                        base,
+                                        { meta_token: metaToken.trim() },
+                                        {
+                                            ...options,
+                                            onSuccess: () => setMetaToken(''),
+                                        },
+                                    )
+                                }
                             >
                                 Salvar
                             </Button>
@@ -143,6 +177,59 @@ function TeamRow({ webhook: w, maxWait }: { webhook: TeamWebhook; maxWait: numbe
                             ) : null}
                         </div>
                     </Field>
+                    <div className="space-y-3 rounded-2xl border border-line p-4">
+                        <div className="flex items-start justify-between gap-4">
+                            <div>
+                                <div className="text-sm font-medium">Enviar imagem e instruções pelo WhatsApp</div>
+                                <p className="mt-0.5 text-xs text-muted">
+                                    O chat só lê o texto da resposta, então a imagem do agente (ex.: exemplo de fatura) chegava como link. Ligado, o texto que
+                                    vem antes da imagem segue na resposta, e o Ane envia pela API oficial da Meta (com o token acima) a imagem e as mensagens
+                                    que vêm depois dela, na ordem, avisando o agregador de cada uma para aparecerem na conversa.
+                                </p>
+                            </div>
+                            <Switch
+                                checked={w.sendImages}
+                                onChange={(v) => save({ send_images: v })}
+                                label={`Enviar imagens da ${w.name}`}
+                                disabled={saving || (!w.hasMetaToken && !w.sendImages)}
+                            />
+                        </div>
+                        {!w.hasMetaToken ? <p className="text-xs text-faint">Guarde o token da Meta acima para poder ligar.</p> : null}
+                        {w.sendImages ? (
+                            <div className="grid gap-3 md:grid-cols-2">
+                                <Field
+                                    label="Endereço do aviso ao agregador"
+                                    hint="O mesmo do passo “log-outbound” do n8n (sem autenticação). Vazio: não avisa."
+                                >
+                                    <Input
+                                        value={logUrl}
+                                        placeholder="https://…/api/n8n/log-outbound"
+                                        onChange={(e) => setLogUrl(e.target.value)}
+                                        onBlur={() =>
+                                            logUrl.trim() !== (w.outboundLogUrl ?? '') &&
+                                            save({
+                                                outbound_log_url: logUrl.trim() || null,
+                                            })
+                                        }
+                                    />
+                                </Field>
+                                <Field label="Enviado por" hint="Vai no campo sent_by do aviso (no n8n era “cobranca”).">
+                                    <Input
+                                        value={sentBy}
+                                        maxLength={60}
+                                        onChange={(e) => setSentBy(e.target.value)}
+                                        onBlur={() =>
+                                            sentBy.trim() !== '' &&
+                                            sentBy.trim() !== w.outboundSentBy &&
+                                            save({
+                                                outbound_sent_by: sentBy.trim(),
+                                            })
+                                        }
+                                    />
+                                </Field>
+                            </div>
+                        ) : null}
+                    </div>
                 </div>
             ) : null}
         </div>

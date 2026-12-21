@@ -5,18 +5,25 @@ namespace App\Http\Api\Webhook;
 use App\Domain\Conversation\MessageIngestor;
 use App\Domain\Webhooks\Models\TeamWebhook;
 use App\Domain\Webhooks\WebhookReplies;
+use App\Domain\Webhooks\WhatsAppSender;
+use App\Jobs\SendWhatsAppRepliesJob;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Throwable;
 
 /** Entrada do sistema de chats por equipe (D-157): recebe, espera o agente e responde na mesma chamada. */
 final class WebhookController
 {
-    public function __invoke(Request $request, MessageIngestor $ingestor, WebhookReplies $replies): JsonResponse
+    public function __invoke(Request $request, MessageIngestor $ingestor, WebhookReplies $replies, WhatsAppSender $whatsapp): JsonResponse
     {
         /** @var TeamWebhook $webhook */
         $webhook = $request->attributes->get('webhook');
         $payload = ChatPayload::read($request->json()->all(), $webhook);
         $webhook->forceFill(['last_received_at' => now()])->saveQuietly();
+
+        // O webhook espera o agente (até `wait_s`). No FrankenPHP o PHP conta o limite de 30 s em tempo de relógio e mata
+        // a chamada no meio da espera, sem resposta e sem fechar o histórico: o limite precisa cobrir a espera.
+        set_time_limit($webhook->wait_s + 60);
 
         $result = null;
         foreach ($payload->messages as $message) {
@@ -28,9 +35,23 @@ final class WebhookController
 
         $message = $replies->wait($result->message, $webhook->wait_s);
         $messages = $replies->claim($message, replay: ! $result->created);
+        // Com o envio pela Meta ligado, o texto que antecede a imagem segue na resposta e a imagem, com tudo que vem
+        // depois, sai pela Meta logo em seguida (o chat só lê texto, e assim a ordem do agente se mantém).
+        $queued = false;
+        $cut = array_key_first(array_filter($messages, fn (array $m) => ($m['type'] ?? null) === 'image' && is_string($m['image_url'] ?? null)));
+        if ($cut !== null && WhatsAppSender::enabled($webhook, $payload->phoneNumberId, $payload->contactPhone)) {
+            try {
+                SendWhatsAppRepliesJob::dispatch($webhook->tenant_id, $webhook->id, (string) $payload->phoneNumberId, (string) $payload->contactPhone, array_slice($messages, $cut))
+                    ->delay((int) config('ane.webhook.outbound_delay_s'));
+                $messages = array_slice($messages, 0, $cut);
+                $queued = true;
+            } catch (Throwable $e) {
+                report($e); // fila fora do ar: tudo segue na resposta, a imagem como link
+            }
+        }
 
         return self::reply(match (true) {
-            $messages !== [] => 'respondida',
+            $messages !== [] || $queued => 'respondida',
             WebhookReplies::pending($message) => 'processando',
             default => 'sem_resposta',
         }, $messages);

@@ -50,6 +50,9 @@ final class SettingsController
                 'workflowId' => $webhook?->workflow_id,
                 'waitS' => $webhook !== null ? $webhook->wait_s : (int) config('ane.webhook.wait_s'),
                 'hasMetaToken' => $webhook?->meta_token !== null,
+                'sendImages' => $webhook !== null && $webhook->send_images,
+                'outboundLogUrl' => $webhook?->outbound_log_url,
+                'outboundSentBy' => $webhook !== null ? $webhook->outbound_sent_by : 'ane',
                 'lastReceivedAt' => $webhook?->last_received_at?->toIso8601String(),
                 'workflows' => $webhooks->workflowsFor($team)->map(fn (Workflow $w) => ['id' => $w->id, 'name' => $w->name])->all(),
             ];

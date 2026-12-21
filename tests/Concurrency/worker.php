@@ -6,10 +6,12 @@
  *
  *   php tests/Concurrency/worker.php ingest <tenant_id> <api_client_id> '<payload json>'
  *   php tests/Concurrency/worker.php turn <tenant_id> <turn_id>
+ *   php tests/Concurrency/worker.php distribute <tenant_id> <conversation_id> '<ids dos atendentes do fluxo em json>'
  */
 
 use App\Domain\Conversation\Exceptions\IdempotencyConflict;
 use App\Domain\Conversation\MessageIngestor;
+use App\Domain\Conversation\Models\Conversation;
 use App\Domain\Conversation\Turn\OutboundMessage;
 use App\Domain\Conversation\Turn\TurnHandler;
 use App\Domain\Conversation\Turn\TurnOrchestrator;
@@ -17,6 +19,7 @@ use App\Domain\Conversation\Turn\TurnResult;
 use App\Domain\Tenancy\Models\ApiClient;
 use App\Domain\Tenancy\Models\Tenant;
 use App\Domain\Tenancy\TenantContext;
+use App\Domain\Webhooks\ConversationDistributor;
 use Illuminate\Contracts\Console\Kernel;
 use Tests\Support\ScriptedTurnHandler;
 
@@ -40,6 +43,12 @@ try {
             $ingested = $app->make(MessageIngestor::class)->ingest($client, json_decode($argv[4], true));
 
             return ['ok' => true, 'message_id' => $ingested->message->id, 'created' => $ingested->created, 'seq' => $ingested->message->seq];
+        }
+
+        if ($mode === 'distribute') {
+            $chosen = $app->make(ConversationDistributor::class)->agentFor(Conversation::query()->findOrFail($argv[3]), json_decode($argv[4], true));
+
+            return ['ok' => true, 'agent' => $chosen['agent'] ?? null];
         }
 
         // Turno: handler roteirizado (sem LLM) que demora um pouco, para as execuções se sobreporem.

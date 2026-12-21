@@ -13,6 +13,7 @@ use App\Domain\Media\Fetch\DnsHostResolver;
 use App\Domain\Media\Fetch\HostResolver;
 use App\Domain\Tenancy\TenantContext;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Support\ServiceProvider;
 use InvalidArgumentException;
 
@@ -45,5 +46,18 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         Model::shouldBeStrict(! $this->app->isProduction());
+        self::forceHttpsFromAppUrl();
+    }
+
+    /**
+     * Com APP_URL em https, toda URL gerada pelo app (redirecionamentos, links assinados) sai em https, mesmo que o
+     * proxy não tenha sido declarado em ANE_TRUSTED_PROXIES. Sem isso, atrás do Traefik/Cloudflare o app achava
+     * que a requisição era http e os redirecionamentos saíam em http, bloqueados pelo navegador (conteúdo misto).
+     */
+    public static function forceHttpsFromAppUrl(): void
+    {
+        if (str_starts_with((string) config('app.url'), 'https://')) {
+            URL::forceScheme('https');
+        }
     }
 }

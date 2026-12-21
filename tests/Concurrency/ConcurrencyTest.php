@@ -1,5 +1,8 @@
 <?php
 
+use App\Domain\Ai\Agents\AgentService;
+use App\Domain\Ai\Agents\Models\Agent;
+use App\Domain\Ai\Team\TeamRoster;
 use App\Domain\Conversation\Enums\TurnStatus;
 use App\Domain\Conversation\MessageIngestor;
 use App\Domain\Conversation\Models\Conversation;
@@ -7,6 +10,9 @@ use App\Domain\Conversation\Models\Message;
 use App\Domain\Conversation\Models\Turn;
 use App\Domain\Delivery\Models\Delivery;
 use App\Domain\Tenancy\TenantContext;
+use App\Domain\Webhooks\Models\ConversationAssignment;
+use App\Domain\Webhooks\TeamWebhooks;
+use Tests\Support\AgentFlow;
 
 beforeEach(function () {
     ['tenant' => $this->tenant, 'client' => $this->client] = $this->makeClient();
@@ -69,4 +75,30 @@ it('o mesmo turno executado por 4 workers ao mesmo tempo é confirmado uma vez, 
         ->and($turn->attempts)->toBe(1)
         ->and($outbound)->toBe(1)
         ->and($deliveries)->toBe(1);
+});
+
+it('12 clientes novos escolhidos ao mesmo tempo, por 12 processos, se repartem 4 a 4 entre 3 atendentes', function () {
+    [$ids, $conversations] = ($this->as)(function () {
+        $flow = AgentFlow::make(null, ['bruno' => ['name' => 'Bruno'], 'clara' => ['name' => 'Clara'], 'dora' => ['name' => 'Dora']]);
+        $service = app(AgentService::class);
+        $ids = array_values(array_map(fn ($a) => $a->id, $flow->agents));
+        $marta = $service->create(['key' => 'marta', 'name' => 'Marta', 'kind' => Agent::KIND_SUPERVISION, 'role' => 'x', 'prompt' => 'x', 'provider_model_id' => $flow->model->id, 'settings' => ['supervisiona' => $ids]]);
+        $service->publish($marta, 'teste');
+        $webhook = app(TeamWebhooks::class)->save(app(TeamRoster::class)->find($marta->id), ['enabled' => true]);
+        $webhook->forceFill(['distribution_enabled' => true])->saveQuietly();
+        $conversations = [];
+        foreach (range(1, 12) as $i) {
+            $conversations[] = Conversation::create(['api_client_id' => $webhook->api_client_id, 'conversation_key' => "wh-x:8-5584999900$i"])->id;
+        }
+
+        return [$ids, $conversations];
+    });
+
+    $results = $this->parallel(array_map(fn (string $id) => ['distribute', $this->tenant->id, $id, json_encode($ids)], $conversations));
+
+    $chosen = array_column($results, 'agent');
+    expect(array_column($results, 'ok'))->each->toBeTrue()
+        ->and(array_count_values($chosen))->each->toBe(4)
+        ->and($chosen)->toHaveCount(12)
+        ->and(($this->as)(fn () => ConversationAssignment::query()->count()))->toBe(12);
 });

@@ -571,7 +571,7 @@ Antes o aviso só podia ser fechado. Agora, ao abrir, ele pede uma análise (`De
 - **Espera:** `wait_s` por equipe (padrão 90, máximo 120 s). Cada resposta sai uma vez só (`WebhookReplies`): mensagens juntadas no mesmo turno não a repetem, o reenvio da mesma mensagem a recebe de novo, e a que passou do tempo sai na próxima mensagem do cliente (até 24 h).
 - **Entrada** (`ChatPayload`): JSON do sistema de chats. Cada item de `messages[]` (`id`, `type`, `body`, `media_url`, `sent_at`) vira uma mensagem; arquivos são baixados de `media_url` (S3 do chat, link assinado que abre sem senha). Se ele falhar ou vier vazio, de `media_url_original` (Meta), com o token opcional da equipe, que fica criptografado e só é enviado para `lookaside.fbsbx.com`. A conversa é `number.id` + `contact.wa_id`. Com `contact.ai_enabled = false` a mensagem entra só no histórico (`ia_desligada`). Itens sem texto nem arquivo são ignorados.
 - **Resposta:** a mesma do n8n que o chat já lia: `[{"reply": "texto"}]`. Um item só; mais de uma mensagem vai separada por linha em branco, e imagem vai como link. Sem resposta: `[]`. O motivo sai no cabeçalho `Ane-Status` (`respondida`, `sem_resposta`, `processando`, `ia_desligada`).
-- **Servidor:** cada espera ocupa um processo do PHP. Em desenvolvimento o `artisan serve` roda com 12 processos; em produção, php-fpm com 40 e limite de 150 s (nginx e php-fpm).
+- **Servidor:** cada espera ocupa um processo do PHP. Em desenvolvimento o `artisan serve` roda com 12 processos; em produção, FrankenPHP com 40 threads (até 80). O PHP do FrankenPHP conta `max_execution_time` (30 s) em tempo de relógio e matava a chamada aos 30 s, antes da resposta (o histórico ficava "sem desfecho"): o controller chama `set_time_limit(wait_s + 60)`.
 - **Pendente:** conferir com um exemplo real de áudio.
 
 ### D-158 — Mensagens de voz (19/12/2026)
@@ -607,3 +607,38 @@ Novo nível dos agentes de supervisão, ao lado de supervisor e gerente: **espec
 - **Julgamento do especialista** (`ModelExpert`, `ModelExpertContract`): recebe a conferência, o uso e os modelos habilitados com preço e capacidades (`m1`, `m2`…), e devolve relatório, avaliação por agente (`ok`/`atencao`/`grave`, só pode agravar a do sistema) e propostas de troca.
 - **Propostas:** passam por `ProposalFactory` (tipo `modelo`) e, além disso, são descartadas se o modelo proposto tiver problema grave para o agente, se já houver troca pendente para ele, se o mesmo modelo foi recusado nos últimos 30 dias ou se houve troca nos últimos 3 dias (as duas últimas regras não valem num pedido manual). Aprovação em Gestão, como as demais.
 - **Onde aparece:** Gestão → Relatórios (`management_reports` com `manager_id` = especialista; `stats.verificacao` traz a conferência por agente e `stats.resumo` a contagem). Se o modelo do próprio especialista falhar ou estiver desabilitado, o relatório fica como falhou, mas a conferência do sistema é guardada. Custo em `gestao:<chave>`. No Escritório, fica na sala da gerência.
+
+### D-162 — Distribuição dos clientes entre os atendentes da equipe (21/12/2026)
+
+Quando chegam vários clientes pelo webhook de uma equipe, cada cliente novo é dado a um atendente da equipe. Configuração em **Configurações → Distribuição de clientes** (`/painel/{tenant}/configuracoes/distribuicao`, só admin; também há link na seção de webhooks).
+
+- **Regra (decidida com o dono):** vai para o **menos ocupado**; no empate, quem recebeu cliente há mais tempo (os empates se revezam), depois o nome. O cliente fica **sempre com o mesmo atendente**. **Sem limite por atendente e sem fila de espera**: se todos estão cheios, entra no menos ocupado.
+- **Ocupado:** conversa atribuída ao atendente, em andamento ou aguardando o cliente, com mensagem dentro da janela da equipe (`distribution_window_h`, padrão 24 h, editável na tela). Conversa encerrada ou parada há mais tempo não pesa.
+- **Quem participa:** os atendentes da equipe (os que o supervisor supervisiona) presentes no fluxo do webhook. **Pausar** um atendente (`distribution_paused`) o tira dos clientes novos; quem já era dele continua com ele.
+- **Dados:** `team_webhooks.distribution_enabled|distribution_paused|distribution_window_h` e a tabela `conversation_assignments` (uma linha por conversa, `unique(conversation_id)`).
+- **Quando decide:** no início do turno (`GraphRunner::start`), só para conversa sem responsável e sem atribuição. Conversas que já tinham responsável antes de ligar a distribuição não mudam de atendente.
+- **Como entra no fluxo:** a troca acontece no **primeiro nó de agente do turno**, e não no gatilho, para o cliente continuar passando pelos nós de mídia e conhecimento que vêm antes. O atendente escolhido assume no lugar do atendente de entrada do fluxo, **só se este for da equipe** (um agente de triagem fora da equipe não é trocado). O evento `distribution.assigned` fica na execução.
+- **Rajada:** a escolha roda sob `lockForUpdate` da linha do webhook, uma por vez, e cada uma já enxerga as anteriores (teste com 12 processos reais em `tests/Concurrency`: 4 a 4 entre 3 atendentes; sem a trava, um atendente recebe todos).
+- **Fora do escopo:** conversas do simulador, do teste de agente e `shadow` não passam pela distribuição. Só vale para webhooks de equipe.
+
+### D-163 — Clientes: tudo que cada cliente enviou, numa página só (21/12/2026)
+
+Página **Atendimento → Clientes** (`/painel/{tenant}/clientes`) com a lista dos clientes reais (fora simulador e modo sombra) e a **ficha** de cada um (`/clientes/{id}`). Não cria tabela: junta o que já existia (`conversation_state`, `message_attachments`, `media_analyses`, `messages`, `state_events`).
+
+- **Lista:** nome (o que o agente guardou em `nome_cliente`/`nome`/`titular`…, senão o nome do chat), telefone (do fim da chave da conversa), status, etapa, atendente (a atribuição da distribuição, senão o `agente_responsavel`), quantos dados e quantos arquivos. Filtros: status, etapa, atendente, só com arquivos.
+- **Busca:** por telefone/chave no banco e, **em memória**, pelos dados guardados e pelo nome do chat dos 3000 clientes mais recentes (esses dados são criptografados no banco, então não dá para filtrar por SQL). Ignora acento e caixa; com 4 dígitos ou mais acha CPF/telefone com ou sem pontuação.
+- **Ficha:** abas **Dados** (campos do fluxo preenchidos com origem, confiança e data; os que faltam; contato e atendimento; notas do agente), **Arquivos** (galeria; clique amplia; baixar o original; embaixo de cada arquivo, o que o agente leu — tipo, campos, confiança, problemas e se foi guardado), **Mensagens** e **Histórico** (cada mudança de dado: era, passou a ser, origem, motivo).
+- **Dados pessoais sempre visíveis, para todos os papéis** (decisão do dono, ao contrário de Conversas, que mascara). O download de arquivo exige URL assinada de 5 minutos do mesmo usuário e fica na auditoria (`preview_file`, motivo `download`).
+- **CSV:** `GET /clientes/exportar` (mesmos filtros, até 5000 clientes, limite de 10 por minuto): telefone, nome, nome no chat, status, etapa, atendente, nº de arquivos, datas e **uma coluna por dado guardado** (campos do fluxo ativo e os que o agente guardou fora dele). Células que começam com `= + - @` ganham apóstrofo contra injeção de fórmula; BOM para o Excel.
+- **Nome do chat:** `ChatPayload` passa a guardar `contact.name` e `number.label` no `caller_context` das mensagens (`nome_contato`, `numero_atendimento`). Vale só para mensagens que chegarem depois; as antigas ficam sem.
+
+### D-164 — Imagem do agente e instruções saem pela API da Meta (21/12/2026)
+
+A resposta do webhook só tem `reply` (texto), então a imagem de exemplo (nó Transformar → `imagem`) chegava ao cliente como **link**. O n8n enviava a imagem direto pela API oficial da Meta e depois avisava o agregador de chats; o Ane passa a fazer o mesmo (`WhatsAppSender`, `SendWhatsAppRepliesJob`).
+
+- **Liga por equipe** em Configurações → Webhooks → "Enviar imagem e instruções pelo WhatsApp" (`team_webhooks.send_images`, padrão desligado; exige o token da Meta da equipe, o mesmo do n8n "META API OFICIAL", que também baixa arquivos).
+- **Ordem (decidida com o dono):** mensagem → imagem → mensagem de instrução. O texto que vem **antes** da primeira imagem segue em `reply` (o chat envia). A imagem e **tudo que vem depois** saem pela Meta, em ordem, num job na fila `deliveries` que começa `ane.webhook.outbound_delay_s` (3 s) depois da resposta, para o chat enviar o texto primeiro; entre as mensagens espera o `delay_ms` do fluxo (0,6 a 4 s).
+- **Envio:** `POST graph.facebook.com/v21.0/{number.phone_number_id}/messages`, `type: image` (link assinado) ou `type: text`; destinatário `contact.wa_id`. Os dois vêm do payload da chamada que recebeu a resposta.
+- **Aviso ao agregador, sem autenticação:** depois de cada envio, `POST` em `outbound_log_url` com `phone_number_id`, `to`, `wamid`, `type` e `media_link` (imagem) ou `body` (texto), mais `sent_by` (`outbound_sent_by`, padrão `ane`; no n8n era `cobranca`). **O formato do aviso de texto (`body`) é suposição** baseada no do aviso de imagem; conferir no agregador. Falha no aviso só vai para o log.
+- **Falhas:** se a fila estiver fora do ar na hora de enfileirar, tudo segue na resposta (imagem como link). Depois de enfileirado, uma recusa da Meta (token vencido, janela de 24 h fechada…) vai para o log e o job continua com as demais mensagens; ele não tem nova tentativa (repetir duplicaria mensagens), e a imagem recusada não volta como link.
+- **Limite de tempo:** ver D-157 (`set_time_limit` no webhook).

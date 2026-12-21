@@ -132,6 +132,7 @@ return [
         'wait_s' => 90,
         'max_wait_s' => 120,
         'rate_per_minute' => 600,
+        'outbound_delay_s' => 3,   // espera antes de mandar pela Meta a imagem do agente: o chat envia antes o texto da resposta
         'receipts_days' => 90,   // por quanto tempo o histórico de chamadas recebidas fica guardado
     ],
     // Long-poll de GET /messages/{id}?wait=

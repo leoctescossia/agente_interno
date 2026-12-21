@@ -5,9 +5,11 @@ use App\Http\Controllers\App\AgentController;
 use App\Http\Controllers\App\AssistantController;
 use App\Http\Controllers\App\AuditController;
 use App\Http\Controllers\App\AuthController;
+use App\Http\Controllers\App\ClientController;
 use App\Http\Controllers\App\ConversationController;
 use App\Http\Controllers\App\CostController;
 use App\Http\Controllers\App\DeliveryController;
+use App\Http\Controllers\App\DistributionController;
 use App\Http\Controllers\App\ExecutionController;
 use App\Http\Controllers\App\KnowledgeController;
 use App\Http\Controllers\App\ManagementController;
@@ -117,6 +119,9 @@ Route::middleware(HandleInertiaRequests::class)->group(function (): void {
             Route::get('/execucoes/{execution}', [ExecutionController::class, 'index'])->name('panel.executions.show');
             Route::post('/execucoes/{execution}/reexecutar', [ExecutionController::class, 'rerun'])->middleware('throttle:20,1')->name('panel.executions.rerun');
 
+            Route::get('/clientes', [ClientController::class, 'index'])->name('panel.clients');
+            Route::get('/clientes/exportar', [ClientController::class, 'export'])->middleware('throttle:10,1')->name('panel.clients.export');
+            Route::get('/clientes/{conversation}', [ClientController::class, 'show'])->whereUuid('conversation')->name('panel.clients.show');
             Route::get('/conversas', [ConversationController::class, 'index'])->name('panel.conversations');
             Route::get('/conversas/{conversation}', [ConversationController::class, 'show'])->name('panel.conversations.show');
             Route::post('/conversas/{conversation}/revelar', [ConversationController::class, 'reveal'])->middleware('throttle:20,1')->name('panel.conversations.reveal');
@@ -151,6 +156,8 @@ Route::middleware(HandleInertiaRequests::class)->group(function (): void {
                 Route::get('/auditoria', [AuditController::class, 'index'])->name('panel.audit');
                 Route::get('/configuracoes', [SettingsController::class, 'index'])->name('panel.settings');
                 Route::put('/configuracoes', [SettingsController::class, 'update'])->name('panel.settings.update');
+                Route::get('/configuracoes/distribuicao', [DistributionController::class, 'index'])->name('panel.distribution');
+                Route::put('/configuracoes/distribuicao/{supervisor}', [DistributionController::class, 'update'])->whereUuid('supervisor')->name('panel.distribution.update');
                 Route::get('/webhooks/historico', [WebhookHistoryController::class, 'index'])->name('panel.webhooks.history');
                 Route::put('/configuracoes/webhooks/{supervisor}', [TeamWebhookController::class, 'update'])->whereUuid('supervisor')->name('panel.webhooks.update');
                 Route::post('/configuracoes/webhooks/{supervisor}/novo-endereco', [TeamWebhookController::class, 'rotate'])->whereUuid('supervisor')->name('panel.webhooks.rotate');

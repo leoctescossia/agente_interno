@@ -32,7 +32,7 @@ final class TeamWebhooks
     }
 
     /**
-     * @param  array{enabled?: bool, workflow_id?: string, wait_s?: int, meta_token?: string|null}  $data
+     * @param  array{enabled?: bool, workflow_id?: string, wait_s?: int, meta_token?: string|null, send_images?: bool, outbound_log_url?: string|null, outbound_sent_by?: string, distribution_enabled?: bool, distribution_paused?: list<string>, distribution_window_h?: int}  $data
      *
      * @throws InvalidArgumentException com a explicação para quem está no painel
      */

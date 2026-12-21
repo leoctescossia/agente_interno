@@ -45,6 +45,15 @@ final class RunState
     /** @var list<string> situação dos arquivos com senha (D-160) */
     public array $fileNotes = [];
 
+    /** Chave do atendente que a distribuição deu a esta conversa (null = não se aplica). */
+    public ?string $assignedKey = null;
+
+    /** @var list<string> atendentes da equipe do webhook: só um deles, como agente de entrada do fluxo, é trocado pelo escolhido */
+    public array $distributionPool = [];
+
+    /** O atendente de entrada já foi definido neste turno (retomado, trocado pelo da distribuição ou deixado como está). */
+    public bool $entryDone = false;
+
     public ?string $lastAction = null;
 
     public bool $finished = false;

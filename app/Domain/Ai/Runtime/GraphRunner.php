@@ -16,6 +16,7 @@ use App\Domain\Memory\StateMutator;
 use App\Domain\Response\OutputValidator;
 use App\Domain\Response\ValidationContext;
 use App\Domain\Response\Violation;
+use App\Domain\Webhooks\ConversationDistributor;
 
 /**
  * Percorre o grafo de um fluxo para um turno (docs/AGENTES.md §4–§6).
@@ -36,6 +37,7 @@ final class GraphRunner
         private readonly FieldValidator $fields,
         private readonly ToolRunner $tools,
         private readonly OutputValidator $validator,
+        private readonly ConversationDistributor $distribution,
     ) {}
 
     /** @throws ExecutionError */
@@ -86,13 +88,31 @@ final class GraphRunner
     {
         $trigger = $run->graph->trigger() ?? throw new ExecutionError(ExecutionError::CONFIG, 'O fluxo não tem gatilho.', null);
         $responsible = $run->responsible();
+        $run->assignedKey = $this->assignedAgent($run, $responsible);
         if (($trigger['data']['retomar_responsavel'] ?? false) && $responsible !== null && ($agent = $run->agentByKey($responsible)) !== null) {
+            $run->entryDone = true;
             $run->recorder->event('execution.resumed', ['agent' => $responsible, 'node_id' => $agent->nodeId]);
 
             return $agent->nodeId;
         }
 
         return $run->graph->next($trigger['id']) ?? throw new ExecutionError(ExecutionError::CONFIG, 'O gatilho não está ligado a nenhum nó.', $trigger['id']);
+    }
+
+    /**
+     * Atendente que a distribuição da equipe deu a esta conversa (chave do agente), se ela se aplica. Só se decide
+     * um atendente novo quando a conversa ainda não tem responsável: quem já estava em atendimento não é trocado.
+     */
+    private function assignedAgent(RunState $run, ?string $responsible): ?string
+    {
+        $flowAgents = array_map(fn (LoadedAgent $a) => $a->agent->id, array_values($run->agents));
+        $result = $this->distribution->agentFor($run->turn->conversation, $flowAgents, mayAssign: $responsible === null);
+        if ($result === null) {
+            return null;
+        }
+        $run->distributionPool = $result['pool'];
+
+        return ($run->agents[$result['agent']] ?? null)?->key();
     }
 
     /**
@@ -128,6 +148,18 @@ final class GraphRunner
     private function agent(RunState $run, string $nodeId): ?string
     {
         $agent = $run->agentAt($nodeId) ?? throw new ExecutionError(ExecutionError::CONFIG, 'Agente do nó não está publicado.', $nodeId);
+
+        // Primeiro atendente do turno: a distribuição troca pelo que ficou com este cliente. A troca acontece aqui, e
+        // não no início, para o cliente continuar passando pelos nós de mídia e conhecimento que vêm antes do agente.
+        if (! $run->entryDone) {
+            $run->entryDone = true;
+            $assigned = $run->assignedKey !== null ? $run->agentByKey($run->assignedKey) : null;
+            if ($assigned !== null && $assigned->nodeId !== $nodeId && in_array($agent->agent->id, $run->distributionPool, true)) {
+                $run->recorder->event('distribution.assigned', ['from' => $agent->key(), 'to' => $assigned->key(), 'node_id' => $assigned->nodeId]);
+
+                return $assigned->nodeId;
+            }
+        }
         $output = $this->agents->run($run, $agent, $run->error !== null ? 'contingencia' : 'no');
         $this->apply($run, $agent, $output);
 
