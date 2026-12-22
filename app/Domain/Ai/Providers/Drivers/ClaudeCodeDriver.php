@@ -32,7 +32,8 @@ use Illuminate\Support\Str;
  * para o limite do plano, nunca para créditos de API. Uma chamada por vez (trava no cache).
  *
  * O CLI não aceita ferramentas próprias, então elas vão pelo schema de saída: o modelo responde
- * {"acao":"ferramenta",...} para chamar uma ferramenta ou {"acao":"responder",...} com a resposta final.
+ * {"passo":"ferramenta",...} para chamar uma ferramenta ou {"passo":"responder",...} com a resposta final. O nome
+ * é "passo" porque "acao" já é um campo da saída dos agentes: iguais, o modelo misturava os dois níveis.
  */
 final class ClaudeCodeDriver implements ChatDriver
 {
@@ -204,8 +205,8 @@ final class ClaudeCodeDriver implements ChatDriver
             $request->system,
             '',
             '## Ferramentas',
-            'Para usar uma ferramenta, responda com "acao": "ferramenta", "ferramenta" com o nome e "argumentos" conforme o schema dela; o resultado volta na conversa e você continua.',
-            'Quando tiver a resposta final, responda com "acao": "responder" e o conteúdo em "resposta".',
+            'Para usar uma ferramenta, responda com "passo": "ferramenta", "ferramenta" com o nome e "argumentos" conforme o schema dela; o resultado volta na conversa e você continua.',
+            'Quando tiver a resposta final, responda com "passo": "responder" e o conteúdo em "resposta".',
         ];
         if ($request->outputSchema !== null) {
             $lines[] = '"resposta" é obrigatória ao responder e é o próprio objeto JSON pedido acima: todos os campos dele ficam dentro de "resposta", nunca fora nem como texto.';
@@ -231,12 +232,12 @@ final class ClaudeCodeDriver implements ChatDriver
         return [
             'type' => 'object',
             'properties' => [
-                'acao' => ['type' => 'string', 'enum' => ['ferramenta', 'responder']],
+                'passo' => ['type' => 'string', 'enum' => ['ferramenta', 'responder']],
                 'ferramenta' => ['type' => 'string', 'enum' => array_map(fn (ChatTool $t) => $t->name, $request->tools)],
                 'argumentos' => ['type' => 'object'],
                 'resposta' => $request->outputSchema ?? ['type' => 'string'],
             ],
-            'required' => ['acao'],
+            'required' => ['passo'],
         ];
     }
 
@@ -267,7 +268,7 @@ final class ClaudeCodeDriver implements ChatDriver
     }
 
     /**
-     * Resposta final dentro do protocolo de ferramentas. O schema só exige "acao" (a chamada de ferramenta não tem
+     * Resposta final dentro do protocolo de ferramentas. O schema só exige "passo" (a chamada de ferramenta não tem
      * "resposta"), então o modelo às vezes põe os campos do formato fora dela ou manda o objeto no texto.
      *
      * @param  array<string, mixed>  $structured
@@ -289,7 +290,7 @@ final class ClaudeCodeDriver implements ChatDriver
         foreach ([$answer, $raw] as $text) {
             if (is_string($text) && preg_match('/\{.*\}/s', $text, $match) === 1) {
                 $object = json_decode($match[0], true);
-                if (is_array($object) && ! isset($object['acao'])) {
+                if (is_array($object) && ! isset($object['passo'])) {
                     return $match[0];
                 }
             }
@@ -320,7 +321,7 @@ final class ClaudeCodeDriver implements ChatDriver
             if (! is_array($structured)) {
                 throw new LlmException('Claude Code não devolveu a saída estruturada esperada.', retryable: true, invalidOutput: true);
             }
-            if (($structured['acao'] ?? null) === 'ferramenta') {
+            if (($structured['passo'] ?? null) === 'ferramenta') {
                 $toolCalls[] = new ToolCall('cc_'.Str::lower(Str::random(12)), (string) ($structured['ferramenta'] ?? ''),
                     is_array($structured['argumentos'] ?? null) ? $structured['argumentos'] : []);
                 $text = '';

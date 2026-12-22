@@ -3,6 +3,7 @@
 namespace App\Domain\Ai\Runtime;
 
 use App\Domain\Ai\Workflows\Graph;
+use Illuminate\Support\Str;
 
 /** Saída de um agente, já conferida com o contrato (docs/AGENTES.md §6). */
 final readonly class AgentOutput
@@ -36,9 +37,12 @@ final readonly class AgentOutput
      */
     public static function parse(array $json, Graph $graph, array $transferTargets): self|string
     {
-        $etapa = is_string($json['etapa'] ?? null) ? $json['etapa'] : '';
+        $received = is_string($json['etapa'] ?? null) ? $json['etapa'] : '';
+        // "Concluído" ou "Grupo A" são a mesma etapa que `concluido` e `grupo_a`.
+        $etapa = in_array($received, $graph->stageKeys(), true) ? $received : Str::slug($received, '_');
         if (! in_array($etapa, $graph->stageKeys(), true)) {
-            return '`etapa` precisa ser uma de: '.implode(', ', $graph->stageKeys()).'.';
+            return '`etapa` precisa ser uma de: '.implode(', ', $graph->stageKeys()).'. Recebido: '
+                .($received === '' ? '(vazio)' : '"'.Str::limit($received, 60).'"').'.';
         }
 
         $acao = $json['acao'] ?? null;

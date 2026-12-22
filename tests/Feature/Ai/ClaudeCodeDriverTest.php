@@ -46,7 +46,7 @@ beforeEach(fn () => config(['ane.claude_code.enabled' => true, 'ane.claude_code.
 
 it('roda o claude -p isolado, sem chave de API, e devolve a resposta final do protocolo', function () {
     putenv('ANTHROPIC_API_KEY=sk-nao-usar');
-    Process::fake(['*' => Process::result(ccEnvelope(['structured_output' => ['acao' => 'responder', 'resposta' => ['x' => 'ok']]]))]);
+    Process::fake(['*' => Process::result(ccEnvelope(['structured_output' => ['passo' => 'responder', 'resposta' => ['x' => 'ok']]]))]);
     $events = [];
 
     $result = (new ClaudeCodeDriver)->chat(ccConnection(), 'sonnet', ccRequest(), new Capabilities, function (ChatEvent $e) use (&$events) {
@@ -83,7 +83,7 @@ it('roda o claude -p isolado, sem chave de API, e devolve a resposta final do pr
 });
 
 it('vira chamada de ferramenta quando o modelo pede uma', function () {
-    Process::fake(['*' => Process::result(ccEnvelope(['structured_output' => ['acao' => 'ferramenta', 'ferramenta' => 'saldo', 'argumentos' => ['conta' => '2']]]))]);
+    Process::fake(['*' => Process::result(ccEnvelope(['structured_output' => ['passo' => 'ferramenta', 'ferramenta' => 'saldo', 'argumentos' => ['conta' => '2']]]))]);
 
     $result = (new ClaudeCodeDriver)->chat(ccConnection(), 'sonnet', ccRequest(), new Capabilities);
 
@@ -101,10 +101,18 @@ it('recupera a resposta final quando o modelo não a põe em "resposta"', functi
 
     expect($result->json())->toBe(['x' => 'ok']);
 })->with([
-    'campos fora de resposta' => [['structured_output' => ['acao' => 'responder', 'x' => 'ok']]],
-    'objeto como texto cercado' => [['structured_output' => ['acao' => 'responder', 'resposta' => "Segue:\n```json\n{\"x\":\"ok\"}\n```"]]],
-    'objeto só no texto do CLI' => [['structured_output' => ['acao' => 'responder'], 'result' => '{"x":"ok"}']],
+    'campos fora de resposta' => [['structured_output' => ['passo' => 'responder', 'x' => 'ok']]],
+    'objeto como texto cercado' => [['structured_output' => ['passo' => 'responder', 'resposta' => "Segue:\n```json\n{\"x\":\"ok\"}\n```"]]],
+    'objeto só no texto do CLI' => [['structured_output' => ['passo' => 'responder'], 'result' => '{"x":"ok"}']],
 ]);
+
+it('não confunde o campo "acao" da saída do agente com o protocolo', function () {
+    Process::fake(['*' => Process::result(ccEnvelope(['structured_output' => ['passo' => 'responder'], 'result' => '{"acao":"concluir","x":"ok"}']))]);
+
+    $result = (new ClaudeCodeDriver)->chat(ccConnection(), 'sonnet', ccRequest(), new Capabilities);
+
+    expect($result->json())->toBe(['acao' => 'concluir', 'x' => 'ok']);
+});
 
 it('sem ferramentas usa o schema do agente direto', function () {
     Process::fake(['*' => Process::result(ccEnvelope(['structured_output' => ['x' => 'y']]))]);

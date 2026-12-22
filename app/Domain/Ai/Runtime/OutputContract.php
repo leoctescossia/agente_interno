@@ -19,7 +19,7 @@ final class OutputContract
     {
         $actions = [AgentOutput::RESPOND, ...($transferTargets !== [] ? [AgentOutput::TRANSFER] : []), AgentOutput::FINISH];
         $properties = [
-            'etapa' => ['type' => 'string', 'enum' => $graph->stageKeys(), 'description' => 'Etapa atual do cliente.'],
+            'etapa' => ['type' => 'string', 'enum' => $graph->stageKeys(), 'description' => 'Etapa atual do cliente: uma das chaves da lista, escrita exatamente assim (nunca o número nem o título da etapa).'],
             'motivo_etapa' => ['type' => 'string', 'description' => 'Por que o cliente está nesta etapa, em uma frase.'],
             'acao' => ['type' => 'string', 'enum' => $actions],
             'mensagens' => ['type' => 'array', 'items' => ['type' => 'string'], 'description' => 'Mensagens para o cliente, na ordem de envio.'],

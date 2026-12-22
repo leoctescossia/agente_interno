@@ -214,7 +214,7 @@ Tipo de conexão `claude_code`: roda o binário oficial `claude -p` com o login 
 - exceção para **teste no servidor** (22/12/2026): com `ANE_CLAUDE_CODE_ALLOW_PRODUCTION=true` é aceito em produção (o `ane:check-production` passa a avisar). A imagem de produção traz o CLI; como não há navegador no container, cole na conexão o token de `claude setup-token` (vale um ano, fica cifrado) ou defina `CLAUDE_CODE_OAUTH_TOKEN`. Não usar para atender clientes reais;
 - o processo roda num diretório vazio, com `--tools=`, `--setting-sources ""` e `--strict-mcp-config`, e sem nenhuma variável `ANTHROPIC_*` (no `-p` uma chave de API teria prioridade e cobraria por token);
 - uma chamada por vez (trava `ane:claude-code` no cache), para não estourar o limite do plano;
-- ferramentas pelo schema de saída: o modelo responde `{"acao":"ferramenta",...}` ou `{"acao":"responder","resposta":...}`; sem imagens, sem raciocínio ao vivo (o texto aparece de uma vez); custo registrado como 0.
+- ferramentas pelo schema de saída: o modelo responde `{"passo":"ferramenta",...}` ou `{"passo":"responder","resposta":...}` (`passo`, porque `acao` já é campo da saída dos agentes); sem imagens, sem raciocínio ao vivo (o texto aparece de uma vez); custo registrado como 0.
 
 Conectar: `php artisan ane:provider:connect <tenant> claude_code --name="Claude (plano)"`. Risco: o Claude Code anunciou que `--bare` (que ignora o login do plano) vai virar o padrão do `-p`; se isso ocorrer, as chamadas passam a falhar com erro de login.
 
