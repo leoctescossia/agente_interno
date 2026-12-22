@@ -12,11 +12,13 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\Log;
+use RuntimeException;
 use Throwable;
 
 /**
  * Analisa um anexo na fila `media` (concorrência limitada no Horizon). Falha transitória
  * (modelo, download) → nova tentativa com backoff; esgotadas → falha registrada para o fluxo decidir.
+ * Erro inesperado conta como transitório. A fila nunca repete sozinha: quem limita é `attempts`.
  */
 final class AnalyzeAttachmentJob implements ShouldQueue
 {
@@ -24,7 +26,7 @@ final class AnalyzeAttachmentJob implements ShouldQueue
 
     public int $timeout = 180;
 
-    public int $tries = 0;
+    public int $tries = 1;
 
     public function __construct(public readonly string $tenantId, public readonly string $attachmentId)
     {
@@ -53,14 +55,24 @@ final class AnalyzeAttachmentJob implements ShouldQueue
             if ($attachment === null || ! in_array($attachment->status, MessageAttachment::IN_PROGRESS, true)) {
                 return;
             }
+            $max = (int) config('ane.media.max_attempts');
+            // Worker morto no meio (ou erro ao registrar a falha): o sweep redespacha, mas sem passar do limite.
+            if ($attachment->attempts >= $max) {
+                $pipeline->fail($attachment, new RuntimeException('Tentativas de análise esgotadas. '.$attachment->error));
+
+                return;
+            }
             $attachment->increment('attempts');
             $attachment->update(['status' => 'processing']);
 
             try {
                 $pipeline->process($attachment);
-            } catch (LlmException|FetchFailed $e) {
-                $retryable = $e instanceof LlmException ? $e->retryable : $e->retryable;
-                if ($retryable && $attachment->attempts < (int) config('ane.media.max_attempts')) {
+            } catch (Throwable $e) {
+                $expected = $e instanceof LlmException || $e instanceof FetchFailed;
+                if (! $expected) {
+                    report($e);
+                }
+                if ((! $expected || $e->retryable) && $attachment->attempts < $max) {
                     $attachment->update(['status' => 'stored', 'error' => mb_substr($e->getMessage(), 0, 1000)]);
                     self::dispatchSafely($attachment, [10, 30, 90][$attachment->attempts - 1] ?? 90);
 

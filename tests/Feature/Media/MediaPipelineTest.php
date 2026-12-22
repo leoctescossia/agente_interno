@@ -244,6 +244,30 @@ it('modelo fora: reagenda com backoff e, esgotadas as tentativas, registra a fal
         ->and($this->s->analyses($attachment)->sole()->signals['falha_analise'])->toBeTrue();
 });
 
+it('erro inesperado não entra em laço: tenta até o limite e registra a falha', function () {
+    foreach (range(1, 3) as $_) {
+        $this->llm->push('midia.classificacao', new RuntimeException('quebrou'));
+    }
+    [, $attachment] = $this->s->upload(S::jpeg(S::card()));
+    Queue::fake();
+
+    $this->s->analyze($attachment);
+    $this->s->analyze($attachment);
+    $attachment = $this->s->analyze($attachment);
+
+    expect($attachment->status)->toBe('failed')->and($attachment->attempts)->toBe(3);
+    Queue::assertPushed(AnalyzeAttachmentJob::class, 2); // só as duas novas tentativas; a terceira falha encerra
+});
+
+it('anexo preso com o contador no limite do banco é encerrado sem nova chamada', function () {
+    [, $attachment] = $this->s->upload(S::jpeg(S::card()));
+    $this->s->as(fn () => $attachment->forceFill(['status' => 'processing', 'attempts' => 32767])->save());
+
+    $attachment = $this->s->analyze($attachment);
+
+    expect($attachment->status)->toBe('failed')->and($this->llm->requests())->toBe([]);
+});
+
 it('baixa por URL com IP fixado e bloqueia destino interno (SSRF), inclusive via redirecionamento', function () {
     $this->app->instance(HostResolver::class, new class implements HostResolver
     {
