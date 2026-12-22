@@ -63,6 +63,7 @@ final class ProviderController
                 'serverKeyEnv' => $t->serverKeyEnv(),
                 'serverKeyConfigured' => $t->serverKey() !== null,
                 'isLocalCli' => $t->isLocalCli(),
+                'requiresPlanToken' => $t->requiresPlanToken(),
             ], array_values(array_filter(ProviderType::cases(), fn (ProviderType $t) => $t->isAvailable()))),
             'capabilityLabels' => Capabilities::LABELS,
         ]);
@@ -230,7 +231,7 @@ final class ProviderController
             'base_url' => [$type !== null && $type->requiresBaseUrl() ? 'required' : 'nullable', 'string', 'max:300', 'url:http,https'],
             'server_key' => ['sometimes', 'boolean'],
             'api_key' => [
-                $existing === null && $type !== null && $type->requiresApiKey() && ! $request->boolean('server_key') ? 'required' : 'nullable',
+                $existing === null && $type !== null && ($type->requiresApiKey() || $type->requiresPlanToken()) && ! $request->boolean('server_key') ? 'required' : 'nullable',
                 'string', 'max:500',
             ],
         ]);
@@ -238,11 +239,12 @@ final class ProviderController
             throw ValidationException::withMessages(['type' => 'Tipo inválido.']);
         }
         if ($existing === null && ! $type->isAvailable()) {
-            throw ValidationException::withMessages(['type' => 'Claude Code (plano pessoal) está desligado neste servidor (ANE_CLAUDE_CODE_ENABLED) ou é produção.']);
+            throw ValidationException::withMessages(['type' => 'Claude Code (plano pessoal) está desligado neste servidor (ANE_CLAUDE_CODE_ENABLED; em produção, também ANE_CLAUDE_CODE_ALLOW_PRODUCTION).']);
         }
         if ($type->isLocalCli()) {
             $data['base_url'] = null;
-            $data['api_key'] = null;
+            // aqui a "chave" é o token do plano; o terminal costuma quebrá-lo em linhas na cópia
+            $data['api_key'] = preg_replace('/\s+/', '', (string) ($data['api_key'] ?? '')) ?: null;
         }
         $serverKey = $request->boolean('server_key', $existing?->usesServerKey() ?? false);
         if ($serverKey && $type->serverKeyEnv() === null) {

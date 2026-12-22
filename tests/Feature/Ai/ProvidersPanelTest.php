@@ -18,6 +18,7 @@ use App\Domain\Llm\Models\LlmCall;
 use App\Domain\Panel\Models\AuditLog;
 use App\Domain\Panel\Role;
 use App\Domain\Tenancy\TenantContext;
+use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -252,13 +253,30 @@ it('Claude Code (plano pessoal) só aparece e só é criado quando ligado fora d
 
     config(['ane.claude_code.enabled' => true]);
     expect($types())->toContain('claude_code');
-    $this->post($this->base.'/provedores', ['name' => 'Plano', 'type' => 'claude_code', 'api_key' => 'ignorada', 'base_url' => 'http://x'])
+    $this->post($this->base.'/provedores', ['name' => 'Plano', 'type' => 'claude_code', 'base_url' => 'http://x'])
         ->assertRedirect()->assertSessionHasNoErrors();
     $conn = ProviderConnection::query()->sole();
     expect($conn->type)->toBe(ProviderType::ClaudeCode)
         ->and($conn->api_key)->toBeNull()
         ->and($conn->base_url)->toBeNull()
         ->and($conn->models()->pluck('model')->all())->toBe(['sonnet']);
+});
+
+it('em produção o plano só entra quando liberado para teste, e exige o token', function () {
+    $this->actingAs(Panel::user(Role::Admin));
+    app(DriverRegistry::class)->fake(ProviderType::ClaudeCode, $this->driver);
+    $this->driver->catalog = [new ModelInfo('sonnet', 'Claude Sonnet (plano)')];
+    config(['ane.claude_code.enabled' => true, 'ane.claude_code.allow_production' => false, 'ane.claude_code.oauth_token' => null]);
+    app()->detectEnvironment(fn () => 'production');
+    $this->withoutMiddleware(PreventRequestForgery::class); // fora de "testing" o CSRF passa a valer
+
+    expect(ProviderType::ClaudeCode->isAvailable())->toBeFalse();
+
+    config(['ane.claude_code.allow_production' => true]);
+    $this->post($this->base.'/provedores', ['name' => 'Plano', 'type' => 'claude_code'])->assertSessionHasErrors('api_key');
+    $this->post($this->base.'/provedores', ['name' => 'Plano', 'type' => 'claude_code', 'api_key' => "tok-abc\n  def"])
+        ->assertSessionHasNoErrors();
+    expect(ProviderConnection::query()->sole()->api_key)->toBe('tok-abcdef');
 });
 
 it('preenche preços da OpenAI e da Anthropic pela tabela de referência, correlacionando os nomes', function () {

@@ -128,6 +128,16 @@ it('fica desligado sem ANE_CLAUDE_CODE_ENABLED e nunca roda em produção', func
     Process::assertNothingRan();
 });
 
+it('passa o token da conexão ao CLI', function () {
+    Process::fake(['*' => Process::result('2.1.355 (Claude Code)')]);
+    $connection = ccConnection();
+    $connection->api_key = 'tok-teste';
+
+    (new ClaudeCodeDriver)->models($connection);
+
+    Process::assertRan(fn (PendingProcess $p) => ($p->environment['CLAUDE_CODE_OAUTH_TOKEN'] ?? null) === 'tok-teste');
+});
+
 it('lista os modelos do plano quando o CLI existe', function () {
     Process::fake(['*' => Process::result('2.1.351 (Claude Code)')]);
 

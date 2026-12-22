@@ -36,7 +36,7 @@ final class ConnectProvider extends Command
             return self::FAILURE;
         }
         if (! $type->isAvailable()) {
-            $this->error('Claude Code (plano pessoal) está desligado: defina ANE_CLAUDE_CODE_ENABLED=true no .env (nunca em produção).');
+            $this->error('Claude Code (plano pessoal) está desligado: defina ANE_CLAUDE_CODE_ENABLED=true no .env (em produção, para teste, também ANE_CLAUDE_CODE_ALLOW_PRODUCTION=true).');
 
             return self::FAILURE;
         }
@@ -59,7 +59,8 @@ final class ConnectProvider extends Command
             if (! $type->isLocalCli()) {
                 $settings['key_source'] = ProviderConnection::KEY_FROM_SERVER;
             }
-            $connection->forceFill(['api_key' => null, 'base_url' => null, 'settings' => $settings])->save();
+            // no Claude Code a api_key é o token do plano salvo pelo painel: rodar de novo não pode apagá-lo
+            $connection->forceFill(['api_key' => $type->isLocalCli() ? $connection->api_key : null, 'base_url' => null, 'settings' => $settings])->save();
 
             try {
                 $result = $catalog->sync($connection);

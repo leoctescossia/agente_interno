@@ -49,6 +49,7 @@ interface TypeOption {
     serverKeyEnv: string | null;
     serverKeyConfigured: boolean;
     isLocalCli: boolean;
+    requiresPlanToken: boolean;
 }
 
 interface Props {
@@ -62,7 +63,7 @@ const TYPE_HINT: Record<string, string> = {
     anthropic: 'Modelos Claude pelo SDK oficial.',
     openrouter: 'Centenas de modelos (Gemini, Llama, DeepSeek...) com uma chave, com preços no catálogo.',
     openai_compatible: 'OpenCode, Ollama, LM Studio, vLLM ou qualquer API no formato da OpenAI.',
-    claude_code: 'Claude Code instalado nesta máquina, com o login do seu plano. Uso pessoal; desligado em produção.',
+    claude_code: 'Claude Code instalado no servidor, usando o seu plano. Uso pessoal e testes.',
 };
 
 export default function ProvidersIndex({ connections, types, capabilityLabels }: Props) {
@@ -406,9 +407,21 @@ function ConnectionDialog({ open, onClose, connection, types, base }: { open: bo
                 </Field>
                 {type.isLocalCli ? (
                     <p className="rounded-2xl bg-surface-2 px-4 py-3 text-sm text-muted">
-                        Usa o <code>claude</code> desta máquina com o login do seu plano (rode <code>claude</code> uma vez no terminal para entrar). Sem chave e sem endereço; uma
-                        chamada por vez. Conta no limite do plano, não em créditos de API.
+                        Usa o <code>claude</code> instalado no servidor, sem endereço nem chave de API; uma chamada por vez. Conta no limite do plano, não em créditos de API.
                     </p>
+                ) : null}
+                {type.isLocalCli ? (
+                    <Field
+                        label={type.requiresPlanToken && !editingExisting ? 'Token do plano' : 'Token do plano (opcional)'}
+                        error={form.errors.api_key}
+                        hint={
+                            editingExisting
+                                ? 'Deixe em branco para manter o atual.'
+                                : 'Rode "claude setup-token" num computador com navegador e cole o resultado. Em máquina já logada no claude, pode ficar em branco.'
+                        }
+                    >
+                        <Input type="password" autoComplete="off" value={form.data.api_key} onChange={(e) => form.setData('api_key', e.target.value)} />
+                    </Field>
                 ) : null}
                 {!type.isLocalCli ? (
                     <Field

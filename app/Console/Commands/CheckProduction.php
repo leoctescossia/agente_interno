@@ -137,12 +137,13 @@ final class CheckProduction extends Command
         $this->check($withoutPrice === [], 'preço dos modelos (ane:llm:price)', 'custos ficam nulos para: '.implode(', ', $withoutPrice), warnOnly: true);
     }
 
-    /** Claude Code com o plano do claude.ai é só para uso pessoal em desenvolvimento (D-118). */
+    /** Claude Code com o plano do claude.ai é só para uso pessoal (D-118); liberado para teste vira aviso. */
     private function claudeCode(): void
     {
-        $this->check(! config('ane.claude_code.enabled'), 'ANE_CLAUDE_CODE_ENABLED=false', 'o login do plano do claude.ai não pode atender um serviço: use chave de API');
+        $testing = (bool) config('ane.claude_code.allow_production');
+        $this->check(! config('ane.claude_code.enabled'), 'ANE_CLAUDE_CODE_ENABLED=false', 'o login do plano do claude.ai não pode atender um serviço: use chave de API', warnOnly: $testing);
         $connections = app(TenantContext::class)->runAsSystem(fn () => ProviderConnection::query()->where('type', ProviderType::ClaudeCode)->count());
-        $this->check($connections === 0, 'sem conexões "Claude Code (plano pessoal)"', "$connections conexão(ões): troque os agentes para um provedor com chave de API e remova-as");
+        $this->check($connections === 0, 'sem conexões "Claude Code (plano pessoal)"', "$connections conexão(ões): troque os agentes para um provedor com chave de API e remova-as", warnOnly: $testing);
     }
 
     private function panelAssets(): void

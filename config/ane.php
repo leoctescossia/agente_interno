@@ -174,6 +174,10 @@ return [
     // Desligado por padrão e sempre recusado em produção. Uma chamada por vez para poupar o limite do plano.
     'claude_code' => [
         'enabled' => (bool) env('ANE_CLAUDE_CODE_ENABLED', false),
+        // Só para TESTE num servidor com APP_ENV=production; sem isto o plano é recusado lá.
+        'allow_production' => (bool) env('ANE_CLAUDE_CODE_ALLOW_PRODUCTION', false),
+        // Token de `claude setup-token` (servidor sem navegador); o da conexão, no painel, tem prioridade.
+        'oauth_token' => env('CLAUDE_CODE_OAUTH_TOKEN'),
         'command' => env('ANE_CLAUDE_CODE_BIN', 'claude'),
         'timeout_s' => (int) env('ANE_CLAUDE_CODE_TIMEOUT_S', 100),
         // Assistente do painel: passos que reescrevem prompts ou fluxos inteiros levam mais tempo.

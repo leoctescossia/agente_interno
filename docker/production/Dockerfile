@@ -42,16 +42,26 @@ RUN composer dump-autoload --optimize --classmap-authoritative --no-dev \
 
 # ---------- app: o que roda em produção, com usuário sem privilégios ----------
 FROM base AS app
+# Claude Code CLI, para a conexão "Claude Code (plano pessoal)" em testes (D-118). Fica inerte sem
+# ANE_CLAUDE_CODE_ENABLED. Pelo repositório apt não há atualização automática.
+RUN install -d -m 0755 /etc/apt/keyrings \
+    && curl -fsSL https://downloads.claude.ai/keys/claude-code.asc -o /etc/apt/keyrings/claude-code.asc \
+    && echo "deb [signed-by=/etc/apt/keyrings/claude-code.asc] https://downloads.claude.ai/claude-code/apt/stable stable main" \
+        > /etc/apt/sources.list.d/claude-code.list \
+    && apt-get update && apt-get install -y --no-install-recommends claude-code \
+    && rm -rf /var/lib/apt/lists/*
 COPY --from=vendor --chown=www-data:www-data /var/www/html /var/www/html
 COPY docker/production/entrypoint.sh /usr/local/bin/ane-entrypoint
 COPY docker/production/Caddyfile /etc/caddy/Caddyfile
 COPY docker/production/supervisord.conf /etc/supervisor/ane-supervisord.conf
 RUN chmod +x /usr/local/bin/ane-entrypoint \
     && mkdir -p storage/app/private storage/framework/cache storage/framework/sessions storage/framework/views storage/logs \
-        /data/caddy /config/caddy \
+        /data/caddy /data/claude /config/caddy \
     && chown -R www-data:www-data storage bootstrap/cache /data /config
 # O Caddy guarda estado em XDG_*; o usuário sem privilégios só escreve nesses diretórios.
 ENV XDG_DATA_HOME=/data XDG_CONFIG_HOME=/config SERVER_NAME=:8080
+# o www-data não tem HOME gravável: o Claude Code guarda o estado dele aqui
+ENV CLAUDE_CONFIG_DIR=/data/claude DISABLE_AUTOUPDATER=1
 USER www-data
 EXPOSE 8080
 # A imagem base verifica o admin do Caddy (:2019), que está desligado no Caddyfile: sem esta troca o container

@@ -12,7 +12,8 @@ enum ProviderType: string
     case OpenAiCompatible = 'openai_compatible';
     /**
      * Claude Code CLI local com o login do plano do usuário (claude.ai). Só para uso pessoal em
-     * desenvolvimento: desligado por padrão (ANE_CLAUDE_CODE_ENABLED) e proibido em produção.
+     * desenvolvimento: desligado por padrão (ANE_CLAUDE_CODE_ENABLED); em produção só para teste, com
+     * ANE_CLAUDE_CODE_ALLOW_PRODUCTION.
      */
     case ClaudeCode = 'claude_code';
 
@@ -73,7 +74,7 @@ enum ProviderType: string
         return $this === self::ClaudeCode;
     }
 
-    /** Disponível neste servidor (o Claude Code só com ANE_CLAUDE_CODE_ENABLED e nunca em produção). */
+    /** Disponível neste servidor (o Claude Code só quando ligado por variável; ver claudeCodeAllowed). */
     public function isAvailable(): bool
     {
         return $this !== self::ClaudeCode || self::claudeCodeAllowed();
@@ -81,6 +82,12 @@ enum ProviderType: string
 
     public static function claudeCodeAllowed(): bool
     {
-        return (bool) config('ane.claude_code.enabled') && ! app()->isProduction();
+        return (bool) config('ane.claude_code.enabled') && (! app()->isProduction() || (bool) config('ane.claude_code.allow_production'));
+    }
+
+    /** Em produção não há login interativo no container: a conexão precisa de um token do plano. */
+    public function requiresPlanToken(): bool
+    {
+        return $this === self::ClaudeCode && app()->isProduction() && blank(config('ane.claude_code.oauth_token'));
     }
 }

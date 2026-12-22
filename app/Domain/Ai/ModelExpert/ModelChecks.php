@@ -95,7 +95,9 @@ final class ModelChecks
             $out[] = self::problem(self::SEVERE, 'conexao_com_erro', "A conexão {$connection->name} está com erro: ".mb_substr((string) $connection->last_error, 0, 300));
         }
         if ($connection->type === ProviderType::ClaudeCode && app()->isProduction()) {
-            $out[] = self::problem(self::SEVERE, 'plano_pessoal_em_producao', 'Claude Code com o plano pessoal não pode atender em produção (D-118).');
+            $out[] = config('ane.claude_code.allow_production')
+                ? self::problem(self::ATTENTION, 'plano_pessoal_em_producao', 'Claude Code com o plano pessoal liberado só para teste (D-118).')
+                : self::problem(self::SEVERE, 'plano_pessoal_em_producao', 'Claude Code com o plano pessoal não pode atender em produção (D-118).');
         }
         $caps = $model->caps();
         if ($version->tools !== [] && ! $caps->tools) {

@@ -25,7 +25,8 @@ use Illuminate\Support\Str;
 /**
  * Claude Code CLI (`claude -p`) com o login do plano do claude.ai do próprio usuário (D-118).
  *
- * Uso pessoal em desenvolvimento: só com ANE_CLAUDE_CODE_ENABLED e nunca em produção. O binário oficial
+ * Uso pessoal: só com ANE_CLAUDE_CODE_ENABLED (em produção, para teste, também ANE_CLAUDE_CODE_ALLOW_PRODUCTION).
+ * Sem login interativo (servidor), usa o token de `claude setup-token` da conexão. O binário oficial
  * roda sem modificação, num diretório vazio, sem ferramentas embutidas, sem configurações de usuário ou
  * projeto (um apiKeyHelper cairia na API) e sem variáveis ANTHROPIC_* no ambiente: assim o consumo vai
  * para o limite do plano, nunca para créditos de API. Uma chamada por vez (trava no cache).
@@ -43,7 +44,7 @@ final class ClaudeCodeDriver implements ChatDriver
 
     public function chat(ProviderConnection $connection, string $model, ChatRequest $request, Capabilities $caps, ?Closure $onEvent = null): ChatResult
     {
-        $this->ensureAllowed();
+        $this->ensureAllowed($connection);
         $schema = $this->schema($request);
         $system = $this->system($request);
         $systemFile = tempnam(sys_get_temp_dir(), 'ane-cc-');
@@ -71,7 +72,7 @@ final class ClaudeCodeDriver implements ChatDriver
         try {
             $timeout = $request->timeoutS ?? (int) config('ane.claude_code.timeout_s');
             $envelope = Cache::lock('ane:claude-code', $timeout + 30)
-                ->block((int) config('ane.claude_code.lock_wait_s'), fn () => $this->run($args, $this->transcript($request), $timeout));
+                ->block((int) config('ane.claude_code.lock_wait_s'), fn () => $this->run($args, $this->transcript($request), $timeout, $this->env($connection)));
         } catch (LockTimeoutException) {
             throw new LlmException('Claude Code: outra chamada ainda está em andamento (uma por vez, para poupar o limite do plano).', retryable: true);
         } finally {
@@ -92,8 +93,8 @@ final class ClaudeCodeDriver implements ChatDriver
 
     public function models(ProviderConnection $connection): array
     {
-        $this->ensureAllowed();
-        $version = Process::path($this->workDir())->env($this->env())->timeout(30)->run([$this->command(), '--version']);
+        $this->ensureAllowed($connection);
+        $version = Process::path($this->workDir())->env($this->env($connection))->timeout(30)->run([$this->command(), '--version']);
         if (! $version->successful()) {
             throw new LlmException('Claude Code CLI não encontrado ('.$this->command().'). Instale, rode "claude" uma vez e faça login com a conta do plano.', retryable: false);
         }
@@ -102,12 +103,15 @@ final class ClaudeCodeDriver implements ChatDriver
         return array_map(fn (string $id, string $label) => new ModelInfo($id, $label, $caps), array_keys(self::MODELS), self::MODELS);
     }
 
-    private function ensureAllowed(): void
+    private function ensureAllowed(ProviderConnection $connection): void
     {
         if (! ProviderType::claudeCodeAllowed()) {
             throw new LlmException(app()->isProduction()
-                ? 'Claude Code (plano pessoal) não pode ser usado em produção: use uma chave de API.'
+                ? 'Claude Code (plano pessoal) não pode ser usado em produção: use uma chave de API (só para teste: ANE_CLAUDE_CODE_ALLOW_PRODUCTION=true).'
                 : 'Claude Code (plano pessoal) está desligado: defina ANE_CLAUDE_CODE_ENABLED=true no .env.', retryable: false);
+        }
+        if (blank($connection->api_key) && ProviderType::ClaudeCode->requiresPlanToken()) {
+            throw new LlmException('Claude Code: informe na conexão o token do plano (gere com "claude setup-token").', retryable: false);
         }
     }
 
@@ -131,9 +135,9 @@ final class ClaudeCodeDriver implements ChatDriver
      * Ambiente do processo filho: sem chave de API (senão o `-p` a usaria) e sem as marcas de uma
      * sessão do Claude Code em volta (o painel pode ter sido iniciado de dentro de uma).
      *
-     * @return array<string, false>
+     * @return array<string, string|false>
      */
-    private function env(): array
+    private function env(ProviderConnection $connection): array
     {
         $remove = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SSE_PORT'];
         foreach (array_keys(getenv()) as $name) {
@@ -142,18 +146,25 @@ final class ClaudeCodeDriver implements ChatDriver
             }
         }
 
-        return array_fill_keys(array_unique($remove), false);
+        $env = array_fill_keys(array_unique($remove), false);
+        $token = $connection->api_key ?: config('ane.claude_code.oauth_token');
+        if (filled($token)) {
+            $env['CLAUDE_CODE_OAUTH_TOKEN'] = (string) $token;
+        }
+
+        return $env;
     }
 
     /**
      * @param  list<string>  $args
+     * @param  array<string, string|false>  $env
      * @return array<string, mixed>
      */
-    private function run(array $args, string $input, int $timeout): array
+    private function run(array $args, string $input, int $timeout, array $env): array
     {
         try {
             $process = Process::path($this->workDir())
-                ->env($this->env())
+                ->env($env)
                 ->timeout($timeout)
                 ->input($input)
                 ->run($args);
@@ -177,7 +188,7 @@ final class ClaudeCodeDriver implements ChatDriver
     private function hint(string $message): string
     {
         return match (true) {
-            (bool) preg_match('/log ?in|auth|credential|unauthori[sz]ed|401/i', $message) => ' (rode "claude" no terminal e faça login com a conta do plano)',
+            (bool) preg_match('/log ?in|auth|credential|unauthori[sz]ed|401/i', $message) => ' (rode "claude" no terminal e faça login com a conta do plano; no servidor, gere um novo token com "claude setup-token" e salve na conexão)',
             (bool) preg_match('/limit|rate|429|usage/i', $message) => ' (limite de uso do plano atingido; tente mais tarde)',
             default => '',
         };
