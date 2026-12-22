@@ -94,6 +94,18 @@ it('vira chamada de ferramenta quando o modelo pede uma', function () {
         ->and($result->text)->toBe('');
 });
 
+it('recupera a resposta final quando o modelo não a põe em "resposta"', function (array $over) {
+    Process::fake(['*' => Process::result(ccEnvelope($over))]);
+
+    $result = (new ClaudeCodeDriver)->chat(ccConnection(), 'sonnet', ccRequest(), new Capabilities);
+
+    expect($result->json())->toBe(['x' => 'ok']);
+})->with([
+    'campos fora de resposta' => [['structured_output' => ['acao' => 'responder', 'x' => 'ok']]],
+    'objeto como texto cercado' => [['structured_output' => ['acao' => 'responder', 'resposta' => "Segue:\n```json\n{\"x\":\"ok\"}\n```"]]],
+    'objeto só no texto do CLI' => [['structured_output' => ['acao' => 'responder'], 'result' => '{"x":"ok"}']],
+]);
+
 it('sem ferramentas usa o schema do agente direto', function () {
     Process::fake(['*' => Process::result(ccEnvelope(['structured_output' => ['x' => 'y']]))]);
     $request = new ChatRequest(system: 's', messages: [ChatMessage::user('oi')], outputSchema: ['type' => 'object', 'properties' => ['x' => ['type' => 'string']]]);

@@ -207,6 +207,9 @@ final class ClaudeCodeDriver implements ChatDriver
             'Para usar uma ferramenta, responda com "acao": "ferramenta", "ferramenta" com o nome e "argumentos" conforme o schema dela; o resultado volta na conversa e você continua.',
             'Quando tiver a resposta final, responda com "acao": "responder" e o conteúdo em "resposta".',
         ];
+        if ($request->outputSchema !== null) {
+            $lines[] = '"resposta" é obrigatória ao responder e é o próprio objeto JSON pedido acima: todos os campos dele ficam dentro de "resposta", nunca fora nem como texto.';
+        }
         foreach ($request->tools as $tool) {
             $lines[] = "- `{$tool->name}`: {$tool->description} Argumentos (JSON Schema): ".json_encode($tool->parameters, JSON_UNESCAPED_UNICODE);
         }
@@ -263,6 +266,38 @@ final class ClaudeCodeDriver implements ChatDriver
         return $text;
     }
 
+    /**
+     * Resposta final dentro do protocolo de ferramentas. O schema só exige "acao" (a chamada de ferramenta não tem
+     * "resposta"), então o modelo às vezes põe os campos do formato fora dela ou manda o objeto no texto.
+     *
+     * @param  array<string, mixed>  $structured
+     */
+    private function answer(array $structured, ChatRequest $request, string $raw): string
+    {
+        $answer = $structured['resposta'] ?? null;
+        if ($request->outputSchema === null) {
+            return is_string($answer) ? $answer : ($answer === null ? $raw : (string) json_encode($answer, JSON_UNESCAPED_UNICODE));
+        }
+        if (is_array($answer)) {
+            return (string) json_encode($answer, JSON_UNESCAPED_UNICODE);
+        }
+        $outside = array_intersect_key($structured, (array) ($request->outputSchema['properties'] ?? []));
+        if ($outside !== []) {
+            return (string) json_encode($outside, JSON_UNESCAPED_UNICODE);
+        }
+        // Texto com o objeto dentro (cercado por ``` ou por uma frase): fica só o objeto.
+        foreach ([$answer, $raw] as $text) {
+            if (is_string($text) && preg_match('/\{.*\}/s', $text, $match) === 1) {
+                $object = json_decode($match[0], true);
+                if (is_array($object) && ! isset($object['acao'])) {
+                    return $match[0];
+                }
+            }
+        }
+
+        return is_string($answer) ? $answer : $raw;
+    }
+
     /** @param array<string, mixed> $envelope */
     private function result(array $envelope, ChatRequest $request, string $model, int $latencyMs): ChatResult
     {
@@ -290,8 +325,7 @@ final class ClaudeCodeDriver implements ChatDriver
                     is_array($structured['argumentos'] ?? null) ? $structured['argumentos'] : []);
                 $text = '';
             } else {
-                $answer = $structured['resposta'] ?? '';
-                $text = is_string($answer) ? $answer : (string) json_encode($answer, JSON_UNESCAPED_UNICODE);
+                $text = $this->answer($structured, $request, $text);
             }
         } elseif ($request->outputSchema !== null && is_array($structured)) {
             $text = (string) json_encode($structured, JSON_UNESCAPED_UNICODE);
