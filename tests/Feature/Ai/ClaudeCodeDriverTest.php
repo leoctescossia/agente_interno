@@ -176,3 +176,19 @@ it('usa o tempo máximo do pedido (assistente) ou o padrão, e o estouro vira me
     Process::assertRanTimes(fn (PendingProcess $p) => $p->timeout === 300, 1);
     expect($plain->withMessages([])->timeoutS)->toBeNull()->and($plain->with(['timeoutS' => 300])->withMessages([])->timeoutS)->toBe(300);
 });
+
+it('manda as imagens em blocos (stream-json) e lê o resultado da última linha', function () {
+    Process::fake(['*' => Process::result('{"type":"system","subtype":"init"}'."\n".ccEnvelope(['result' => 'vi a imagem']))]);
+    $request = new ChatRequest(system: 's', messages: [ChatMessage::user('Leia.', [['data_uri' => 'data:image/jpeg;base64,AAAA']])]);
+
+    $result = (new ClaudeCodeDriver)->chat(ccConnection(), 'haiku', $request, new Capabilities(vision: true));
+
+    expect($result->text)->toBe('vi a imagem');
+    Process::assertRan(function (PendingProcess $p) {
+        $content = json_decode(trim($p->input), true)['message']['content'];
+
+        return in_array('stream-json', $p->command) && in_array('--verbose', $p->command)
+            && str_contains($content[0]['text'], '[imagem anexada: Imagem 1]')
+            && $content[2]['source'] === ['type' => 'base64', 'media_type' => 'image/jpeg', 'data' => 'AAAA'];
+    });
+});

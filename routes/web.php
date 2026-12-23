@@ -11,6 +11,7 @@ use App\Http\Controllers\App\CostController;
 use App\Http\Controllers\App\DeliveryController;
 use App\Http\Controllers\App\DistributionController;
 use App\Http\Controllers\App\ExecutionController;
+use App\Http\Controllers\App\FollowUpController;
 use App\Http\Controllers\App\KnowledgeController;
 use App\Http\Controllers\App\ManagementController;
 use App\Http\Controllers\App\PanelController;
@@ -158,6 +159,9 @@ Route::middleware(HandleInertiaRequests::class)->group(function (): void {
                 Route::put('/configuracoes', [SettingsController::class, 'update'])->name('panel.settings.update');
                 Route::get('/configuracoes/distribuicao', [DistributionController::class, 'index'])->name('panel.distribution');
                 Route::put('/configuracoes/distribuicao/{supervisor}', [DistributionController::class, 'update'])->whereUuid('supervisor')->name('panel.distribution.update');
+                Route::get('/configuracoes/follow-up', [FollowUpController::class, 'index'])->name('panel.follow-up');
+                Route::put('/configuracoes/follow-up/{supervisor}', [FollowUpController::class, 'update'])->whereUuid('supervisor')->name('panel.follow-up.update');
+                Route::post('/configuracoes/follow-up/agente', [FollowUpController::class, 'createAgent'])->name('panel.follow-up.agent');
                 Route::get('/webhooks/historico', [WebhookHistoryController::class, 'index'])->name('panel.webhooks.history');
                 Route::put('/configuracoes/webhooks/{supervisor}', [TeamWebhookController::class, 'update'])->whereUuid('supervisor')->name('panel.webhooks.update');
                 Route::post('/configuracoes/webhooks/{supervisor}/novo-endereco', [TeamWebhookController::class, 'rotate'])->whereUuid('supervisor')->name('panel.webhooks.rotate');

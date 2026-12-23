@@ -283,7 +283,7 @@ Pedido do usuário: anexar arquivos na conversa de teste do agente.
 
 - **Formatos:** imagem (JPG, PNG, WEBP, HEIC) ou PDF, um por mensagem, com o mesmo limite de upload da mídia. O texto da mensagem fica opcional quando há anexo.
 - **Conversão** (`TestAttachments`): o arquivo vira JPEG sem metadados (lado maior de 1600 px). Do PDF, as 5 primeiras páginas viram imagem a 120 dpi e a camada de texto vai junto, até 30 mil caracteres.
-- **Ao modelo:** os 3 anexos mais recentes vão como imagem, se o modelo lê imagens (capacidade "Imagens"). Todo anexo leva uma etiqueta ("[Anexo do cliente: …]") e, no PDF, o texto extraído. Um modelo sem leitura de imagem recebe só a etiqueta e o texto do PDF. O Claude Code não recebe imagens.
+- **Ao modelo:** os 3 anexos mais recentes vão como imagem, se o modelo lê imagens (capacidade "Imagens"). Todo anexo leva uma etiqueta ("[Anexo do cliente: …]") e, no PDF, o texto extraído. Um modelo sem leitura de imagem recebe só a etiqueta e o texto do PDF. O Claude Code recebe imagens desde D-165.
 - **Guarda:** no disco de mídia, em `{tenant}/testes-agente/{conversa}/`. A tela mostra miniaturas pela rota `testes/{conversa}/anexos/{mensagem}/{página}` (só da própria pessoa). Apagar a conversa apaga os arquivos.
 - Isso testa o agente lendo o arquivo direto. O extrator do nó Mídia (documentos e campos) continua sendo testado pelo **Simulador**, que passa pelo fluxo ativo.
 
@@ -643,3 +643,16 @@ A resposta do webhook só tem `reply` (texto), então a imagem de exemplo (nó T
 - **Aviso ao agregador, sem autenticação:** depois de cada envio, `POST` em `outbound_log_url` com `phone_number_id`, `to`, `wamid`, `type` e `media_link` (imagem) ou `body` (texto), mais `sent_by` (`outbound_sent_by`, padrão `ane`; no n8n era `cobranca`). **O formato do aviso de texto (`body`) é suposição** baseada no do aviso de imagem; conferir no agregador. Falha no aviso só vai para o log.
 - **Falhas:** se a fila estiver fora do ar na hora de enfileirar, tudo segue na resposta (imagem como link). Depois de enfileirado, uma recusa da Meta (token vencido, janela de 24 h fechada…) vai para o log e o job continua com as demais mensagens; ele não tem nova tentativa (repetir duplicaria mensagens), e a imagem recusada não volta como link.
 - **Limite de tempo:** ver D-157 (`set_time_limit` no webhook).
+
+### Follow-up de leads (22/12/2026)
+
+Configurações → Follow-up de leads, por equipe, **desligado por padrão**. A cada 10 minutos (`ane:follow-up`) quem parou de responder e não está em etapa encerrada entra numa sequência de até 5 contatos (padrão: dias 1, 3, 6, 10 e 15), de segunda a sábado, em horário comercial (`ANE_FOLLOW_UP_TIMEZONE`), no máximo `ANE_FOLLOW_UP_PER_RUN` por equipe a cada ciclo. Depois do primeiro contato enviado, o agente escolhido atende a conversa no lugar do atendente. Texto livre só até 24 h da última mensagem do cliente (regra da Meta); depois, só com o modelo aprovado configurado para aquele contato. O contato é contado antes do envio, para uma queda nunca repetir mensagem. Precisa do token da Meta no webhook. Áudio e ligação ficam fora.
+
+### D-165 — Escolha de quem lê imagens, PDFs e áudios (23/12/2026)
+
+- **Configurações → Leitura de imagens, arquivos e áudios**, por empresa. Sem escolha, vale o padrão do servidor (OpenAI).
+- **Imagens e PDFs** (nó Mídia: classificação e extração): qualquer modelo habilitado que leia imagens, inclusive o Claude do plano. O Claude Code passou a receber imagens (`--input-format stream-json`); a migration liga a capacidade nos modelos já sincronizados. A base de conhecimento continua com a escolha por envio (D-128), que agora lista os modelos do plano.
+- **Áudio:** conexão OpenAI ou compatível, mais o nome do modelo. **O plano do Claude não transcreve:** os modelos Claude só recebem texto e imagem. O custo só é calculado para o modelo padrão na OpenAI.
+- **Sem queda silenciosa:** se o modelo escolhido falhar ou deixar de valer, a leitura falha; não volta para a OpenAI.
+- **Limite do plano:** uma chamada por vez, junto com os agentes; com muito volume, leituras esperam ou tentam de novo.
+

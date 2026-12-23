@@ -19,6 +19,8 @@ use App\Domain\Conversation\Turn\TurnContext;
 use App\Domain\Conversation\Turn\TurnFailed;
 use App\Domain\Conversation\Turn\TurnHandler;
 use App\Domain\Conversation\Turn\TurnResult;
+use App\Domain\FollowUp\FollowUp;
+use App\Domain\FollowUp\FollowUpSettings;
 use App\Domain\Knowledge\Tools\ToolContext;
 use App\Domain\Media\MediaProblem;
 use App\Domain\Media\Models\MediaAnalysis;
@@ -28,6 +30,7 @@ use App\Domain\Memory\StateChange;
 use App\Domain\Memory\StateRepository;
 use App\Domain\Memory\StateWorkspace;
 use App\Domain\Panel\Simulator;
+use App\Domain\Webhooks\Models\TeamWebhook;
 use App\Jobs\SuperviseTurnJob;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -101,6 +104,7 @@ final class AgentTurnHandler implements TurnHandler
         );
 
         $run->fileNotes = PasswordedFiles::notes($context->turn);
+        $run->followUp = $this->followUpAgent($context->conversation->id);
 
         try {
             $this->runner->run($run);
@@ -224,6 +228,22 @@ final class AgentTurnHandler implements TurnHandler
         }
 
         return null;
+    }
+
+    /** Depois do primeiro contato enviado, quem atende o lead é o agente de follow-up, esteja ou não no fluxo. */
+    private function followUpAgent(string $conversationId): ?LoadedAgent
+    {
+        $followUp = FollowUp::query()->where('conversation_id', $conversationId)->where('sent', '>', 0)->first();
+        $webhook = $followUp !== null ? TeamWebhook::query()->find($followUp->team_webhook_id) : null;
+        if ($followUp === null || $webhook === null || ! FollowUpSettings::from($webhook->follow_up)->enabled) {
+            return null;
+        }
+        $agent = Agent::query()->active()->find($followUp->agent_id);
+        $version = $agent?->published_version_id !== null ? AgentVersion::query()->find($agent->published_version_id) : null;
+        $model = $version !== null ? ProviderModel::query()->with('connection')->where('enabled', true)->find($version->provider_model_id) : null;
+
+        return $agent === null || $version === null || $model === null ? null
+            : new LoadedAgent($agent, $version, $model, $version->fallback_model_id !== null ? ProviderModel::query()->with('connection')->where('enabled', true)->find($version->fallback_model_id) : null, '');
     }
 
     /**

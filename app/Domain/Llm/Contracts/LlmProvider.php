@@ -2,6 +2,7 @@
 
 namespace App\Domain\Llm\Contracts;
 
+use App\Domain\Ai\Providers\Models\ProviderConnection;
 use App\Domain\Llm\EmbeddingResponse;
 use App\Domain\Llm\LlmException;
 use App\Domain\Llm\LlmRequest;
@@ -20,6 +21,10 @@ interface LlmProvider
      */
     public function embed(array $texts, string $model, int $dimensions): EmbeddingResponse;
 
-    /** @throws LlmException */
-    public function transcribe(string $audio, string $filename, string $model): TranscriptionResponse;
+    /**
+     * @param  ProviderConnection|null  $connection  conexão escolhida no painel (D-165); null = credenciais padrão
+     *
+     * @throws LlmException
+     */
+    public function transcribe(string $audio, string $filename, string $model, ?ProviderConnection $connection = null): TranscriptionResponse;
 }

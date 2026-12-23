@@ -14,6 +14,7 @@ use App\Domain\Llm\PromptCacheKey;
 use App\Domain\Llm\TranscriptionResponse;
 use App\Domain\Tenancy\TenantContext;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
@@ -125,20 +126,24 @@ final class OpenAiProvider implements LlmProvider
         return new EmbeddingResponse($vectors, (string) ($response->json('model') ?? $model), (int) $response->json('usage.prompt_tokens', 0));
     }
 
-    public function transcribe(string $audio, string $filename, string $model): TranscriptionResponse
+    public function transcribe(string $audio, string $filename, string $model, ?ProviderConnection $connection = null): TranscriptionResponse
     {
-        [$apiKey, $baseUrl] = self::credentials();
+        [$apiKey, $baseUrl] = $connection !== null ? [(string) $connection->apiKey(), (string) $connection->baseUrl()] : self::credentials();
+        // `languages` é do gpt-transcribe; Whisper e serviços compatíveis usam `language`.
+        $languages = (array) config('ane.media.audio.languages');
+        $language = str_starts_with($model, 'gpt-transcribe') ? ['languages' => $languages] : ['language' => $languages[0] ?? 'pt'];
 
         try {
-            $response = Http::withToken($apiKey)
-                ->baseUrl($baseUrl)
+            $response = Http::baseUrl($baseUrl)
+                // Serviço local (ex.: Whisper num servidor próprio) pode não ter chave.
+                ->when($apiKey !== '', fn (PendingRequest $http) => $http->withToken($apiKey))
                 ->timeout((int) config('ane.llm.openai.timeout_s'))
                 ->connectTimeout((int) config('ane.llm.openai.connect_timeout_s'))
                 ->retry((int) config('ane.llm.openai.max_retries') + 1, 500, fn ($e) => $e instanceof ConnectionException
                     || ($e instanceof RequestException && ($e->response->status() === 429 || $e->response->serverError())), throw: false)
                 ->acceptJson()
                 ->attach('file', $audio, $filename)
-                ->post('/audio/transcriptions', ['model' => $model, 'languages' => config('ane.media.audio.languages')]);
+                ->post('/audio/transcriptions', ['model' => $model, ...$language]);
         } catch (ConnectionException $e) {
             throw new LlmException('Falha de conexão com o provedor: '.$e->getMessage());
         }

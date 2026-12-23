@@ -10,5 +10,8 @@ final readonly class ChatCallContext
         public string $slot = 'agente',
         public ?string $conversationId = null,
         public ?string $turnId = null,
+        public ?string $mediaAnalysisId = null,
+        /** @var list<string> */
+        public array $promptVersionIds = [],
     ) {}
 }

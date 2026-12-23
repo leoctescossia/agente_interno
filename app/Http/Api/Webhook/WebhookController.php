@@ -3,6 +3,7 @@
 namespace App\Http\Api\Webhook;
 
 use App\Domain\Conversation\MessageIngestor;
+use App\Domain\Conversation\Models\Conversation;
 use App\Domain\Webhooks\Models\TeamWebhook;
 use App\Domain\Webhooks\WebhookReplies;
 use App\Domain\Webhooks\WhatsAppSender;
@@ -28,6 +29,13 @@ final class WebhookController
         $result = null;
         foreach ($payload->messages as $message) {
             $result = $ingestor->ingest($webhook->apiClient, $message, respond: $payload->aiEnabled);
+        }
+        if ($result !== null) {
+            // Por onde alcançar o cliente depois (follow-up) e se uma pessoa assumiu o atendimento.
+            Conversation::query()->whereKey($result->message->conversation_id)->update(array_filter([
+                'wa_phone_number_id' => $payload->phoneNumberId,
+                'wa_contact' => $payload->contactPhone,
+            ]) + ['ai_enabled' => $payload->aiEnabled]);
         }
         if ($result === null || ! $payload->aiEnabled) {
             return self::reply($payload->aiEnabled ? 'sem_resposta' : 'ia_desligada', []);

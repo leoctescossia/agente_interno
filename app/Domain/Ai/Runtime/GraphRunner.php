@@ -149,6 +149,11 @@ final class GraphRunner
     {
         $agent = $run->agentAt($nodeId) ?? throw new ExecutionError(ExecutionError::CONFIG, 'Agente do nó não está publicado.', $nodeId);
 
+        // Lead retomado pelo follow-up: o agente dele assume o lugar do primeiro atendente do turno.
+        if ($run->followUp !== null && ($run->followUpNode ??= $nodeId) === $nodeId) {
+            $run->entryDone = true;
+            $agent = $run->followUp->at($nodeId);
+        }
         // Primeiro atendente do turno: a distribuição troca pelo que ficou com este cliente. A troca acontece aqui, e
         // não no início, para o cliente continuar passando pelos nós de mídia e conhecimento que vêm antes do agente.
         if (! $run->entryDone) {

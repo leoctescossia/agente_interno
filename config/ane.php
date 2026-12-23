@@ -170,6 +170,12 @@ return [
     // conversas de teste do agente (D-127). Nunca vale em produção.
     'local_mode' => env('APP_ENV') === 'local',
 
+    // Follow-up de leads: fuso do horário comercial e quantos contatos saem por equipe a cada ciclo de 10 min.
+    'follow_up' => [
+        'timezone' => env('ANE_FOLLOW_UP_TIMEZONE', 'America/Sao_Paulo'),
+        'per_run' => (int) env('ANE_FOLLOW_UP_PER_RUN', 10),
+    ],
+
     // Claude Code CLI com o login do plano do claude.ai, para USO PESSOAL em desenvolvimento (D-118).
     // Desligado por padrão e sempre recusado em produção. Uma chamada por vez para poupar o limite do plano.
     'claude_code' => [

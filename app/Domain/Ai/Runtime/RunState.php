@@ -64,6 +64,11 @@ final class RunState
     /** @var list<string> prompts usados no turno (detecção de vazamento pelo validador) */
     public array $prompts = [];
 
+    /** Agente de follow-up que assumiu esta conversa (fora do fluxo) e o nó que ele ocupou neste turno. */
+    public ?LoadedAgent $followUp = null;
+
+    public ?string $followUpNode = null;
+
     /** @var Closure(LoadedAgent, string, string): string|null consulta a outro agente (do GraphRunner) */
     public ?Closure $consult = null;
 

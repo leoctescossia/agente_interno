@@ -22,6 +22,11 @@ final readonly class LoadedAgent
         public array $guidance = [],
     ) {}
 
+    public function at(string $nodeId): self
+    {
+        return new self($this->agent, $this->version, $this->model, $this->fallback, $nodeId, $this->guidance);
+    }
+
     public function key(): string
     {
         return $this->agent->key;

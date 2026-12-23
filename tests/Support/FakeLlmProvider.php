@@ -2,6 +2,7 @@
 
 namespace Tests\Support;
 
+use App\Domain\Ai\Providers\Models\ProviderConnection;
 use App\Domain\Llm\Contracts\LlmProvider;
 use App\Domain\Llm\EmbeddingResponse;
 use App\Domain\Llm\LlmRequest;
@@ -89,7 +90,7 @@ final class FakeLlmProvider implements LlmProvider
     /** @var list<string> nomes dos áudios recebidos */
     public array $audios = [];
 
-    public function transcribe(string $audio, string $filename, string $model): TranscriptionResponse
+    public function transcribe(string $audio, string $filename, string $model, ?ProviderConnection $connection = null): TranscriptionResponse
     {
         $this->audios[] = $filename;
         $next = array_shift($this->transcripts) ?? 'ok';

@@ -89,6 +89,8 @@ final class ChatGateway
                 'tenant_id' => $model->tenant_id,
                 'conversation_id' => $context->conversationId,
                 'turn_id' => $context->turnId,
+                'media_analysis_id' => $context->mediaAnalysisId,
+                'prompt_versions' => $context->promptVersionIds,
                 'slot' => mb_substr($context->slot, 0, 30),
                 'purpose' => mb_substr($context->purpose, 0, 60),
                 'model' => mb_substr($result->model ?? $model->model, 0, 120),

@@ -21,13 +21,19 @@ final class WhatsAppSender
     }
 
     /**
-     * @param  array<string, mixed>  $message  item da resposta do agente: `type` text com `text`, ou image com `image_url`
+     * @param  array<string, mixed>  $message  item da resposta do agente: `type` text com `text`, ou image com `image_url`;
+     *                                         ou template (modelo aprovado) com `name`, `language` e `variable`
      * @return bool false quando a Meta recusou (o motivo vai para o log, sem o token)
      */
     public function send(TeamWebhook $webhook, string $phoneNumberId, string $to, array $message): bool
     {
         $image = ($message['type'] ?? null) === 'image';
-        $content = trim((string) ($image ? ($message['image_url'] ?? '') : ($message['text'] ?? '')));
+        $template = ($message['type'] ?? null) === 'template';
+        $content = trim((string) match (true) {
+            $image => $message['image_url'] ?? '',
+            $template => $message['name'] ?? '',
+            default => $message['text'] ?? '',
+        });
         if ($content === '' || $webhook->meta_token === null) {
             return false;
         }
@@ -37,9 +43,15 @@ final class WhatsAppSender
                 'messaging_product' => 'whatsapp',
                 'recipient_type' => 'individual',
                 'to' => $to,
-                ...($image
-                    ? ['type' => 'image', 'image' => ['link' => $content]]
-                    : ['type' => 'text', 'text' => ['body' => $content, 'preview_url' => false]]),
+                ...match (true) {
+                    $image => ['type' => 'image', 'image' => ['link' => $content]],
+                    $template => ['type' => 'template', 'template' => [
+                        'name' => $content,
+                        'language' => ['code' => (string) ($message['language'] ?? 'pt_BR')],
+                        ...(($message['variable'] ?? null) !== null ? ['components' => [['type' => 'body', 'parameters' => [['type' => 'text', 'text' => $message['variable']]]]]] : []),
+                    ]],
+                    default => ['type' => 'text', 'text' => ['body' => $content, 'preview_url' => false]],
+                },
             ]);
         } catch (Throwable $e) {
             report($e);
@@ -53,7 +65,7 @@ final class WhatsAppSender
             return false;
         }
 
-        $this->log($webhook, $phoneNumberId, $to, $image, $content, $response->json('messages.0.id'));
+        $this->log($webhook, $phoneNumberId, $to, $image, $template ? trim('[modelo aprovado: '.$content.'] '.($message['variable'] ?? '')) : $content, $response->json('messages.0.id'));
 
         return true;
     }

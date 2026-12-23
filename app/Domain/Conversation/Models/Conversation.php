@@ -30,6 +30,9 @@ use Illuminate\Support\Carbon;
  * @property Carbon|null $last_outbound_at
  * @property int $cost_total_micros
  * @property bool $shadow
+ * @property string|null $wa_phone_number_id
+ * @property string|null $wa_contact
+ * @property bool $ai_enabled
  * @property Carbon $created_at
  * @property Carbon $updated_at
  * @property-read ApiClient|null $apiClient
@@ -41,7 +44,7 @@ class Conversation extends DomainModel
 
     protected $fillable = ['tenant_id', 'api_client_id', 'conversation_key', 'status', 'shadow', 'flow_version_id'];
 
-    protected $attributes = ['status' => 'em_andamento', 'last_seq' => 0, 'last_delivery_seq' => 0, 'cost_total_micros' => 0, 'shadow' => false];
+    protected $attributes = ['status' => 'em_andamento', 'last_seq' => 0, 'last_delivery_seq' => 0, 'cost_total_micros' => 0, 'shadow' => false, 'ai_enabled' => true];
 
     protected function casts(): array
     {
@@ -51,6 +54,7 @@ class Conversation extends DomainModel
             'last_delivery_seq' => 'integer',
             'cost_total_micros' => 'integer',
             'shadow' => 'boolean',
+            'ai_enabled' => 'boolean',
             'last_inbound_at' => 'datetime',
             'last_outbound_at' => 'datetime',
         ];

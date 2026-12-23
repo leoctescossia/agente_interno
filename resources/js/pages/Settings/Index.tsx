@@ -5,6 +5,7 @@ import { PageHeader } from '@/components/data';
 import { Switch } from '@/components/Switch';
 import { Badge } from '@/components/ui';
 import { AppLayout } from '@/layouts/AppLayout';
+import { ReaderModels, type Readers } from './ReaderModels';
 import { TeamWebhooks, type TeamWebhook } from './TeamWebhooks';
 
 interface Props {
@@ -13,6 +14,7 @@ interface Props {
     team: Record<TeamOption, boolean>;
     webhooks: TeamWebhook[];
     webhookMaxWait: number;
+    readers: Readers;
 }
 
 type TeamOption = 'meetings' | 'csat' | 'simulator';
@@ -35,7 +37,7 @@ const TEAM_OPTIONS: { key: TeamOption; label: string; help: string }[] = [
     },
 ];
 
-export default function SettingsIndex({ localMode, testSupervision, team, webhooks, webhookMaxWait }: Props) {
+export default function SettingsIndex({ localMode, testSupervision, team, webhooks, webhookMaxWait, readers }: Props) {
     const { tenant } = usePage().props;
     const [saving, setSaving] = useState(false);
 
@@ -70,6 +72,7 @@ export default function SettingsIndex({ localMode, testSupervision, team, webhoo
                             ))}
                         </div>
                     </section>
+                    <ReaderModels readers={readers} />
                     <TeamWebhooks webhooks={webhooks} maxWait={webhookMaxWait} />
                     <section className="rounded-3xl border border-line bg-surface p-5">
                         <header className="mb-4 flex items-center gap-2">

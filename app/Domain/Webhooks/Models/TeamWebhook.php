@@ -30,6 +30,7 @@ use Illuminate\Support\Carbon;
  * @property bool $send_images manda as imagens do agente pela API da Meta, em vez de um link no texto
  * @property string|null $outbound_log_url agregador que recebe o aviso de cada imagem enviada
  * @property string $outbound_sent_by
+ * @property array<string, mixed>|null $follow_up configuração do follow-up de leads
  * @property-read Tenant $tenant
  * @property-read ApiClient $apiClient
  * @property-read Workflow|null $workflow
@@ -38,7 +39,7 @@ class TeamWebhook extends DomainModel
 {
     use BelongsToTenant;
 
-    protected $fillable = ['tenant_id', 'supervisor_id', 'workflow_id', 'api_client_id', 'enabled', 'token_hash', 'token', 'wait_s', 'last_received_at', 'meta_token', 'distribution_enabled', 'distribution_paused', 'distribution_window_h', 'send_images', 'outbound_log_url', 'outbound_sent_by'];
+    protected $fillable = ['tenant_id', 'supervisor_id', 'workflow_id', 'api_client_id', 'enabled', 'token_hash', 'token', 'wait_s', 'last_received_at', 'meta_token', 'distribution_enabled', 'distribution_paused', 'distribution_window_h', 'send_images', 'outbound_log_url', 'outbound_sent_by', 'follow_up'];
 
     protected $hidden = ['token', 'token_hash', 'meta_token'];
 
@@ -47,7 +48,7 @@ class TeamWebhook extends DomainModel
     protected function casts(): array
     {
         return ['enabled' => 'boolean', 'token' => 'encrypted', 'meta_token' => 'encrypted', 'send_images' => 'boolean', 'wait_s' => 'integer', 'last_received_at' => 'datetime',
-            'distribution_enabled' => 'boolean', 'distribution_paused' => 'array', 'distribution_window_h' => 'integer'];
+            'distribution_enabled' => 'boolean', 'distribution_paused' => 'array', 'distribution_window_h' => 'integer', 'follow_up' => 'array'];
     }
 
     /** @return BelongsTo<ApiClient, $this> */

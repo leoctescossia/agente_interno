@@ -2,17 +2,21 @@
 
 namespace App\Http\Controllers\App;
 
+use App\Domain\Ai\Providers\Models\ProviderConnection;
+use App\Domain\Ai\Providers\Models\ProviderModel;
 use App\Domain\Ai\Supervision\TestSupervision;
 use App\Domain\Ai\Team\Team;
 use App\Domain\Ai\Team\TeamRoster;
 use App\Domain\Ai\Team\TeamSettings;
 use App\Domain\Ai\Workflows\Models\Workflow;
+use App\Domain\Media\ReaderModels;
 use App\Domain\Panel\AuditLogger;
 use App\Domain\Webhooks\Models\TeamWebhook;
 use App\Domain\Webhooks\TeamWebhooks;
 use App\Http\Controllers\App\Concerns\PanelContext;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -31,7 +35,63 @@ final class SettingsController
             'team' => ['meetings' => TeamSettings::meetings($this->tenant()), 'csat' => TeamSettings::csat($this->tenant()), 'simulator' => TeamSettings::simulator($this->tenant())],
             'webhooks' => $this->webhooks($roster, $webhooks),
             'webhookMaxWait' => (int) config('ane.webhook.max_wait_s'),
+            'readers' => $this->readers(),
         ]);
+    }
+
+    /** @return array<string, mixed> opções de leitura de imagens, PDFs e áudios (D-165) */
+    private function readers(): array
+    {
+        $audio = $this->tenant()->setting(ReaderModels::AUDIO);
+
+        return [
+            'imageModelId' => $this->tenant()->setting(ReaderModels::IMAGE),
+            'imageDefault' => (string) config('ane.llm.slots.media.model'),
+            'imageModels' => ProviderModel::query()->with('connection')->where('enabled', true)->where('available', true)->orderBy('label')->get()
+                ->filter(fn (ProviderModel $m) => $m->caps()->vision)
+                ->map(fn (ProviderModel $m) => ['id' => $m->id, 'label' => $m->label.' · '.$m->connection->name])->values(),
+            'audioConnectionId' => is_array($audio) ? ($audio['conexao'] ?? null) : null,
+            'audioModel' => is_array($audio) ? ($audio['modelo'] ?? null) : null,
+            'audioDefault' => (string) config('ane.media.audio.model'),
+            'audioConnections' => ProviderConnection::query()->whereIn('type', ReaderModels::AUDIO_TYPES)->orderBy('name')->get()
+                ->map(fn (ProviderConnection $c) => ['id' => $c->id, 'label' => $c->name.' · '.$c->type->label()])->values(),
+        ];
+    }
+
+    private function updateReaders(Request $request, AuditLogger $audit): RedirectResponse
+    {
+        $data = $request->validate([
+            'readers' => ['required', 'array:image_model_id,audio_connection_id,audio_model', 'min:1'],
+            'readers.image_model_id' => ['nullable', 'uuid'],
+            'readers.audio_connection_id' => ['nullable', 'uuid'],
+            'readers.audio_model' => ['nullable', 'required_with:readers.audio_connection_id', 'string', 'max:120'],
+        ], ['readers.audio_model.required_with' => 'Informe o modelo de transcrição.'])['readers'];
+        $tenant = $this->tenant();
+        $settings = $tenant->settings;
+        $before = $after = [];
+
+        if (array_key_exists('image_model_id', $data)) {
+            $id = $data['image_model_id'];
+            if ($id !== null && ProviderModel::query()->where('enabled', true)->find($id)?->caps()->vision !== true) {
+                throw ValidationException::withMessages(['readers.image_model_id' => 'Escolha um modelo habilitado que leia imagens.']);
+            }
+            $before[ReaderModels::IMAGE] = data_get($settings, ReaderModels::IMAGE);
+            data_set($settings, ReaderModels::IMAGE, $after[ReaderModels::IMAGE] = $id);
+        }
+        if (array_key_exists('audio_connection_id', $data)) {
+            $id = $data['audio_connection_id'];
+            if ($id !== null && ! ProviderConnection::query()->whereIn('type', ReaderModels::AUDIO_TYPES)->whereKey($id)->exists()) {
+                throw ValidationException::withMessages(['readers.audio_connection_id' => 'Escolha uma conexão OpenAI ou compatível.']);
+            }
+            $before[ReaderModels::AUDIO] = data_get($settings, ReaderModels::AUDIO);
+            $after[ReaderModels::AUDIO] = $id !== null ? ['conexao' => $id, 'modelo' => trim((string) $data['audio_model'])] : null;
+            data_set($settings, ReaderModels::AUDIO, $after[ReaderModels::AUDIO]);
+        }
+
+        $tenant->forceFill(['settings' => $settings])->save();
+        $audit->log(AuditLogger::SETTINGS, $tenant, $before, $after, user: $this->user($request));
+
+        return back()->with('status', 'Configuração salva.');
     }
 
     /** @return list<array<string, mixed>> uma linha por equipe, com ou sem webhook criado (D-157) */
@@ -64,6 +124,9 @@ final class SettingsController
         $this->ensureAdmin($request);
         if ($request->has('team')) {
             return $this->updateTeam($request, $audit);
+        }
+        if ($request->has('readers')) {
+            return $this->updateReaders($request, $audit);
         }
         $data = $request->validate(['test_supervision' => ['required', 'boolean']]);
         abort_unless(TestSupervision::available(), 403, 'Esta opção só existe no modo local.');

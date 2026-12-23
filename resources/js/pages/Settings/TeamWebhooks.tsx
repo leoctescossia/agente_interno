@@ -33,18 +33,19 @@ export function TeamWebhooks({ webhooks, maxWait }: { webhooks: TeamWebhook[]; m
                     <Link href={`/painel/${tenant?.slug}/configuracoes/distribuicao`} className="text-accent hover:underline">
                         Distribuição de clientes
                     </Link>
+                    {' · '}
+                    <Link href={`/painel/${tenant?.slug}/configuracoes/follow-up`} className="text-accent hover:underline">
+                        Follow-up de leads
+                    </Link>
                     <Link href={`/painel/${tenant?.slug}/webhooks/historico`} className="text-accent hover:underline">
                         Ver histórico de recebimentos
                     </Link>
                 </span>
             </header>
             <p className="mb-4 text-sm text-muted">
-                Cole o endereço da equipe no campo de webhook do número, no sistema de chats. Ele envia as mensagens e os arquivos, e a resposta do agente volta
-                na mesma chamada.
+                Cole o endereço da equipe no campo de webhook do número, no sistema de chats. Ele envia as mensagens e os arquivos, e a resposta do agente volta na mesma chamada.
             </p>
-            {webhooks.length === 0 ? (
-                <p className="text-sm text-faint">Nenhuma equipe ainda. Uma equipe é um supervisor publicado com os atendentes dele.</p>
-            ) : null}
+            {webhooks.length === 0 ? <p className="text-sm text-faint">Nenhuma equipe ainda. Uma equipe é um supervisor publicado com os atendentes dele.</p> : null}
             <div className="divide-y divide-line">
                 {webhooks.map((w) => (
                     <TeamRow key={w.id} webhook={w} maxWait={maxWait} />
@@ -87,9 +88,7 @@ function TeamRow({ webhook: w, maxWait }: { webhook: TeamWebhook; maxWait: numbe
                 <div className="min-w-0 flex-1">
                     <p className="text-sm font-medium">{w.name}</p>
                     <p className="mt-0.5 text-xs text-faint">
-                        {w.lastReceivedAt
-                            ? `Última mensagem recebida em ${new Date(w.lastReceivedAt).toLocaleString('pt-BR')}`
-                            : 'Nenhuma mensagem recebida ainda'}
+                        {w.lastReceivedAt ? `Última mensagem recebida em ${new Date(w.lastReceivedAt).toLocaleString('pt-BR')}` : 'Nenhuma mensagem recebida ainda'}
                     </p>
                 </div>
                 <Switch checked={w.enabled} onChange={(v) => save({ enabled: v })} label={`Webhook da ${w.name}`} disabled={saving} />
@@ -109,8 +108,7 @@ function TeamRow({ webhook: w, maxWait }: { webhook: TeamWebhook; maxWait: numbe
                     </Field>
                     {isLocal(w.url) ? (
                         <p className="text-xs text-warning">
-                            Este endereço só funciona neste computador. Para o sistema de chats alcançar, abra o painel pelo endereço público do servidor e
-                            copie de lá.
+                            Este endereço só funciona neste computador. Para o sistema de chats alcançar, abra o painel pelo endereço público do servidor e copie de lá.
                         </p>
                     ) : null}
                     <div className="grid gap-3 sm:grid-cols-2">
@@ -182,9 +180,9 @@ function TeamRow({ webhook: w, maxWait }: { webhook: TeamWebhook; maxWait: numbe
                             <div>
                                 <div className="text-sm font-medium">Enviar imagem e instruções pelo WhatsApp</div>
                                 <p className="mt-0.5 text-xs text-muted">
-                                    O chat só lê o texto da resposta, então a imagem do agente (ex.: exemplo de fatura) chegava como link. Ligado, o texto que
-                                    vem antes da imagem segue na resposta, e o Ane envia pela API oficial da Meta (com o token acima) a imagem e as mensagens
-                                    que vêm depois dela, na ordem, avisando o agregador de cada uma para aparecerem na conversa.
+                                    O chat só lê o texto da resposta, então a imagem do agente (ex.: exemplo de fatura) chegava como link. Ligado, o texto que vem antes da imagem
+                                    segue na resposta, e o Ane envia pela API oficial da Meta (com o token acima) a imagem e as mensagens que vêm depois dela, na ordem, avisando o
+                                    agregador de cada uma para aparecerem na conversa.
                                 </p>
                             </div>
                             <Switch
@@ -197,10 +195,7 @@ function TeamRow({ webhook: w, maxWait }: { webhook: TeamWebhook; maxWait: numbe
                         {!w.hasMetaToken ? <p className="text-xs text-faint">Guarde o token da Meta acima para poder ligar.</p> : null}
                         {w.sendImages ? (
                             <div className="grid gap-3 md:grid-cols-2">
-                                <Field
-                                    label="Endereço do aviso ao agregador"
-                                    hint="O mesmo do passo “log-outbound” do n8n (sem autenticação). Vazio: não avisa."
-                                >
+                                <Field label="Endereço do aviso ao agregador" hint="O mesmo do passo “log-outbound” do n8n (sem autenticação). Vazio: não avisa.">
                                     <Input
                                         value={logUrl}
                                         placeholder="https://…/api/n8n/log-outbound"

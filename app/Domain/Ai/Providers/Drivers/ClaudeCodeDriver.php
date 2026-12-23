@@ -54,9 +54,11 @@ final class ClaudeCodeDriver implements ChatDriver
         }
         file_put_contents($systemFile, $system);
 
+        // Com imagens, a entrada vai em blocos (stream-json), que exige a saída no mesmo formato.
+        $images = $caps->vision ? array_merge([], ...array_map(fn (ChatMessage $m) => $m->images, $request->messages)) : [];
         $args = [
             $this->command(), '-p',
-            '--output-format', 'json',
+            ...($images === [] ? ['--output-format', 'json'] : ['--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose']),
             '--no-session-persistence',
             '--tools=',
             '--setting-sources', '',
@@ -73,7 +75,7 @@ final class ClaudeCodeDriver implements ChatDriver
         try {
             $timeout = $request->timeoutS ?? (int) config('ane.claude_code.timeout_s');
             $envelope = Cache::lock('ane:claude-code', $timeout + 30)
-                ->block((int) config('ane.claude_code.lock_wait_s'), fn () => $this->run($args, $this->transcript($request), $timeout, $this->env($connection)));
+                ->block((int) config('ane.claude_code.lock_wait_s'), fn () => $this->run($args, $this->input($request, $images, $caps), $timeout, $this->env($connection)));
         } catch (LockTimeoutException) {
             throw new LlmException('Claude Code: outra chamada ainda está em andamento (uma por vez, para poupar o limite do plano).', retryable: true);
         } finally {
@@ -99,7 +101,7 @@ final class ClaudeCodeDriver implements ChatDriver
         if (! $version->successful()) {
             throw new LlmException('Claude Code CLI não encontrado ('.$this->command().'). Instale, rode "claude" uma vez e faça login com a conta do plano.', retryable: false);
         }
-        $caps = (new Capabilities(tools: true, vision: false, structuredOutput: true, reasoning: false, effort: false))->toArray();
+        $caps = (new Capabilities(tools: true, vision: true, structuredOutput: true, reasoning: false, effort: false))->toArray();
 
         return array_map(fn (string $id, string $label) => new ModelInfo($id, $label, $caps), array_keys(self::MODELS), self::MODELS);
     }
@@ -173,7 +175,7 @@ final class ClaudeCodeDriver implements ChatDriver
             throw new LlmException("O Claude Code passou de {$timeout} s nesta chamada (contexto ou resposta grandes demais). Tente de novo ou peça em partes menores.", retryable: false);
         }
 
-        $envelope = json_decode(trim($process->output()), true);
+        $envelope = $this->envelope($process->output());
         if (! is_array($envelope)) {
             $message = trim($process->errorOutput() ?: $process->output());
             throw new LlmException('Claude Code terminou com código '.$process->exitCode().': '.Str::limit($message, 300).$this->hint($message), retryable: false);
@@ -184,6 +186,50 @@ final class ClaudeCodeDriver implements ChatDriver
         }
 
         return $envelope;
+    }
+
+    /**
+     * O resultado: o JSON inteiro (`json`) ou a linha de tipo "result" (`stream-json`).
+     *
+     * @return array<string, mixed>|null
+     */
+    private function envelope(string $output): ?array
+    {
+        $whole = json_decode(trim($output), true);
+        if (is_array($whole)) {
+            return $whole;
+        }
+        foreach (array_reverse(explode("\n", trim($output))) as $line) {
+            $event = json_decode($line, true);
+            if (is_array($event) && ($event['type'] ?? null) === 'result') {
+                return $event;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Entrada do stdin: o texto da conversa ou, com imagens, uma mensagem stream-json com o texto e as imagens numeradas.
+     *
+     * @param  list<array{data_uri: string, detail?: 'low'|'high'}>  $images
+     */
+    private function input(ChatRequest $request, array $images, Capabilities $caps): string
+    {
+        $transcript = $this->transcript($request, $caps->vision);
+        if ($images === []) {
+            return $transcript;
+        }
+        $content = [['type' => 'text', 'text' => $transcript]];
+        foreach ($images as $i => $image) {
+            if (preg_match('#^data:(image/[a-z+.-]+);base64,(.+)$#s', $image['data_uri'], $match) !== 1) {
+                throw new LlmException('Claude Code: imagem em formato não suportado.', retryable: false);
+            }
+            $content[] = ['type' => 'text', 'text' => 'Imagem '.($i + 1).':'];
+            $content[] = ['type' => 'image', 'source' => ['type' => 'base64', 'media_type' => $match[1], 'data' => $match[2]]];
+        }
+
+        return json_encode(['type' => 'user', 'message' => ['role' => 'user', 'content' => $content]], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)."\n";
     }
 
     private function hint(string $message): string
@@ -242,12 +288,13 @@ final class ClaudeCodeDriver implements ChatDriver
     }
 
     /** A conversa como texto (o `-p` recebe um único prompt pelo stdin). */
-    private function transcript(ChatRequest $request): string
+    private function transcript(ChatRequest $request, bool $vision): string
     {
         $parts = [];
+        $image = 0;
         foreach ($request->messages as $message) {
             $parts[] = match ($message->role) {
-                'user' => "[usuário]\n".$message->text.($message->images !== [] ? "\n[imagem anexada omitida: este provedor não recebe imagens]" : ''),
+                'user' => "[usuário]\n".$message->text.$this->imageNote($message, $vision, $image),
                 'assistant' => $this->assistantPart($message),
                 'tool' => '[resultado da ferramenta'.($message->isError ? ', com erro' : '')." ({$message->toolCallId})]\n".$message->text,
             };
@@ -255,6 +302,23 @@ final class ClaudeCodeDriver implements ChatDriver
         $parts[] = '[instrução]'."\n".'Continue a partir da última mensagem acima, seguindo as instruções do sistema.';
 
         return implode("\n\n", $parts);
+    }
+
+    /** Diz quais das imagens numeradas são desta mensagem. */
+    private function imageNote(ChatMessage $message, bool $vision, int &$count): string
+    {
+        if ($message->images === []) {
+            return '';
+        }
+        if (! $vision) {
+            return "\n[imagem anexada omitida: este modelo não recebe imagens]";
+        }
+        $note = '';
+        foreach ($message->images as $_) {
+            $note .= "\n[imagem anexada: Imagem ".(++$count).']';
+        }
+
+        return $note;
     }
 
     private function assistantPart(ChatMessage $message): string
