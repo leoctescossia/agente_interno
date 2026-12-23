@@ -272,7 +272,7 @@ Decisões do usuário: só gerentes, com a permissão `editar_fluxos` (desligada
 Pedido do usuário: um chat no sistema, ligado ao plano do Claude, para dar instruções a um agente que mexe no sistema (montar fluxos, mudar prompts…). Tela **Assistente** (só admin; conversas de cada pessoa).
 
 - **Modelo:** padrão é o plano do Claude (Claude Code, opus, depois sonnet), com troca por conversa para qualquer modelo com ferramentas. Em produção, onde o Claude Code fica desligado, vale o primeiro modelo da API.
-- **Ferramentas:** `listar_agentes`, `ver_agente`, `listar_modelos`, `criar_agente`, `editar_agente`, `ver_fluxo`, `salvar_fluxo`, `buscar_base` e `pedir_confirmacao`. Ele age com as permissões de quem pediu; toda mudança vai para a auditoria com motivo `assistente`.
+- **Ferramentas:** `listar_agentes`, `ver_agente`, `listar_modelos`, `criar_agente`, `editar_agente`, `ver_fluxo`, `salvar_fluxo`, `buscar_base` e `pedir_confirmacao` (e, desde D-167, `buscar_conversas` e `ver_conversa`). Ele age com as permissões de quem pediu; toda mudança vai para a auditoria com motivo `assistente`.
 - **Regra de aprovação mantida:** o assistente muda só rascunhos (agentes e fluxos, inclusive o rascunho do fluxo ativo). Publicar agente, publicar fluxo e publicar e ativar fluxo viram um cartão no chat com **Confirmar** e **Descartar**. Na mensagem seguinte, o modelo recebe a decisão como evento.
 - **Execução** (`AssistantRunJob`): em segundo plano, até 20 rodadas de ferramenta por mensagem. Cada passo é gravado (`assistant_messages`) e a tela consulta o estado a cada 1,5 s. Uma conversa trabalha numa mensagem por vez.
 - **Fila `long`** (conexão `redis-long`, `retry_after` de 2000 s, supervisor do Horizon com timeout de 1800 s) para o assistente, os gerentes e as revisões dos supervisores. Na `default`, `retry_after` de 200 s faria um job longo rodar duas vezes.
@@ -655,4 +655,17 @@ Configurações → Follow-up de leads, por equipe, **desligado por padrão**. A
 - **Áudio:** conexão OpenAI ou compatível, mais o nome do modelo. **O plano do Claude não transcreve:** os modelos Claude só recebem texto e imagem. O custo só é calculado para o modelo padrão na OpenAI.
 - **Sem queda silenciosa:** se o modelo escolhido falhar ou deixar de valer, a leitura falha; não volta para a OpenAI.
 - **Limite do plano:** uma chamada por vez, junto com os agentes; com muito volume, leituras esperam ou tentam de novo.
+
+### D-166 — Propaganda de Tarifa Social não é benefício (23/12/2026)
+
+Uma conta EDP B1 Residencial, sem item de desconto, foi recusada como Tarifa Social por causa do banner de propaganda na página 2. Agora a instrução de `baixa_renda` na extração (qualquer que seja a descrição no nó Mídia) pede só o que mostra o benefício ativo, e `DocumentImpediments::isLowIncome` ignora frases de convite ou aviso. `pipeline_version` 6: arquivos reenviados são lidos de novo.
+
+### D-167 — Assistente lê conversas e extrações (23/12/2026)
+
+Pedido do usuário, com as escolhas dele: só texto e extrações (sem abrir imagens e PDFs), busca por nome ou telefone com lista, e o histórico guardado como o resto do chat.
+
+- **Ferramentas:** `buscar_conversas` (período, só recusados) e `ver_conversa` (60 mensagens, dados guardados, arquivos e campos de cada página, impedimentos). Só leitura, só admin.
+- **Máscara** (`SensitiveData`): CPF, CNPJ, RG, CNH, telefone, e-mail e qualquer sequência de 9 dígitos ou mais. Nome e endereço vão inteiros.
+- **Auditoria:** cada busca e leitura grava `assistant_read`.
+- **Atenção (LGPD):** o que foi lido fica em `assistant_messages` sem criptografia (as mensagens originais são criptografadas) e não é apagado junto com a conversa: apague o chat do assistente.
 

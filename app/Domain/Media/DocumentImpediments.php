@@ -20,6 +20,12 @@ final class DocumentImpediments
     public const CAMPOS = ['baixa_renda', 'energia_injetada_kwh', 'creditos'];
 
     /**
+     * Propaganda e aviso impressos na fatura ("Garanta seu desconto", "você pode ter direito"): falam da
+     * Tarifa Social a qualquer cliente e não provam que o benefício está ativo (D-166).
+     */
+    private const NOTICE = '/\b(garanta|saiba|solicite|solicitar|inscreva|cadastre-se|confira|conheca|atualize|podem?|podera|poderao|familias|se voce)\b|\b(tem|ter) direito\b|\binforme (o )?seu nis\b/u';
+
+    /**
      * @param  array<string, mixed>  $fields  mapa campo => valor ou campo => {valor, confianca, legivel}
      * @return list<string> motivos ordenados por prioridade de mensagem (energia injetada antes de baixa renda)
      */
@@ -76,10 +82,11 @@ final class DocumentImpediments
         $text = self::fold($value);
         // Segmentos separados (linhas/; /|): um trecho "Benefício Social Cancelado" não invalida
         // outro trecho ativo no mesmo campo, e só ele não caracteriza baixa renda.
-        $segments = preg_split('/[\r\n;|]+/', $text) ?: [$text];
+        // Frases também são separadas: a propaganda ao lado não apaga o benefício ativo da mesma linha.
+        $segments = preg_split('/[\r\n;|]+|(?<=[.!?])\s+/', $text) ?: [$text];
         foreach ($segments as $segment) {
             $segment = trim($segment);
-            if ($segment === '') {
+            if ($segment === '' || preg_match(self::NOTICE, $segment) === 1) {
                 continue;
             }
             if (preg_match('/\b(cancelad[oa]|cancelamento|suspens[oa]|revogad[oa])\b/', $segment) === 1) {

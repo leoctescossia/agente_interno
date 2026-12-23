@@ -54,6 +54,8 @@ const TOOL_LABEL: Record<string, string> = {
     ver_fluxo: 'Leu um fluxo',
     salvar_fluxo: 'Salvou o rascunho de um fluxo',
     buscar_base: 'Buscou na base de conhecimento',
+    buscar_conversas: 'Procurou conversas',
+    ver_conversa: 'Leu uma conversa',
     pedir_confirmacao: 'Pediu sua confirmação',
 };
 

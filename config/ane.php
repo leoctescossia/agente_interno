@@ -94,7 +94,8 @@ return [
         // 2: corte só invalida a fatura quando falta campo obrigatório (D-145).
         // 3: texto do PDF sem os dados do documento (CNH-e) não rebaixa a leitura (D-146).
         // 4: saldo de créditos "ref 12/26: 0,00 kWh" não é energia injetada (D-146).
-        'pipeline_version' => '5',
+        // 6: propaganda de Tarifa Social não é benefício ativo (D-166).
+        'pipeline_version' => '6',
         // Mudou? Ajuste junto: docker/php.ini, docker/production/Caddyfile e resources/js/lib/upload.ts.
         'max_upload_bytes' => 50 * 1024 * 1024,
         'max_download_bytes' => 50 * 1024 * 1024,

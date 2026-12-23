@@ -23,7 +23,7 @@ use App\Domain\Panel\AuditLogger;
 use App\Models\User;
 
 /**
- * Ferramentas do assistente do painel (D-125). Ele lê tudo e muda só RASCUNHOS (agentes e fluxos),
+ * Ferramentas do assistente do painel (D-125). Ele lê agentes, fluxos, base e conversas (estas mascaradas, D-167) e muda só RASCUNHOS,
  * com as permissões de quem pediu (admin). Publicar e ativar viram uma ação que a pessoa confirma
  * no chat (`pedir_confirmacao`): nada chega aos clientes sem esse clique.
  */
@@ -38,6 +38,7 @@ final class AssistantTools
         private readonly GraphValidator $validator,
         private readonly ToolRunner $runner,
         private readonly AuditLogger $audit,
+        private readonly ConversationReader $conversations,
     ) {}
 
     /** @return list<ChatTool> */
@@ -72,6 +73,14 @@ final class AssistantTools
                 'grafo' => $string('JSON do fluxo completo: {nodes, edges, stages, fields, params}, no formato de ver_fluxo'),
             ])),
             new ChatTool('buscar_base', 'Busca trechos aprovados da base de conhecimento.', $object(['consulta' => $string()])),
+            new ChatTool('buscar_conversas', 'Lista conversas de clientes (mais recentes primeiro) com nome, etapa e recusas de fatura. Só leitura.', $object([
+                'busca' => $nullable('nome ou telefone; null lista todas'),
+                'dias' => ['type' => ['integer', 'null'], 'description' => 'período; null = 30'],
+                'somente_recusados' => ['type' => ['boolean', 'null'], 'description' => 'só quem teve fatura recusada'],
+            ])),
+            new ChatTool('ver_conversa', 'Mensagens, dados guardados, arquivos e o que foi extraído de cada página de uma conversa. Documentos e telefones vêm mascarados. Só leitura.', $object([
+                'conversa_id' => $string('id de buscar_conversas'),
+            ])),
             new ChatTool('pedir_confirmacao', 'Mostra à pessoa um botão para confirmar uma publicação ou ativação. Use quando o rascunho estiver pronto e a pessoa quiser que valha para os clientes.', $object([
                 'acao' => ['type' => 'string', 'enum' => self::ACTIONS],
                 'alvo' => $string('chave do agente ou id do fluxo'),
@@ -96,6 +105,8 @@ final class AssistantTools
             'salvar_fluxo' => $this->saveFlow($input, $user),
             'buscar_base' => $this->searchKnowledge((string) ($input['consulta'] ?? '')),
             'pedir_confirmacao' => $this->requestConfirmation($input, $thread),
+            'buscar_conversas' => $this->searchConversations($input, $user),
+            'ver_conversa' => $this->viewConversation((string) ($input['conversa_id'] ?? ''), $user),
             default => ['erro' => "Ferramenta desconhecida: $name"],
         };
     }
@@ -290,6 +301,32 @@ final class AssistantTools
 
         return ['fluxo_id' => $flow->id, 'nome' => $flow->name, 'salvo' => true, 'ativo' => $flow->active, 'problemas' => $problems,
             'observacao' => $problems === [] ? 'Rascunho salvo sem problemas. Para valer para os clientes, peça confirmação (publicar_fluxo ou ativar_fluxo).' : 'Rascunho salvo; corrija os problemas.'];
+    }
+
+    /**
+     * @param  array<string, mixed>  $input
+     * @return array<string, mixed>
+     */
+    private function searchConversations(array $input, User $user): array
+    {
+        $query = is_string($input['busca'] ?? null) ? mb_substr(trim($input['busca']), 0, 120) : null;
+        $days = is_numeric($input['dias'] ?? null) ? (int) $input['dias'] : 30;
+        $refused = ($input['somente_recusados'] ?? null) === true;
+        $this->audit->log(AuditLogger::ASSISTANT_READ, after: ['busca' => $query !== null ? SensitiveData::text($query) : null, 'dias' => $days, 'somente_recusados' => $refused], user: $user);
+
+        return $this->conversations->search($query, $days, $refused);
+    }
+
+    /** @return array<string, mixed> */
+    private function viewConversation(string $id, User $user): array
+    {
+        $view = $this->conversations->view($id);
+        if ($view === null) {
+            return ['erro' => 'Conversa não encontrada. Use buscar_conversas.'];
+        }
+        $this->audit->log(AuditLogger::ASSISTANT_READ, after: ['conversa' => $id], user: $user);
+
+        return $view;
     }
 
     /** @return array<string, mixed> */

@@ -6,6 +6,7 @@ use App\Domain\Llm\LlmCallContext;
 use App\Domain\Llm\LlmGateway;
 use App\Domain\Llm\LlmRequest;
 use App\Domain\Llm\Prompts\PromptRepository;
+use App\Domain\Media\DocumentImpediments;
 
 /**
  * Extração estruturada em resolução alta, com schema ESTRITO por tipo e SÓ os campos pedidos
@@ -13,6 +14,9 @@ use App\Domain\Llm\Prompts\PromptRepository;
  */
 final class VisionExtractor
 {
+    private const LOW_INCOME_RULE = ' Preencha só com o que mostra o benefício ATIVO nesta conta (classe ou subclasse Baixa Renda, ou item de desconto no faturamento). '
+        .'Propaganda, banner e aviso sobre quem pode ter o desconto NÃO contam: nesse caso, devolva null.';
+
     public function __construct(
         private readonly LlmGateway $llm,
         private readonly PromptRepository $prompts,
@@ -31,7 +35,8 @@ final class VisionExtractor
         $available = $custom['campos'] ?? $schema->definition['campos'] ?? [];
         $fields = $only === null ? array_keys($available) : array_values(array_intersect(array_keys($available), $only));
 
-        $descriptions = implode("\n", array_map(fn ($f) => "- $f: {$available[$f]['descricao']}", $fields));
+        // D-166: vale mesmo com a descrição do campo editada no nó Mídia.
+        $descriptions = implode("\n", array_map(fn ($f) => "- $f: {$available[$f]['descricao']}".($f === DocumentImpediments::BAIXA_RENDA ? self::LOW_INCOME_RULE : ''), $fields));
         $prompt = $this->prompts->get('media.extracao');
         $system = $prompt->content;
         if ($variant !== null) {

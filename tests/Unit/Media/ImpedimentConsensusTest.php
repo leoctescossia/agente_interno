@@ -23,6 +23,19 @@ it('reconhece os impedimentos documentais sem confundir texto genérico ou cance
         ->and(DocumentImpediments::hasInjectedEnergy(null, 'Sem créditos de geração'))->toBeFalse();
 });
 
+it('propaganda ou aviso de Tarifa Social não torna a conta inelegível (D-166)', function (string $text) {
+    expect(DocumentImpediments::isLowIncome($text))->toBeFalse();
+})->with([
+    'banner da EDP' => ['Tarifa social: Garanta seu desconto na conta de luz! Famílias com renda de até um salário mínimo têm direito ao desconto no consumo de energia elétrica. Atualize seus dados cadastrais até o final do ano para manter seu desconto ativo.'],
+    'convite' => ['Você pode ter direito ao desconto da Tarifa Social.'],
+    'famílias' => ['Famílias de baixa renda podem ter desconto. Saiba como solicitar.'],
+    'pedido de NIS' => ['Tarifa Social: informe seu NIS à distribuidora.'],
+]);
+
+it('o benefício ativo continua valendo com propaganda ao lado', function () {
+    expect(DocumentImpediments::isLowIncome('Subclasse Residencial Baixa Renda. Atualize seu cadastro para manter o benefício.'))->toBeTrue();
+});
+
 it('consenso de classificação: média das leituras vencedoras e votos', function () {
     $consensus = MediaConsensus::classification([
         ['tipo' => 'fatura_energia', 'confianca' => 0.9, 'subtipo' => null, 'lado' => null, 'qualidade' => [], 'texto_instrucional_detectado' => false],
