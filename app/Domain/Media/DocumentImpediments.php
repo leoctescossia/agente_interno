@@ -79,7 +79,8 @@ final class DocumentImpediments
         if ($value === null) {
             return false;
         }
-        $text = self::fold($value);
+        // "Reclassificada de Res. Baixa Renda para Residencial" é a saída do benefício (antes de separar as frases).
+        $text = (string) preg_replace('/reclassificad[ao] de:?[^;\n]{0,60}?para:? *(res(id)?\.? )?residencial(?! *(baixa|desconto))/', ' ', self::fold($value));
         // Segmentos separados (linhas/; /|): um trecho "Benefício Social Cancelado" não invalida
         // outro trecho ativo no mesmo campo, e só ele não caracteriza baixa renda.
         // Frases também são separadas: a propaganda ao lado não apaga o benefício ativo da mesma linha.
@@ -126,6 +127,28 @@ final class DocumentImpediments
         }
 
         return false;
+    }
+
+    /**
+     * Frase da lei pré-impressa no formulário ("Fatura com redução pela aplicação da Tarifa Social…") numa
+     * conta de classe Residencial Normal ou Pleno: não há benefício nela (D-169).
+     */
+    public static function isFootnoteOnNormalClass(string $value, ?string $class): bool
+    {
+        return $class !== null && ! self::isLowIncomeClass($class) && preg_match('/residencial (normal|pleno)/', self::fold($class)) === 1
+            && ! self::isLowIncome((string) preg_replace('/fatura com reducao pela aplicacao[^;\n]*/', ' ', self::fold($value)));
+    }
+
+    /** Na classe da conta não há propaganda nem citação de lei: "Residencial / Tarifa Social" já é o benefício. */
+    public static function isLowIncomeClass(?string $class): bool
+    {
+        return $class !== null && preg_match('/baixa renda|(tarifa|desconto) social/', self::fold($class)) === 1;
+    }
+
+    /** "Redução de R$ 17,97 pela aplicação do Desconto Social": o valor abatido nesta conta prova o benefício. */
+    public static function statesDiscountAmount(string $value): bool
+    {
+        return preg_match('/reducao de r\$ ?\d[\d.,]*[^;\n]{0,40}(tarifa|desconto) social/', self::fold($value)) === 1;
     }
 
     public static function hasInjectedEnergy(?string $energiaInjetada, ?string $creditos): bool

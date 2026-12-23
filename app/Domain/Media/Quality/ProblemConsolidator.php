@@ -11,6 +11,10 @@ use App\Domain\Support\Parameters\ParameterSnapshot;
  */
 final class ProblemConsolidator
 {
+    /** Sem obrigatórios no fluxo, o que basta ter lido para o corte de uma foto de fatura não importar. */
+    private const INVOICE_ESSENTIALS = ['titular_nome' => null, 'distribuidora' => null,
+        'valor_total' => '/,\d{2}$/', 'vencimento' => '~^\d{2}/\d{2}/\d{4}$~'];
+
     /**
      * @param  array{foco: float, brilho: float, reflexo: float}|null  $metrics
      * @param  array<string, mixed>  $classification
@@ -36,7 +40,8 @@ final class ProblemConsolidator
                 MediaProblem::REFLEXO => [$metrics['reflexo'] > (float) $p->get('qualidade.reflexo_max'), $metrics['reflexo'] > (float) $p->get('qualidade.reflexo_critico'), $model['reflexo'] ?? false],
             ];
             foreach ($checks as $problem => [$outOfRange, $critical, $modelSays]) {
-                if (($outOfRange && $modelSays) || $critical) {
+                // Página de PDF é branca e a métrica de reflexo estoura sozinha: só vale se o modelo também vir.
+                if (($outOfRange && $modelSays) || ($critical && ! ($fromPdf && $problem === MediaProblem::REFLEXO))) {
                     $problems[] = $problem;
                 }
             }
@@ -46,8 +51,11 @@ final class ProblemConsolidator
         // Corte só invalida quando custa informação: com todos os campos obrigatórios lidos, legíveis e
         // confiáveis, o corte está fora do que importa (ex.: print da fatura digital que termina no
         // meio da página 2, de propaganda; print nunca mostra os cantos do papel).
-        $requiredRead = $required !== [] && array_filter($required, fn ($f) => ($fields[$f]['valor'] ?? null) === null || ! ($fields[$f]['legivel'] ?? false)
-            || (float) ($fields[$f]['confianca'] ?? 0) < (float) $p->get('midia.campo_confianca_min')) === [];
+        $essential = $required !== [] ? $required : ($classification['tipo'] === 'fatura_energia' ? array_keys(self::INVOICE_ESSENTIALS) : []);
+        $requiredRead = $essential !== [] && array_filter($essential, fn ($f) => ($fields[$f]['valor'] ?? null) === null || ! ($fields[$f]['legivel'] ?? false)
+            || (float) ($fields[$f]['confianca'] ?? 0) < (float) $p->get('midia.campo_confianca_min')
+            // Número cortado pela borda sai pela metade ("R$ 28", "11/1"): o formato precisa estar inteiro.
+            || ($required === [] && self::INVOICE_ESSENTIALS[$f] !== null && preg_match(self::INVOICE_ESSENTIALS[$f], (string) $fields[$f]['valor']) !== 1)) === [];
         if (! $fromPdf && ($model['cortado'] ?? false) && ! ($model['cantos_visiveis'] ?? true) && ! $requiredRead) {
             $problems[] = MediaProblem::CORTADO;
         }

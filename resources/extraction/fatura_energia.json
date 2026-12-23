@@ -2,7 +2,7 @@
   "campos": {
     "titular_nome": { "descricao": "Nome completo do titular da conta (cliente)", "tipo": "nome" },
     "titular_documento": { "descricao": "CPF ou CNPJ do TITULAR (cliente), em geral logo abaixo do nome do cliente. Não transcreva o CNPJ ou a inscrição estadual da distribuidora (ex.: EDP, CNPJ 28.152.650/0001-71, IE 080250165)", "tipo": "documento" },
-    "distribuidora": { "descricao": "Nome da distribuidora de energia" },
+    "distribuidora": { "descricao": "Nome da distribuidora de energia", "tipo": "classificacao" },
     "unidade_consumidora": { "descricao": "Número da unidade consumidora / instalação / código do cliente", "tipo": "codigo" },
     "endereco": { "descricao": "Endereço da unidade consumidora (rua, número, complemento, bairro e cidade)" },
     "cep": { "descricao": "CEP do endereço da unidade consumidora, no formato 00000-000", "tipo": "codigo" },
@@ -15,9 +15,9 @@
     "consumo_kwh": { "descricao": "Consumo do mês em kWh, só números", "tipo": "numero" },
     "historico_consumo": { "descricao": "Histórico de consumo (seção CONSUMO FATURADO ou HISTÓRICO DE CONSUMO), do mais recente ao mais antigo, até 12 meses, no formato MESAA: kWh (dias), separados por ponto e vírgula; ex.: DEZ25: 218 (31); NOV25: 49 (29). No máximo 400 caracteres", "tipo": "resumo" },
     "itens_fatura": { "descricao": "Itens discriminados da fatura (ex.: Consumo-TUSD, Consumo-TE, bandeira, iluminação pública, energia injetada, parcelamento, multa, juros, débitos anteriores), só os nomes, separados por vírgula. No máximo 400 caracteres", "tipo": "resumo" },
-    "energia_injetada_kwh": { "descricao": "Energia injetada em kWh, se constar (linhas como Energia injetada no mês, Injeção energética)", "tipo": "numero" },
+    "energia_injetada_kwh": { "descricao": "Energia injetada em kWh, se constar (linhas como Energia injetada no mês, Injeção energética, Energia compensada GD I ou GD II, Energia SCEE): a quantidade em kWh dessa linha, mesmo que o valor em reais se anule", "tipo": "numero" },
     "creditos": { "descricao": "Saldo de créditos de energia gerada/injetada, se constar" },
-    "indicacao_debito": { "descricao": "Transcreva o trecho sobre débitos anteriores, se constar: aviso de débito (ex.: existem contas vencidas, NOTIFICAÇÃO DE DÉBITO, constam os seguintes débitos, A(s) fatura(s) está(ão) em débito) ou declaração de quitação (ex.: você não possui débitos para esse código, não constam débitos, Agradecemos a pontualidade no pagamento). Ignore menções a débito automático" },
+    "indicacao_debito": { "descricao": "Transcreva o trecho sobre débitos anteriores, se constar: aviso de débito (ex.: existem contas vencidas, NOTIFICAÇÃO DE DÉBITO, constam os seguintes débitos, A(s) fatura(s) está(ão) em débito) ou declaração de quitação (ex.: você não possui débitos para esse código, não constam débitos, Agradecemos a pontualidade no pagamento). Ignore menções a débito automático", "tipo": "resumo" },
     "baixa_renda": { "descricao": "Indicação de baixa renda, tarifa social ou desconto social na fatura (ex.: Baixa Renda, Desconto Social, Tarifa Social, NIS, Luz do Povo, ou aviso de cancelamento do benefício); transcreva o trecho, se constar" },
     "financiamento_parcela": { "descricao": "Parcelamento ou financiamento ativo cobrado na fatura: transcreva o item e o valor da parcela, se constar" }
   }

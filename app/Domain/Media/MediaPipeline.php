@@ -469,6 +469,10 @@ final class MediaPipeline
         }
         $isInvoice = $type === 'fatura_energia';
         if ($isInvoice) {
+            $fields = $this->confirmLowIncome($type, $fields, $images, $context, $custom);
+            if (! DocumentImpediments::isLowIncome(DocumentImpediments::value($fields, DocumentImpediments::BAIXA_RENDA))) {
+                $impediments = array_values(array_diff($impediments, [DocumentImpediments::BAIXA_RENDA]));
+            }
             $impediments = DocumentImpediments::order([
                 ...$impediments,
                 ...DocumentImpediments::fromFields($fields, true),
@@ -491,6 +495,45 @@ final class MediaPipeline
                 ...($isInvoice ? ['impedimentos' => ['motivos' => $impediments]] : []),
             ],
         ]);
+    }
+
+    /**
+     * Recusar um cliente custa caro (D-169): quando a classe lida da conta não comprova o benefício, uma segunda
+     * leitura precisa achá-lo de novo, senão a indicação é descartada (o modelo já inventou "Desconto Social").
+     *
+     * @param  array<string, array<string, mixed>>  $fields
+     * @param  list<string>  $images
+     * @param  array<string, mixed>|null  $custom
+     * @return array<string, array<string, mixed>>
+     */
+    private function confirmLowIncome(string $type, array $fields, array $images, LlmCallContext $context, ?array $custom): array
+    {
+        $name = DocumentImpediments::BAIXA_RENDA;
+        $value = DocumentImpediments::value($fields, $name);
+        $class = DocumentImpediments::value($fields, 'classe');
+        if (! DocumentImpediments::isLowIncome($value)) {
+            // A classe sozinha basta ("RESIDENCIAL / Tarifa Social"), mesmo que o campo próprio venha vazio.
+            return DocumentImpediments::isLowIncomeClass($class)
+                ? [...$fields, $name => [...$fields['classe'], 'valor' => "Baixa renda pela classe: $class"]]
+                : $fields;
+        }
+        if (DocumentImpediments::statesDiscountAmount((string) $value)) {
+            return $fields;
+        }
+        if (! DocumentImpediments::isFootnoteOnNormalClass((string) $value, $class)) {
+            // Sem classe lida não há o que contradiga a indicação: vale a recusa.
+            if ($class === null || DocumentImpediments::isLowIncomeClass($class)) {
+                return $fields;
+            }
+            $again = $this->extractor->extract($type, $images, [$name], $context,
+                'Confira de novo se ESTA conta tem o benefício ativo (classe ou item de desconto). Copie o trecho exatamente como está impresso; se não houver, devolva null.',
+                $custom, 'confirmacao')['campos'];
+            if (DocumentImpediments::isLowIncome(DocumentImpediments::value($again, $name))) {
+                return $fields;
+            }
+        }
+
+        return [...$fields, $name => ['valor' => null, 'confianca' => 0.0, 'legivel' => false]];
     }
 
     /**

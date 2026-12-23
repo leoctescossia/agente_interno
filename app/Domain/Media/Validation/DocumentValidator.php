@@ -113,7 +113,8 @@ final class DocumentValidator
             $value = (string) $field['valor'];
             $found = match ($definitions[$name]['tipo'] ?? 'texto') {
                 'documento', 'codigo' => ($d = (string) preg_replace('/\D/', '', $value)) !== '' && str_contains($digits, $d),
-                'valor', 'numero' => self::number($value) !== null && str_contains($plain, self::fold($value)),
+                // O PDF escreve "1.132,53" e o campo vem "1132,53": o ponto de milhar não conta.
+                'valor', 'numero' => self::number($value) !== null && str_contains(self::withoutThousands($plain), self::withoutThousands(self::fold($value))),
                 default => self::containsText($plain, $value),
             };
 
@@ -166,8 +167,9 @@ final class DocumentValidator
 
     /**
      * Valores multilinha/multicoluna (ex.: endereço quebrado em linhas, débitos separados por `;`)
-     * podem vir remontados pelo modelo fora da ordem contígua do texto do PDF. Confirma quando o
-     * valor inteiro aparece ou quando cada trecho (linha/segmento) aparece no texto.
+     * podem vir remontados pelo modelo: fora da ordem do texto do PDF, ou com vírgulas no lugar das
+     * quebras (D-168). Confirma quando o valor inteiro aparece ou quando cada trecho aparece no texto,
+     * sem contar a pontuação. Número solto anda junto com o trecho anterior ("rua x, 40" → "rua x 40").
      */
     private static function containsText(string $plain, string $value): bool
     {
@@ -175,21 +177,32 @@ final class DocumentValidator
             return true;
         }
 
-        $parts = array_values(array_filter(
-            array_map('trim', preg_split('/[\r\n;]+/', $value) ?: []),
-            fn (string $part) => $part !== '',
-        ));
-        if (count($parts) < 2) {
-            return false;
-        }
-
-        foreach ($parts as $part) {
-            if (! str_contains($plain, self::fold($part))) {
-                return false;
+        $parts = [];
+        foreach (preg_split('~[\r\n;,/]+|\s-\s~', $value) ?: [] as $piece) {
+            $piece = self::words($piece);
+            if ($piece === '') {
+                continue;
+            }
+            if ($parts !== [] && preg_match('/^\d+[a-z]?$/', $piece) === 1) {
+                $parts[array_key_last($parts)] .= " $piece";
+            } else {
+                $parts[] = $piece;
             }
         }
+        // Espaços nas pontas: só casa palavra inteira ("40" não confirma "4").
+        $words = ' '.self::words($plain).' ';
 
-        return true;
+        return $parts !== [] && array_filter($parts, fn (string $part) => ! str_contains($words, " $part ")) === [];
+    }
+
+    private static function withoutThousands(string $text): string
+    {
+        return (string) preg_replace('/(?<=\d)\.(?=\d{3}(?!\d))/', '', $text);
+    }
+
+    private static function words(string $text): string
+    {
+        return trim((string) preg_replace('/[^a-z0-9]+/', ' ', self::fold($text)));
     }
 
     private static function fold(string $text): string

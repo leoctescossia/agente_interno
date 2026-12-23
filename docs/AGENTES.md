@@ -669,3 +669,18 @@ Pedido do usuário, com as escolhas dele: só texto e extrações (sem abrir ima
 - **Auditoria:** cada busca e leitura grava `assistant_read`.
 - **Atenção (LGPD):** o que foi lido fica em `assistant_messages` sem criptografia (as mensagens originais são criptografadas) e não é apagado junto com a conversa: apague o chat do assistente.
 
+### D-168 — Endereço com baixa confiança (23/12/2026)
+
+Em PDF com texto, o endereço saía com metade da confiança (ex.: 47% em vez de 94%) e era perguntado ao cliente: o modelo junta as linhas com vírgulas e a conferência com o texto do PDF (fator 0,5) exigia o trecho igual. Agora confere trecho por trecho, sem a pontuação, por palavras inteiras. O ViaCEP não foi integrado: não era a causa e ele não confirma o número da casa.
+
+### D-169 — Revisão com 278 faturas reais (23/12/2026)
+
+As faturas passaram pelo `MediaPipeline` (Claude Haiku do plano, sem fluxo configurado). Erros achados e corrigidos:
+
+- **Recusas indevidas por Tarifa Social:** aviso de saída da Baixa Renda; frase da lei pré-impressa (CEEE) em conta Residencial Normal; item inventado pelo modelo. Quando a classe lida não comprova o benefício, uma segunda leitura precisa achá-lo de novo.
+- **Energia solar aceita indevidamente:** "Energia compensada GD I / SCEE" agora entra em `energia_injetada_kwh`. Com 0 kWh no mês, a conta segue elegível.
+- **Confiança rebaixada sem motivo:** total sem ponto de milhar, distribuidora (vem do logotipo) e aviso de débito (montado de vários trechos).
+- **PDF "com reflexo":** página branca estourava a métrica; agora o modelo precisa ver o reflexo.
+- **Foto "cortada" sem perda:** sem obrigatórios no fluxo, a fatura com titular, distribuidora, valor e vencimento lidos por inteiro não é recusada pelo corte.
+- **Classe basta para a Tarifa Social:** "RESIDENCIAL / Tarifa Social" na classe recusa mesmo com o campo próprio vazio.
+- **Modelo de leitura:** nas mesmas 278 faturas, o Sonnet deixou 103 campos com confiança baixa, contra 244 do Haiku. Use Sonnet (ou melhor) em Configurações → modelos de leitura.

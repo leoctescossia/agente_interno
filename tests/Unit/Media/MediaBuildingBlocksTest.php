@@ -102,6 +102,21 @@ it('confirma campo multilinha/multicoluna quando cada trecho aparece no texto do
         ->and($out['indicacao_debito']['confianca'])->toBe(0.99);
 });
 
+it('confirma o endereço que o modelo juntou com vírgulas, sem aceitar número diferente (D-168)', function () {
+    $text = "RUA DAS FLORES 40\nVILA NOVA / MOGI DAS CRUZES - SP      0.000.111.222.333-44\nCEP: 08000-000";
+    $check = fn (string $value) => (new DocumentValidator)->crossCheck(['endereco' => ['valor' => $value, 'confianca' => 0.94]], ['endereco' => ['tipo' => 'texto']], $text, 0.5)['endereco'];
+
+    expect($check('RUA DAS FLORES, 40, VILA NOVA, MOGI DAS CRUZES')['confianca'])->toBe(0.94)
+        ->and($check('RUA DAS FLORES 4, VILA NOVA, MOGI DAS CRUZES')['confianca'])->toBe(0.47)
+        ->and($check('RUA DAS PEDRAS, 40, VILA NOVA')['confianca'])->toBe(0.47);
+});
+
+it('total sem ponto de milhar confere com o PDF (D-169)', function () {
+    $out = (new DocumentValidator)->crossCheck(['valor_total' => ['valor' => '1132,53', 'confianca' => 0.9]], ['valor_total' => ['tipo' => 'valor']], 'TOTAL A PAGAR R$ 1.132,53', 0.5);
+
+    expect($out['valor_total']['confianca'])->toBe(0.9);
+});
+
 it('campo `resumo` (montado pelo modelo) não é conferido nem penalizado pelo texto do PDF', function () {
     $fields = ['historico_consumo' => ['valor' => 'NOV26: 318 (33); OUT26: 342 (30)', 'confianca' => 0.93, 'legivel' => true]];
     $defs = ['historico_consumo' => ['descricao' => '', 'tipo' => 'resumo']];

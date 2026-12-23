@@ -32,6 +32,30 @@ it('propaganda ou aviso de Tarifa Social não torna a conta inelegível (D-166)'
     'pedido de NIS' => ['Tarifa Social: informe seu NIS à distribuidora.'],
 ]);
 
+it('saída da Baixa Renda não recusa, e a entrada continua recusando (D-169)', function () {
+    expect(DocumentImpediments::isLowIncome('Esta unidade consumidora foi reclassificada de: Res. Baixa Renda para: Residencial, o que elevará a tarifa.'))->toBeFalse()
+        ->and(DocumentImpediments::isLowIncome('Unidade reclassificada de: Residencial para: Residencial Baixa Renda.'))->toBeTrue();
+});
+
+it('frase da lei pré-impressa em conta Residencial Normal não é benefício (D-169)', function () {
+    $footnote = 'Fatura com redução pela aplicação da Tarifa Social de Energia Elétrica, criada pela Lei nº 10.438; Fatura com redução pela aplicação do Desconto Social, criado pela Lei nº 15.235';
+
+    expect(DocumentImpediments::isFootnoteOnNormalClass($footnote, 'RESIDENCIAL PLENO / SUBCLASSE: RESIDENCIAL NORMAL'))->toBeTrue()
+        ->and(DocumentImpediments::isFootnoteOnNormalClass($footnote, 'Residencial Baixa Renda'))->toBeFalse()
+        ->and(DocumentImpediments::isFootnoteOnNormalClass($footnote.'; Subvenção Baixa Renda', 'RESIDENCIAL NORMAL'))->toBeFalse();
+});
+
+it('desconto com valor em reais prova o benefício; a frase sem valor não (D-169)', function () {
+    expect(DocumentImpediments::statesDiscountAmount('Fatura com redução de R$ 17,97 pela aplicação do Desconto Social, criado pela Lei nº 15.235'))->toBeTrue()
+        ->and(DocumentImpediments::statesDiscountAmount('Fatura com redução pela aplicação do Desconto Social'))->toBeFalse();
+});
+
+it('classe de Tarifa Social ou Desconto Social é benefício; Residencial Normal não (D-169)', function () {
+    expect(DocumentImpediments::isLowIncomeClass('RESIDENCIAL / Tarifa Social'))->toBeTrue()
+        ->and(DocumentImpediments::isLowIncomeClass('Residencial desconto social'))->toBeTrue()
+        ->and(DocumentImpediments::isLowIncomeClass('RESIDENCIAL PLENO / SUBCLASSE: RESIDENCIAL NORMAL'))->toBeFalse();
+});
+
 it('o benefício ativo continua valendo com propaganda ao lado', function () {
     expect(DocumentImpediments::isLowIncome('Subclasse Residencial Baixa Renda. Atualize seu cadastro para manter o benefício.'))->toBeTrue();
 });
