@@ -1,12 +1,14 @@
 <?php
 
 use App\Domain\Ai\Agents\Models\Agent;
+use App\Domain\Ai\Workflows\FlowImages;
 use App\Domain\Ai\Workflows\Models\Workflow;
 use App\Domain\Ai\Workflows\WorkflowFile;
 use App\Domain\Ai\Workflows\WorkflowService;
 use App\Domain\Bitrix\DealMapper;
 use App\Domain\Bitrix\Models\BitrixSettings;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Storage;
 use Tests\Support\AgentFlow;
 
 /** O "servidor local" (origem) e a "produção" (destino) são duas empresas, com IDs de agentes diferentes. */
@@ -97,4 +99,24 @@ it('o fluxo versionado no projeto tem o nó do Bitrix e nenhum segredo ou ID de 
     expect(array_column($file['grafo']['nodes'], 'type'))->toContain('bitrix')
         ->and($file['versoes_conhecidas'])->not->toBeEmpty()
         ->and((string) json_encode($file, JSON_UNESCAPED_SLASHES))->not->toContain('/rest/')->not->toContain('agent_id');
+});
+
+it('instala a imagem do projeto quando ela falta no servidor', function () {
+    Storage::fake('media');
+    config(['ane.media.disk' => 'media']);
+    $key = '9b2488d3bcce4777c52fb1eb.png';
+    $file = json_decode((string) file_get_contents(base_path($this->rel)), true);
+    $file['grafo']['nodes'][] = ['id' => 'foto', 'type' => 'transformar', 'position' => ['x' => 0, 'y' => 0], 'data' => ['atribuicoes' => [['campo' => 'imagem', 'valor' => $key]]]];
+    foreach ($file['grafo']['edges'] as &$edge) {
+        $edge['target'] = $edge['target'] === 'bitrix' ? 'foto' : $edge['target'];
+    }
+    unset($edge);
+    $file['grafo']['edges'][] = ['id' => 'e_foto', 'source' => 'foto', 'target' => 'bitrix', 'type' => 'fluxo'];
+    file_put_contents(base_path($this->rel), json_encode($file));
+
+    [$code, $out] = ($this->import)(['--simular' => true]);
+    expect($code)->toBe(0)->and($out)->toContain('seria instalada')->and(($this->inProd)(fn () => app(FlowImages::class)->exists($key)))->toBeFalse();
+    [$code, $out] = ($this->import)();
+    expect($code)->toBe(0)->and($out)->toContain("Imagem $key instalada")->and(($this->inProd)(fn () => app(FlowImages::class)->exists($key)))->toBeTrue();
+    expect(($this->inProd)(fn () => app(FlowImages::class)->put($key, 'outro conteúdo')))->toBeFalse();
 });

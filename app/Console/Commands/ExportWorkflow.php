@@ -18,8 +18,12 @@ final class ExportWorkflow extends Command
     public function handle(TenantContext $tenants, WorkflowFile $files): int
     {
         try {
-            $data = $tenants->runAs(Tenant::query()->where('slug', $this->argument('tenant'))->firstOrFail(), fn () => $files->export(
-                Workflow::query()->whereNull('archived_at')->where('name', $this->argument('fluxo'))->sole()));
+            $data = $tenants->runAs(Tenant::query()->where('slug', $this->argument('tenant'))->firstOrFail(), function () use ($files): array {
+                $workflow = Workflow::query()->whereNull('archived_at')->where('name', $this->argument('fluxo'))->sole();
+                $files->exportImages($workflow);
+
+                return $files->export($workflow);
+            });
         } catch (RuntimeException $e) {
             $this->error($e->getMessage());
 

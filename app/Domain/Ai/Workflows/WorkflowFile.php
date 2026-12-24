@@ -39,6 +39,41 @@ final class WorkflowFile
             'bitrix' => $settings?->only(self::BITRIX), 'grafo' => $graph];
     }
 
+    /** Imagens do fluxo que vão com o código, em `flows/imagens`. */
+    public static function imagePath(string $key): string
+    {
+        return base_path('flows/imagens/'.$key);
+    }
+
+    /** Copia as imagens do fluxo para o projeto. */
+    public function exportImages(Workflow $workflow): void
+    {
+        foreach (self::imageKeys($workflow->graph) as $key) {
+            $bytes = $this->images->get($key) ?? throw new RuntimeException("Falta a imagem $key neste servidor.");
+            if (! is_file(self::imagePath($key)) && file_put_contents(self::imagePath($key), $bytes) === false) {
+                throw new RuntimeException("Não consegui gravar a imagem $key.");
+            }
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $graph
+     * @return list<string>
+     */
+    private static function imageKeys(array $graph): array
+    {
+        $keys = [];
+        foreach ($graph['nodes'] as $node) {
+            foreach ((array) ($node['data']['atribuicoes'] ?? []) as $set) {
+                if (($set['campo'] ?? null) === 'imagem' && FlowImages::validKey((string) ($set['valor'] ?? ''))) {
+                    $keys[] = (string) $set['valor'];
+                }
+            }
+        }
+
+        return array_values(array_unique($keys));
+    }
+
     /** @return array<string, mixed> */
     public static function read(string $path): array
     {
@@ -64,11 +99,10 @@ final class WorkflowFile
     {
         $graph = $this->local($file['grafo']);
         $problems = $this->validator->problems(Graph::fromArray($graph));
-        foreach ($graph['nodes'] as $node) {
-            foreach ((array) ($node['data']['atribuicoes'] ?? []) as $set) {
-                if (($set['campo'] ?? null) === 'imagem' && ! $this->images->exists((string) $set['valor'])) {
-                    $problems[] = ['message' => "Falta a imagem {$set['valor']} (nó {$node['id']}): envie-a pelo painel."];
-                }
+        $missing = array_values(array_filter(self::imageKeys($graph), fn (string $key) => ! $this->images->exists($key)));
+        foreach ($missing as $key) {
+            if (! is_file(self::imagePath($key))) {
+                $problems[] = ['message' => "Falta a imagem $key: envie-a pelo painel."];
             }
         }
         if ($problems !== []) {
@@ -78,7 +112,7 @@ final class WorkflowFile
             throw new RuntimeException('Preencha ANE_BITRIX_WEBHOOK_URL no .env antes de ligar o Bitrix24.');
         }
 
-        return DB::transaction(function () use ($file, $graph, $enableBitrix, $force, $dryRun): array {
+        return DB::transaction(function () use ($file, $graph, $missing, $enableBitrix, $force, $dryRun): array {
             $done = [];
             $found = Workflow::query()->whereNull('archived_at')->where('name', $file['nome'])->lockForUpdate()->get();
             if ($found->count() > 1) {
@@ -100,6 +134,13 @@ final class WorkflowFile
                     $version = $this->workflows->publish($workflow, 'deploy', 'Instalado do arquivo do projeto (ane:workflow:import)');
                 }
                 $done[] = "Fluxo \"{$file['nome']}\": ".($dryRun ? 'seria publicado.' : "publicado como v{$version->version}.");
+            }
+
+            foreach ($missing as $key) {
+                if (! $dryRun && ! $this->images->put($key, (string) file_get_contents(self::imagePath($key)))) {
+                    throw new RuntimeException("Não consegui gravar a imagem $key (arquivo corrompido ou disco de mídia indisponível). Nada foi mudado.");
+                }
+                $done[] = "Imagem $key ".($dryRun ? 'seria instalada.' : 'instalada.');
             }
 
             if ($workflow === null || ! $workflow->active) {

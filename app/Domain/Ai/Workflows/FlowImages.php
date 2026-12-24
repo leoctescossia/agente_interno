@@ -40,6 +40,18 @@ final class FlowImages
         return $key;
     }
 
+    /** Grava uma imagem que veio com o código. Recusa se o conteúdo não for o da chave. */
+    public function put(string $key, string $bytes): bool
+    {
+        return self::validKey($key) && str_starts_with(hash('sha256', $bytes), pathinfo($key, PATHINFO_FILENAME))
+            && $this->disk()->put($this->path($this->tenants->id(), $key), $bytes);
+    }
+
+    public function get(string $key): ?string
+    {
+        return $this->exists($key) ? $this->disk()->get($this->path($this->tenants->id(), $key)) : null;
+    }
+
     public function exists(string $key): bool
     {
         return self::validKey($key) && $this->disk()->exists($this->path($this->tenants->id(), $key));

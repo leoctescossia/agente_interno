@@ -714,4 +714,5 @@ Pedido do usuário. O fluxo fica no banco, e restaurar o banco local em produç�
 
 - O arquivo traz a assinatura das versões anteriores. Se o fluxo do servidor não for nenhuma delas, alguém o alterou no painel, e o comando para sem mudar nada.
 - A configuração do Bitrix24 (sem o webhook) vai junto só se o servidor ainda não tiver uma. O envio só liga com `--ligar-bitrix`.
-- Não leva agentes, base de conhecimento nem imagens: precisam já existir no servidor (o comando confere agentes e imagens).
+- As imagens que o fluxo envia vão em `flows/imagens` e são instaladas quando faltam no servidor.
+- Não leva agentes nem base de conhecimento: precisam já existir no servidor (o comando confere os agentes).
