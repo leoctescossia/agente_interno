@@ -684,3 +684,34 @@ As faturas passaram pelo `MediaPipeline` (Claude Haiku do plano, sem fluxo confi
 - **Foto "cortada" sem perda:** sem obrigatórios no fluxo, a fatura com titular, distribuidora, valor e vencimento lidos por inteiro não é recusada pelo corte.
 - **Classe basta para a Tarifa Social:** "RESIDENCIAL / Tarifa Social" na classe recusa mesmo com o campo próprio vazio.
 - **Modelo de leitura:** nas mesmas 278 faturas, o Sonnet deixou 103 campos com confiança baixa, contra 244 do Haiku. Use Sonnet (ou melhor) em Configurações → modelos de leitura.
+
+### D-170 — Envio das adesões ao Bitrix24 (24/12/2026)
+
+Pedido do usuário, a partir do "Passo a Passo de como enviar DEAL no Bitrix24" e do deal 16110 como modelo.
+
+- **Nó "Enviar ao Bitrix24"** (`bitrix`): só marca o envio. Ele é registrado no commit do turno (`bitrix_exports`, um por conversa) e roda na fila, sem fazer o cliente esperar. Simulador, reexecução de teste e modo sombra nunca enviam. Com a integração desligada, o nó não faz nada e a conversa **não** é enviada depois.
+- **Configuração** (Configurações → Bitrix24, só admin): pipeline, fase, fonte, responsável, prefixo do nome e quem avisar. Desligada por padrão. O "Criado por" é o dono do webhook: o campo é somente leitura no Bitrix.
+- **Webhook:** só no `.env` (`ANE_BITRIX_WEBHOOK_URL`), nunca no código, no banco, na tela ou nos logs. Só é aceito endereço `*.bitrix24.*`. Trocar exige reiniciar os processos.
+- **Histórico** (Configurações → Bitrix24 → Ver histórico, só admin): um registro por conversa, com os dados enviados (cifrados no banco) e o resultado de cada passo e tentativa (`bitrix_export_events`). Filtra por situação, telefone e número do deal ou do contato.
+- **Ordem** (`BitrixExporter`): contato → `crm.deal.add` → `crm.item.update` com o ID do deal (fatura e documento em base64) → `crm.deal.contact.add` → `im.notify.system.add`. O aviso é o último e diz o que falta preencher.
+- **Listas:** o Bitrix só aceita o ID da opção. As opções são lidas de `crm.deal.fields` a cada envio, e o `OptionMatcher` acha a certa. Na dúvida (ex.: "Sorocaba", que tem I e II), o campo fica vazio e vai no aviso.
+- **Contato:** reaproveita o de mesmo telefone ou e-mail **e** mesmo nome, sem alterar nada; telefone igual com outro nome é parente e gera contato novo.
+- **Sem duplicar:** cada passo feito fica gravado, e a nova tentativa (30 s, 2, 10 e 30 min) continua dali. Contato e deal levam `ORIGINATOR_ID = ANE` e `ORIGIN_ID` = id do envio, para achar o que foi criado quando a resposta se perde. `ane:sweep-bitrix` retoma jobs perdidos; o que falhou de vez tem "Reenviar" na tela.
+- **API:** métodos da versão anterior à REST 3.0, os mesmos do documento. Estão marcados como obsoletos, mas funcionam junto com a nova.
+- **Códigos dos campos** (`UF_CRM_…`): fixos no `DealMapper`, próprios do Bitrix da Poupe Energia.
+
+### D-171 — Limite de tempo da memória dos agentes (24/12/2026)
+
+Pedido do usuário. Configurações → Memória dos agentes (`memoria.dias` nas configurações da empresa; vazio = sem limite, o padrão).
+
+- **O que muda:** mensagens e notas mais antigas que o prazo não entram no contexto dos agentes, do follow-up nem da revisão dos supervisores (que veem a mesma janela que o agente viu).
+- **O que não muda:** nada é apagado. A conversa continua no painel; etapa, dados e arquivos do cliente continuam valendo. O agente é avisado de que há mensagens antigas fora da vista, para não tratar o cliente como primeiro contato.
+- O limite de `historico.interacoes` continua valendo junto: vale o que cortar primeiro.
+
+### D-172 — Fluxo vai para produção com o código (24/12/2026)
+
+Pedido do usuário. O fluxo fica no banco, e restaurar o banco local em produção apagaria as conversas de lá. Agora o fluxo "Análise de arquivos" está em `flows/analise-de-arquivos.json`, com os agentes pela chave, e o `ane:workflow:import` o publica como nova versão no deploy (passo a passo em [`OPERACAO.md`](OPERACAO.md)).
+
+- O arquivo traz a assinatura das versões anteriores. Se o fluxo do servidor não for nenhuma delas, alguém o alterou no painel, e o comando para sem mudar nada.
+- A configuração do Bitrix24 (sem o webhook) vai junto só se o servidor ainda não tiver uma. O envio só liga com `--ligar-bitrix`.
+- Não leva agentes, base de conhecimento nem imagens: precisam já existir no servidor (o comando confere agentes e imagens).

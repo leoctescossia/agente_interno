@@ -12,6 +12,7 @@ podman compose up -d postgres redis
 - Dublês existem só em `tests/Support`: `FakeLlmProvider` (mídia e embeddings), `FakeChatDriver` (provedores dos agentes, com fila de respostas e registro dos pedidos), `AgentFlow` (provedor falso + agentes publicados + fluxo ativo) e `ScriptedTurnHandler`.
 - Callbacks: o destino HTTP é simulado com `Http::fake` (é o sistema do chamador, externo ao núcleo).
 - Na imagem PHP 8.4: `podman compose run --rm --no-deps -T -e DB_HOST=postgres -e DB_PORT=5432 -e REDIS_HOST=redis -e REDIS_PORT=6379 app ./vendor/bin/pest`, ou, com o ambiente de pé, `podman exec ane-nucleo_app_1 ./vendor/bin/pest`
+- A suíte `Concurrency` abre processos filhos que usam o ambiente do container, e não o `phpunit.xml`: rode com `podman exec -e APP_ENV=testing -e DB_DATABASE=ane_test -e REDIS_DB=14 -e REDIS_CACHE_DB=15 ane-nucleo_app_1 ./vendor/bin/pest --testsuite=Concurrency`.
 - **Trava:** os testes recriam o banco e esvaziam o Redis. `phpunit.xml` força `ane_test` e os bancos 14 e 15 mesmo dentro do container, e `tests/Support/GuardsTestDatabase` recusa rodar se a configuração final apontar para outro lugar (D-145).
 
 ## Plataforma de agentes (fases B a D)

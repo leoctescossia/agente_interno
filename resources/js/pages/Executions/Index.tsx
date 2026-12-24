@@ -516,6 +516,8 @@ function describeNode(step: Step): string {
             return Array.isArray(out.violacoes) && out.violacoes.length ? `${out.violacoes.length} problema(s)` : 'aprovado';
         case 'transformar':
             return 'valores definidos';
+        case 'bitrix':
+            return out.agendado ? 'envio agendado' : `não enviado: ${String(out.motivo ?? '')}`;
         default:
             return step.status;
     }

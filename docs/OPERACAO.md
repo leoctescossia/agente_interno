@@ -47,7 +47,15 @@ Banco ou Redis gerenciados: remova os serviços `postgres`/`redis` do `compose.p
 1. `podman compose -f compose.prod.yaml build`
 2. `... run --rm app php artisan migrate --force` (migrations são aditivas; rode antes de trocar os containers)
 3. `... up -d` (o Horizon recebe SIGTERM e tem 160 s para terminar o turno em andamento; turnos interrompidos são retomados pelos sweepers, sem duplicar resposta)
-4. `... exec app php artisan ane:check-production`
+4. `... exec app php artisan ane:workflow:import <tenant> flows/analise-de-arquivos.json` (fluxos ficam no banco: sem este passo, o fluxo do projeto não chega à produção)
+5. `... exec app php artisan ane:check-production`
+
+Sobre o passo 4 (D-172):
+- Use `--simular` antes, para ver o que ele faria. Sem mudança no arquivo, ele não faz nada.
+- Se o fluxo tiver sido alterado no painel de produção, ele para sem mudar nada. `--forcar` troca pelo do arquivo.
+- **Bitrix24:** preencha `ANE_BITRIX_WEBHOOK_URL` nas variáveis do servidor e acrescente `--ligar-bitrix` na primeira vez. Daí em diante, cada adesão concluída cria contato e deal de verdade.
+- No Easypanel, rode no terminal do serviço, depois do `php artisan migrate --force`.
+- Mudou o fluxo no ambiente local? Atualize o arquivo com `php artisan ane:workflow:export <tenant> "Análise de arquivos" flows/analise-de-arquivos.json` e faça o commit.
 
 ## 3. `ane:check-production`
 

@@ -8,6 +8,7 @@ use App\Domain\Conversation\Turn\TurnContext;
 use App\Domain\Knowledge\Tools\ToolContext;
 use App\Domain\Memory\StateWorkspace;
 use App\Domain\Support\Parameters\ParameterSnapshot;
+use Carbon\CarbonInterface;
 use Closure;
 
 /**
@@ -26,6 +27,14 @@ final class RunState
 
     /** A resposta é a mensagem padrão de impedimento documental (D-139: a supervisão não a reescreve). */
     public bool $impediment = false;
+
+    /** O fluxo passou pelo nó Bitrix24: o envio é registrado no commit do turno (D-170). */
+    public bool $exportToBitrix = false;
+
+    /** Limite da memória dos agentes (D-171) e se ele deixou mensagens de fora. */
+    public ?CarbonInterface $memorySince = null;
+
+    public bool $forgotMessages = false;
 
     public int $steps = 0;
 

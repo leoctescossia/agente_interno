@@ -10,6 +10,7 @@ use App\Domain\Ai\Team\TeamRoster;
 use App\Domain\Ai\Team\TeamSettings;
 use App\Domain\Ai\Workflows\Models\Workflow;
 use App\Domain\Media\ReaderModels;
+use App\Domain\Memory\MemoryWindow;
 use App\Domain\Panel\AuditLogger;
 use App\Domain\Webhooks\Models\TeamWebhook;
 use App\Domain\Webhooks\TeamWebhooks;
@@ -36,6 +37,7 @@ final class SettingsController
             'webhooks' => $this->webhooks($roster, $webhooks),
             'webhookMaxWait' => (int) config('ane.webhook.max_wait_s'),
             'readers' => $this->readers(),
+            'memoryDays' => MemoryWindow::days($this->tenant()),
         ]);
     }
 
@@ -125,6 +127,9 @@ final class SettingsController
         if ($request->has('team')) {
             return $this->updateTeam($request, $audit);
         }
+        if ($request->has('memory_days')) {
+            return $this->updateMemory($request, $audit);
+        }
         if ($request->has('readers')) {
             return $this->updateReaders($request, $audit);
         }
@@ -139,6 +144,21 @@ final class SettingsController
         $audit->log(AuditLogger::SETTINGS, $tenant, [TestSupervision::SETTING => $before], [TestSupervision::SETTING => (bool) $data['test_supervision']], user: $this->user($request));
 
         return back()->with('status', 'Configuração salva.');
+    }
+
+    /** Por quantos dias os agentes lembram das conversas (D-171). Vazio = sem limite. */
+    private function updateMemory(Request $request, AuditLogger $audit): RedirectResponse
+    {
+        $days = $request->validate(['memory_days' => ['present', 'nullable', 'integer', 'between:1,'.MemoryWindow::MAX_DAYS]])['memory_days'];
+        $days = $days !== null ? (int) $days : null;
+        $tenant = $this->tenant();
+        $settings = $tenant->settings;
+        $before = MemoryWindow::days($tenant);
+        data_set($settings, MemoryWindow::SETTING, $days);
+        $tenant->forceFill(['settings' => $settings])->save();
+        $audit->log(AuditLogger::SETTINGS, $tenant, [MemoryWindow::SETTING => $before], [MemoryWindow::SETTING => $days], user: $this->user($request));
+
+        return back()->with('status', $days === null ? 'Memória dos agentes sem limite de tempo.' : "Os agentes lembram das conversas dos últimos $days dia(s).");
     }
 
     /** Opções das equipes (D-146 a D-148): reuniões, pesquisa de satisfação e simulador nos índices. */

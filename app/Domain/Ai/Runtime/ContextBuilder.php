@@ -70,7 +70,9 @@ final class ContextBuilder
             }
         }
 
-        $notes = array_slice($run->notes(), -8);
+        // Notas mais antigas que a memória saem junto com as mensagens.
+        $recent = array_filter($run->notes(), fn (array $n) => $run->memorySince === null || Carbon::parse($n['em'])->gte($run->memorySince));
+        $notes = array_slice(array_values($recent), -8);
         if ($notes !== []) {
             $out[] = '';
             $out[] = '# Notas dos agentes';
@@ -141,7 +143,10 @@ final class ContextBuilder
 
         $out[] = '';
         $out[] = '# Conversa até agora';
-        if ($run->history === []) {
+        if ($run->forgotMessages) {
+            $out[] = '(Há mensagens mais antigas que não aparecem aqui. Não é o primeiro contato: a etapa e os dados do cliente acima continuam valendo. '
+                .'Não se apresente de novo nem peça o que já está nos dados; se o cliente citar algo que você não vê, peça com naturalidade para ele relembrar.)';
+        } elseif ($run->history === []) {
             $out[] = '(primeiro contato)';
         }
         $previous = null;

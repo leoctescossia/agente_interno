@@ -4,6 +4,7 @@ namespace App\Domain\Ai\Runtime;
 
 use App\Domain\Ai\Workflows\FlowImages;
 use App\Domain\Ai\Workflows\Graph;
+use App\Domain\Bitrix\BitrixExports;
 use App\Domain\Conversation\Models\Message;
 use App\Domain\Knowledge\Tools\KnowledgeSearchTool;
 use App\Domain\Knowledge\Tools\ToolRunner;
@@ -38,6 +39,7 @@ final class GraphRunner
         private readonly ToolRunner $tools,
         private readonly OutputValidator $validator,
         private readonly ConversationDistributor $distribution,
+        private readonly BitrixExports $bitrix,
     ) {}
 
     /** @throws ExecutionError */
@@ -139,6 +141,7 @@ final class GraphRunner
             'conhecimento' => $this->simpleStep($run, $node, fn () => [$this->knowledge($run, $data), $run->graph->next($id)]),
             'transformar' => $this->simpleStep($run, $node, fn () => [$this->transform($run, $data), $run->graph->next($id)]),
             'validador' => $this->validate($run, $node),
+            'bitrix' => $this->simpleStep($run, $node, fn () => [$this->exportToBitrix($run), $run->graph->next($id)]),
             'resposta' => $this->reply($run, $node),
             default => throw new ExecutionError(ExecutionError::CONFIG, "Tipo de nó desconhecido: {$node['type']}.", $id),
         };
@@ -480,6 +483,20 @@ final class GraphRunner
         }
 
         return ['atribuidos' => $done];
+    }
+
+    /**
+     * Nó Bitrix24: só marca o envio. Ele é registrado no commit do turno e roda na fila, para o cliente não
+     * esperar e para um turno descartado não criar deal.
+     *
+     * @return array{agendado: bool, motivo: string|null}
+     */
+    private function exportToBitrix(RunState $run): array
+    {
+        $reason = $this->bitrix->skipReason($run->turn->conversation, $run->turn->turn);
+        $run->exportToBitrix = $reason === null;
+
+        return ['agendado' => $reason === null, 'motivo' => $reason];
     }
 
     /**

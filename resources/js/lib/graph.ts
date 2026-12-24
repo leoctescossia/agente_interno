@@ -1,8 +1,8 @@
-import { BookOpen, Bot, FileImage, GitBranch, type LucideIcon, MessageSquareReply, ShieldCheck, Wand2, Zap } from 'lucide-react';
+import { BookOpen, Bot, BriefcaseBusiness, FileImage, GitBranch, type LucideIcon, MessageSquareReply, ShieldCheck, Wand2, Zap } from 'lucide-react';
 import type { AgentShape } from '@/components/AgentAvatar';
 
 /** Formato do grafo salvo pelo editor e lido pelo motor (app/Domain/Ai/Workflows/Graph.php). */
-export type NodeType = 'gatilho' | 'agente' | 'condicao' | 'midia' | 'conhecimento' | 'transformar' | 'validador' | 'resposta';
+export type NodeType = 'gatilho' | 'agente' | 'condicao' | 'midia' | 'conhecimento' | 'transformar' | 'validador' | 'bitrix' | 'resposta';
 export type EdgeType = 'fluxo' | 'transferencia' | 'consulta';
 
 export interface GraphNode {
@@ -71,10 +71,11 @@ export const NODE_META: Record<NodeType, { label: string; icon: LucideIcon; hint
     conhecimento: { label: 'Base de conhecimento', icon: BookOpen, hint: 'Busca trechos na base e entrega aos agentes.', tint: '#14b8a6', errorExit: true },
     transformar: { label: 'Transformar', icon: Wand2, hint: 'Define etapa, dados ou uma mensagem fixa.', tint: '#ec4899', errorExit: false },
     validador: { label: 'Validador', icon: ShieldCheck, hint: 'Confere as mensagens e pede reescrita ao agente.', tint: '#16a34a', errorExit: true },
+    bitrix: { label: 'Enviar ao Bitrix24', icon: BriefcaseBusiness, hint: 'Cria o contato e o deal com os dados e arquivos do cliente.', tint: '#0891b2', errorExit: false },
     resposta: { label: 'Resposta final', icon: MessageSquareReply, hint: 'Envia as mensagens ao cliente.', tint: '#0b0b0c', errorExit: false },
 };
 
-export const PALETTE: NodeType[] = ['agente', 'condicao', 'midia', 'conhecimento', 'transformar', 'validador', 'resposta'];
+export const PALETTE: NodeType[] = ['agente', 'condicao', 'midia', 'conhecimento', 'transformar', 'validador', 'bitrix', 'resposta'];
 
 export const EDGE_META: Record<EdgeType, { label: string; color: string; dashed: boolean }> = {
     fluxo: { label: 'Fluxo', color: 'var(--faint)', dashed: false },

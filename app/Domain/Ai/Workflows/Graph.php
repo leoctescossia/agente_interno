@@ -17,7 +17,7 @@ namespace App\Domain\Ai\Workflows;
  */
 final class Graph
 {
-    public const NODE_TYPES = ['gatilho', 'agente', 'condicao', 'midia', 'conhecimento', 'transformar', 'validador', 'resposta'];
+    public const NODE_TYPES = ['gatilho', 'agente', 'condicao', 'midia', 'conhecimento', 'transformar', 'validador', 'bitrix', 'resposta'];
 
     public const EDGE_TYPES = ['fluxo', 'transferencia', 'consulta'];
 

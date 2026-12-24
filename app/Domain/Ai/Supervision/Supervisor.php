@@ -34,7 +34,9 @@ use App\Domain\Media\Models\MediaAnalysis;
 use App\Domain\Media\Pdf\PasswordedFiles;
 use App\Domain\Memory\ConversationState;
 use App\Domain\Memory\FieldValue;
+use App\Domain\Memory\MemoryWindow;
 use App\Domain\Memory\StateRepository;
+use App\Domain\Tenancy\TenantContext;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -509,8 +511,11 @@ final class Supervisor
             }
         }
 
+        // O supervisor vê a mesma janela que o agente viu: não cobra o que estava fora da memória dele (D-171).
+        $since = MemoryWindow::since(app(TenantContext::class)->tenant(), $turn->finished_at);
         $messages = Message::query()->where('conversation_id', $execution->conversation_id)
             ->where('created_at', '<=', $turn->finished_at ?? now())
+            ->when($since !== null, fn ($q) => $q->where('created_at', '>=', $since))
             ->orderByDesc('created_at')->orderByDesc('seq')->orderByDesc('part')->limit(30)->get()->reverse();
         $out[] = '';
         $out[] = '# Conversa (as mensagens marcadas com ► são deste turno)';

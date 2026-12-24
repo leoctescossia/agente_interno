@@ -26,6 +26,8 @@ final readonly class TurnResult
         /** @var list<string> análises de mídia consumidas por este turno (marcadas como aplicadas no commit) */
         public array $mediaAnalysisIds = [],
         public ?string $workflowVersionId = null,
+        /** Envia a conversa ao Bitrix24 depois do commit (D-170) */
+        public bool $exportToBitrix = false,
     ) {}
 
     public static function noReply(): self

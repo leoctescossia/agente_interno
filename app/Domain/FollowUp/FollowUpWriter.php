@@ -12,6 +12,8 @@ use App\Domain\Ai\Providers\Models\ProviderModel;
 use App\Domain\Conversation\Models\Conversation;
 use App\Domain\Conversation\Models\Message;
 use App\Domain\Llm\LlmException;
+use App\Domain\Memory\MemoryWindow;
+use App\Domain\Tenancy\TenantContext;
 
 /** Pede ao agente de follow-up a próxima mensagem para o lead. */
 final class FollowUpWriter
@@ -41,7 +43,8 @@ TXT;
         $model = ProviderModel::query()->with('connection')->where('enabled', true)->find($version->provider_model_id)
             ?? throw new LlmException('O agente de follow-up está sem modelo habilitado.', retryable: false);
 
-        $lines = Message::query()->where('conversation_id', $conversation->id)->where('shadow', false)->orderByDesc('received_at')->limit(40)->get()->reverse()
+        $lines = Message::query()->where('conversation_id', $conversation->id)->where('shadow', false)
+            ->when(MemoryWindow::since(app(TenantContext::class)->tenant()), fn ($q, $since) => $q->where('received_at', '>=', $since))->orderByDesc('received_at')->limit(40)->get()->reverse()
             ->map(fn (Message $m) => ($m->direction === Message::DIRECTION_IN ? 'Cliente' : 'Nós').' ('.$m->received_at->format('d/m H:i').'): '.($m->content ?? '[arquivo]'));
         $number = $followUp->step + 1;
         $input = "Conversa até aqui:\n".$lines->implode("\n")

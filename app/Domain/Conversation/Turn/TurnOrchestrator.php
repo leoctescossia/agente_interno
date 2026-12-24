@@ -5,6 +5,7 @@ namespace App\Domain\Conversation\Turn;
 use App\Domain\Ai\Runtime\Models\Execution;
 use App\Domain\Ai\Team\Satisfaction;
 use App\Domain\Ai\Workflows\FlowImages;
+use App\Domain\Bitrix\BitrixExports;
 use App\Domain\Conversation\Enums\MessageStatus;
 use App\Domain\Conversation\Enums\TurnStatus;
 use App\Domain\Conversation\Models\Conversation;
@@ -41,6 +42,7 @@ final class TurnOrchestrator
         private readonly TurnScheduler $scheduler,
         private readonly TurnMerger $merger,
         private readonly OutboxWriter $outbox,
+        private readonly BitrixExports $bitrix,
         private readonly TenantContext $tenants,
         private readonly StateRepository $states,
         private readonly FlowImages $images,
@@ -296,6 +298,9 @@ final class TurnOrchestrator
         if (is_string($executionId) && ! $turn->dry_run) {
             $tenantId = $turn->tenant_id;
             DB::afterCommit(fn () => SuperviseTurnJob::dispatch($tenantId, $executionId));
+        }
+        if ($result->exportToBitrix) {
+            $this->bitrix->schedule($conversation, $turn);
         }
         $turn->interpretation = $result->audit['interpretation'] ?? null;
         $turn->parameters_snapshot = $result->audit['parameters'] ?? null;

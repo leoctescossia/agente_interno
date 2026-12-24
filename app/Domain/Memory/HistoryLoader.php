@@ -5,6 +5,7 @@ namespace App\Domain\Memory;
 use App\Domain\Ai\Workflows\FlowImages;
 use App\Domain\Conversation\Models\Message;
 use App\Domain\Conversation\Models\Turn;
+use Carbon\CarbonInterface;
 
 /**
  * Histórico conversacional para o modelo: as últimas N INTERAÇÕES (bloco de mensagens do cliente
@@ -14,9 +15,10 @@ use App\Domain\Conversation\Models\Turn;
 final class HistoryLoader
 {
     /**
+     * @param  CarbonInterface|null  $since  limite da memória dos agentes (MemoryWindow)
      * @return list<array{papel: string, texto: string, seq: int|null, em: string}>
      */
-    public function forTurn(Turn $turn, int $interactions): array
+    public function forTurn(Turn $turn, int $interactions, ?CarbonInterface $since = null): array
     {
         $rows = Message::query()
             ->where('conversation_id', $turn->conversation_id)
@@ -24,6 +26,7 @@ final class HistoryLoader
             ->where(fn ($q) => $q->whereNull('turn_id')->orWhere('turn_id', '!=', $turn->id))
             // Dry-run de um turno antigo: só o que existia quando o turno original começou.
             ->when($turn->dry_run, fn ($q) => $q->where('created_at', '<', $turn->first_message_at))
+            ->when($since !== null, fn ($q) => $q->where('created_at', '>=', $since))
             ->orderByDesc('created_at')->orderByDesc('seq')->orderByDesc('part')
             ->limit(max(1, $interactions) * 12)
             ->get();
@@ -50,5 +53,11 @@ final class HistoryLoader
             'seq' => $m->seq,
             'em' => $m->created_at->toIso8601String(),
         ], array_reverse($selected));
+    }
+
+    /** A conversa tem mensagens que ficaram fora da memória pelo limite de dias. */
+    public function hasOlder(Turn $turn, CarbonInterface $since): bool
+    {
+        return Message::query()->where('conversation_id', $turn->conversation_id)->where('created_at', '<', $since)->exists();
     }
 }

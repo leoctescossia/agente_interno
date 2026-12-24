@@ -688,6 +688,18 @@ function NodeInspector({
                     </Section>
                 ) : null}
 
+                {kind === 'bitrix' ? (
+                    <Section title="Bitrix24">
+                        <p className="text-xs text-muted">
+                            Envia o cliente uma vez só: contato, deal, fatura, documento e aviso à equipe. Roda depois da resposta, sem fazer o cliente esperar. Simulador e
+                            reexecuções de teste nunca enviam.
+                        </p>
+                        <Link href={`/painel/${tenant?.slug}/configuracoes/bitrix`} className="mt-2 inline-block text-xs text-accent hover:underline">
+                            Configurar o webhook e ver os envios
+                        </Link>
+                    </Section>
+                ) : null}
+
                 {kind === 'resposta' ? (
                     <Section title="Resposta">
                         <Field label="Texto padrão" hint="Enviado quando nenhum agente redigiu mensagens (ex.: saída de erro).">

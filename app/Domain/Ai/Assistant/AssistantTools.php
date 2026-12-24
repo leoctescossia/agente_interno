@@ -268,7 +268,7 @@ final class AssistantTools
             'rascunho_difere_do_publicado' => $flow->publishedVersion !== null && $flow->graph != $flow->publishedVersion->graph,
             'problemas' => array_column($this->validator->problems(Graph::fromArray($flow->graph)), 'message')],
             'agentes_de_atendimento' => $agents,
-            'guia' => 'Nós: gatilho (um), agente (data.agent_id), condicao, midia, conhecimento, transformar, validador, resposta (obrigatório). Conexões: fluxo, transferencia, consulta.'];
+            'guia' => 'Nós: gatilho (um), agente (data.agent_id), condicao, midia, conhecimento, transformar, validador, bitrix (envia a adesão ao Bitrix24), resposta (obrigatório). Conexões: fluxo, transferencia, consulta.'];
     }
 
     /**

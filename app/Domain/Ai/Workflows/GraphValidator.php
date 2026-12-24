@@ -3,6 +3,7 @@
 namespace App\Domain\Ai\Workflows;
 
 use App\Domain\Ai\Agents\Models\Agent;
+use App\Domain\Bitrix\DealMapper;
 use App\Domain\Media\Vision\CustomDocumentTypes;
 
 /**
@@ -152,6 +153,12 @@ final class GraphValidator
                             || ! in_array($rule['operador'] ?? null, Graph::OPERATORS, true)) {
                             $add($node['id'], 'Regra de condição incompleta.');
                         }
+                    }
+                    break;
+                case 'bitrix':
+                    $missing = array_diff(DealMapper::REQUIRED_FIELDS, array_column($graph->fields(), 'key'));
+                    if ($missing !== []) {
+                        $add($node['id'], 'O envio ao Bitrix24 usa dados que este fluxo não tem: '.implode(', ', $missing).'.');
                     }
                     break;
                 case 'transformar':

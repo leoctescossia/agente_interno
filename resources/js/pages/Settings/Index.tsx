@@ -1,9 +1,9 @@
-import { router, usePage } from '@inertiajs/react';
-import { BadgeCheck, Laptop, Users } from 'lucide-react';
+import { Link, router, usePage } from '@inertiajs/react';
+import { BadgeCheck, Brain, BriefcaseBusiness, Laptop, Users } from 'lucide-react';
 import { useState } from 'react';
 import { PageHeader } from '@/components/data';
 import { Switch } from '@/components/Switch';
-import { Badge } from '@/components/ui';
+import { Badge, Field, Select } from '@/components/ui';
 import { AppLayout } from '@/layouts/AppLayout';
 import { ReaderModels, type Readers } from './ReaderModels';
 import { TeamWebhooks, type TeamWebhook } from './TeamWebhooks';
@@ -15,6 +15,7 @@ interface Props {
     webhooks: TeamWebhook[];
     webhookMaxWait: number;
     readers: Readers;
+    memoryDays: number | null;
 }
 
 type TeamOption = 'meetings' | 'csat' | 'simulator';
@@ -37,7 +38,9 @@ const TEAM_OPTIONS: { key: TeamOption; label: string; help: string }[] = [
     },
 ];
 
-export default function SettingsIndex({ localMode, testSupervision, team, webhooks, webhookMaxWait, readers }: Props) {
+const MEMORY_DAYS = [1, 2, 3, 7, 15, 30, 60, 90, 180, 365];
+
+export default function SettingsIndex({ localMode, testSupervision, team, webhooks, webhookMaxWait, readers, memoryDays }: Props) {
     const { tenant } = usePage().props;
     const [saving, setSaving] = useState(false);
 
@@ -49,6 +52,11 @@ export default function SettingsIndex({ localMode, testSupervision, team, webhoo
     const toggleTeam = (key: TeamOption, value: boolean) => {
         setSaving(true);
         router.put(`/painel/${tenant?.slug}/configuracoes`, { team: { [key]: value } }, { preserveScroll: true, onFinish: () => setSaving(false) });
+    };
+
+    const saveMemory = (value: string) => {
+        setSaving(true);
+        router.put(`/painel/${tenant?.slug}/configuracoes`, { memory_days: value === '' ? null : Number(value) }, { preserveScroll: true, onFinish: () => setSaving(false) });
     };
 
     return (
@@ -71,6 +79,37 @@ export default function SettingsIndex({ localMode, testSupervision, team, webhoo
                                 </div>
                             ))}
                         </div>
+                    </section>
+                    <section className="rounded-3xl border border-line bg-surface p-5">
+                        <header className="mb-3 flex items-center gap-2">
+                            <Brain className="size-4 text-muted" />
+                            <h2 className="text-sm font-semibold">Memória dos agentes</h2>
+                        </header>
+                        <Field
+                            label="Lembrar das conversas com os clientes por"
+                            hint="Mensagens e notas mais antigas deixam de ser lidas pelos agentes. Nada é apagado: a conversa continua no painel, e a etapa, os dados e os arquivos do cliente continuam valendo."
+                        >
+                            <Select value={memoryDays ?? ''} disabled={saving} onChange={(e) => saveMemory(e.target.value)}>
+                                <option value="">Sem limite de tempo</option>
+                                {[...new Set([...MEMORY_DAYS, ...(memoryDays ? [memoryDays] : [])])]
+                                    .sort((a, b) => a - b)
+                                    .map((d) => (
+                                        <option key={d} value={d}>
+                                            {d === 1 ? 'Último dia' : `Últimos ${d} dias`}
+                                        </option>
+                                    ))}
+                            </Select>
+                        </Field>
+                    </section>
+                    <section className="flex items-center gap-4 rounded-3xl border border-line bg-surface p-5">
+                        <BriefcaseBusiness className="size-4 shrink-0 text-muted" />
+                        <div className="min-w-0 flex-1">
+                            <h2 className="text-sm font-semibold">Bitrix24</h2>
+                            <p className="mt-1 text-sm text-muted">Cria o contato e o deal quando a adesão termina, pelo nó “Enviar ao Bitrix24” do fluxo.</p>
+                        </div>
+                        <Link href={`/painel/${tenant?.slug}/configuracoes/bitrix`} className="shrink-0 text-xs text-accent hover:underline">
+                            Configurar e ver envios
+                        </Link>
                     </section>
                     <ReaderModels readers={readers} />
                     <TeamWebhooks webhooks={webhooks} maxWait={webhookMaxWait} />

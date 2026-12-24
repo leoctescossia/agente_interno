@@ -1,0 +1,547 @@
+{
+ "UF_CRM_1727792809416": {
+  "type": "enumeration",
+  "items": [
+   {
+    "ID": "56",
+    "VALUE": "Pessoa Física (CPF)"
+   },
+   {
+    "ID": "58",
+    "VALUE": "Pessoa Jurídica (CNPJ)"
+   }
+  ]
+ },
+ "UF_CRM_1727896539465": {
+  "type": "enumeration",
+  "items": [
+   {
+    "ID": "66",
+    "VALUE": "B1 - Residencial"
+   },
+   {
+    "ID": "68",
+    "VALUE": "B2 - Área Rural"
+   },
+   {
+    "ID": "118",
+    "VALUE": "B3 - Comercial/Industrial"
+   }
+  ]
+ },
+ "UF_CRM_1747774036409": {
+  "type": "enumeration",
+  "items": [
+   {
+    "ID": "712",
+    "VALUE": "CEEE"
+   },
+   {
+    "ID": "1298",
+    "VALUE": "CELESC"
+   },
+   {
+    "ID": "714",
+    "VALUE": "CELPE"
+   },
+   {
+    "ID": "716",
+    "VALUE": "CEMIG"
+   },
+   {
+    "ID": "718",
+    "VALUE": "COELBA"
+   },
+   {
+    "ID": "720",
+    "VALUE": "COPEL"
+   },
+   {
+    "ID": "722",
+    "VALUE": "COSERN"
+   },
+   {
+    "ID": "724",
+    "VALUE": "CPFL PAULISTA"
+   },
+   {
+    "ID": "740",
+    "VALUE": "CPFL PIRATININGA"
+   },
+   {
+    "ID": "726",
+    "VALUE": "EDP"
+   },
+   {
+    "ID": "736",
+    "VALUE": "ELEKTRO"
+   },
+   {
+    "ID": "728",
+    "VALUE": "ENEL"
+   },
+   {
+    "ID": "730",
+    "VALUE": "ENERGISA"
+   },
+   {
+    "ID": "732",
+    "VALUE": "EQUATORIAL"
+   },
+   {
+    "ID": "742",
+    "VALUE": "LIGHT"
+   },
+   {
+    "ID": "734",
+    "VALUE": "NEOENERGIA"
+   },
+   {
+    "ID": "738",
+    "VALUE": "RGE"
+   }
+  ]
+ },
+ "UF_CRM_1727896461865": {
+  "type": "enumeration",
+  "items": [
+   {
+    "ID": "60",
+    "VALUE": "AC - ACRE"
+   },
+   {
+    "ID": "62",
+    "VALUE": "AL - ALAGOAS"
+   },
+   {
+    "ID": "64",
+    "VALUE": "AP - AMAPÁ"
+   },
+   {
+    "ID": "70",
+    "VALUE": "AM - AMAZONAS"
+   },
+   {
+    "ID": "72",
+    "VALUE": "BA - BAHIA"
+   },
+   {
+    "ID": "74",
+    "VALUE": "CE - CEARÁ"
+   },
+   {
+    "ID": "76",
+    "VALUE": "DF - DISTRITO FEDERAL"
+   },
+   {
+    "ID": "78",
+    "VALUE": "ES - ESPÍRITO SANTO"
+   },
+   {
+    "ID": "80",
+    "VALUE": "GO - GOIÁS"
+   },
+   {
+    "ID": "82",
+    "VALUE": "MA - MARANHÃO"
+   },
+   {
+    "ID": "84",
+    "VALUE": "MT - MATO GROSSO"
+   },
+   {
+    "ID": "86",
+    "VALUE": "MS - MATO GROSSO DO SUL"
+   },
+   {
+    "ID": "88",
+    "VALUE": "MG - MINAS GERAIS"
+   },
+   {
+    "ID": "90",
+    "VALUE": "PA - PARÁ"
+   },
+   {
+    "ID": "92",
+    "VALUE": "PB - PARAÍBA"
+   },
+   {
+    "ID": "94",
+    "VALUE": "PR - PARANÁ"
+   },
+   {
+    "ID": "96",
+    "VALUE": "PE - PERNAMBUCO"
+   },
+   {
+    "ID": "98",
+    "VALUE": "PI - PIAUÍ"
+   },
+   {
+    "ID": "100",
+    "VALUE": "RJ - RIO DE JANEIRO"
+   },
+   {
+    "ID": "102",
+    "VALUE": "RN - RIO GRANDE DO NORTE"
+   },
+   {
+    "ID": "104",
+    "VALUE": "RS - RIO GRANDE DO SUL"
+   },
+   {
+    "ID": "106",
+    "VALUE": "RO - RONDÔNIA"
+   },
+   {
+    "ID": "108",
+    "VALUE": "RR - RORAIMA"
+   },
+   {
+    "ID": "110",
+    "VALUE": "SC - SANTA CATARINA"
+   },
+   {
+    "ID": "112",
+    "VALUE": "SP - SÃO PAULO"
+   },
+   {
+    "ID": "114",
+    "VALUE": "SE - SERGIPE"
+   },
+   {
+    "ID": "116",
+    "VALUE": "TO - TOCANTINS"
+   }
+  ]
+ },
+ "UF_CRM_1761834580685": {
+  "type": "enumeration",
+  "items": [
+   {
+    "ID": "2096",
+    "VALUE": "Apucarana - PR"
+   },
+   {
+    "ID": "2194",
+    "VALUE": "Ananindeua - PA"
+   },
+   {
+    "ID": "2206",
+    "VALUE": "Americana - SP"
+   },
+   {
+    "ID": "2282",
+    "VALUE": "Aricanduva I - SP"
+   },
+   {
+    "ID": "2284",
+    "VALUE": "Aricanduva II - SP"
+   },
+   {
+    "ID": "2076",
+    "VALUE": "BH Cristiano Machado - MG"
+   },
+   {
+    "ID": "2208",
+    "VALUE": "Bauru - SP"
+   },
+   {
+    "ID": "2210",
+    "VALUE": "BH Cristiano Machado I - MG"
+   },
+   {
+    "ID": "2078",
+    "VALUE": "BH Cristiano Machado II - MG"
+   },
+   {
+    "ID": "2082",
+    "VALUE": "BH Guarani - MG"
+   },
+   {
+    "ID": "2054",
+    "VALUE": "Bom Jardim Ipatinga - MG"
+   },
+   {
+    "ID": "2102",
+    "VALUE": "Caminho de Areia - Salvador - BA"
+   },
+   {
+    "ID": "2104",
+    "VALUE": "Campo Grande - MS"
+   },
+   {
+    "ID": "2224",
+    "VALUE": "Campina Grande - PB"
+   },
+   {
+    "ID": "2048",
+    "VALUE": "Canaã - MG"
+   },
+   {
+    "ID": "2056",
+    "VALUE": "Caratinga - MG"
+   },
+   {
+    "ID": "2182",
+    "VALUE": "Cidade Nova - MG"
+   },
+   {
+    "ID": "2050",
+    "VALUE": "Coronel Fabriciano - MG"
+   },
+   {
+    "ID": "2266",
+    "VALUE": "Contagem - MG"
+   },
+   {
+    "ID": "2278",
+    "VALUE": "Colina das Laranjeiras - ES"
+   },
+   {
+    "ID": "2270",
+    "VALUE": "Coronel Fabriciano 2 - MG"
+   },
+   {
+    "ID": "2262",
+    "VALUE": "Ferraz de Vasconcelos - SP"
+   },
+   {
+    "ID": "2228",
+    "VALUE": "Franca - SP"
+   },
+   {
+    "ID": "2086",
+    "VALUE": "Glória - Vila Velha - ES"
+   },
+   {
+    "ID": "2150",
+    "VALUE": "Goiânia - GO"
+   },
+   {
+    "ID": "2158",
+    "VALUE": "Guriri - ES"
+   },
+   {
+    "ID": "2286",
+    "VALUE": "Grajaú - SP"
+   },
+   {
+    "ID": "2288",
+    "VALUE": "Guarulhos - SP"
+   },
+   {
+    "ID": "2186",
+    "VALUE": "Ilhéus - BA"
+   },
+   {
+    "ID": "2070",
+    "VALUE": "Ipatinga Cidade Nobre - MG"
+   },
+   {
+    "ID": "2046",
+    "VALUE": "Ipatinga Shopping Vale do Aço - MG"
+   },
+   {
+    "ID": "2292",
+    "VALUE": "Itaim Paulista II - SP"
+   },
+   {
+    "ID": "2100",
+    "VALUE": "Itabuna - BA"
+   },
+   {
+    "ID": "2212",
+    "VALUE": "Itabuna 2 - BA"
+   },
+   {
+    "ID": "2290",
+    "VALUE": "Itaim Paulista I - SP"
+   },
+   {
+    "ID": "2294",
+    "VALUE": "Itaquaquecetuba Monte Belo - SP"
+   },
+   {
+    "ID": "2148",
+    "VALUE": "Jacarepaguá - RJ"
+   },
+   {
+    "ID": "2296",
+    "VALUE": "Jacareí - SP"
+   },
+   {
+    "ID": "2214",
+    "VALUE": "Jequié - BA"
+   },
+   {
+    "ID": "2178",
+    "VALUE": "João Pessoa - PB"
+   },
+   {
+    "ID": "2174",
+    "VALUE": "Joinville - SC"
+   },
+   {
+    "ID": "2088",
+    "VALUE": "Juíz de Fora - MG"
+   },
+   {
+    "ID": "2298",
+    "VALUE": "Jundiaí - SP"
+   },
+   {
+    "ID": "2216",
+    "VALUE": "Lauro de Freitas - BA"
+   },
+   {
+    "ID": "2098",
+    "VALUE": "Londrina - PR"
+   },
+   {
+    "ID": "2218",
+    "VALUE": "Maceió - AL"
+   },
+   {
+    "ID": "2220",
+    "VALUE": "Maracanaú - CE"
+   },
+   {
+    "ID": "2222",
+    "VALUE": "Maranguape - CE"
+   },
+   {
+    "ID": "2274",
+    "VALUE": "Mogi Alto Ipiranga - SP"
+   },
+   {
+    "ID": "2300",
+    "VALUE": "Mogi Moderno - SP"
+   },
+   {
+    "ID": "2302",
+    "VALUE": "Morumbi - SP"
+   },
+   {
+    "ID": "2188",
+    "VALUE": "Natal - RN"
+   },
+   {
+    "ID": "2144",
+    "VALUE": "Pernambués - Salvador - BA"
+   },
+   {
+    "ID": "2090",
+    "VALUE": "Pouso Alegre - MG"
+   },
+   {
+    "ID": "2202",
+    "VALUE": "Porto Alegre - RS"
+   },
+   {
+    "ID": "2304",
+    "VALUE": "Pindamonhangaba - SP"
+   },
+   {
+    "ID": "2306",
+    "VALUE": "Poá - SP"
+   },
+   {
+    "ID": "2308",
+    "VALUE": "Praia Grande - SP"
+   },
+   {
+    "ID": "2226",
+    "VALUE": "Ribeirão Preto - SP"
+   },
+   {
+    "ID": "2170",
+    "VALUE": "Santana de Parnaíba - SP"
+   },
+   {
+    "ID": "2230",
+    "VALUE": "São José do Rio Preto - SP"
+   },
+   {
+    "ID": "2094",
+    "VALUE": "São Mateus - ES"
+   },
+   {
+    "ID": "2106",
+    "VALUE": "Silveira - BH"
+   },
+   {
+    "ID": "2310",
+    "VALUE": "São Caetano - SP"
+   },
+   {
+    "ID": "2312",
+    "VALUE": "São Miguel - SP"
+   },
+   {
+    "ID": "2314",
+    "VALUE": "Sorocaba I - SP"
+   },
+   {
+    "ID": "2316",
+    "VALUE": "Sorocaba II - SP"
+   },
+   {
+    "ID": "2318",
+    "VALUE": "Suzano - SP"
+   },
+   {
+    "ID": "2320",
+    "VALUE": "Taboão da Serra - SP"
+   },
+   {
+    "ID": "2322",
+    "VALUE": "Taubaté - SP"
+   },
+   {
+    "ID": "2052",
+    "VALUE": "Timóteo - MG"
+   },
+   {
+    "ID": "2080",
+    "VALUE": "Tirol - MG"
+   },
+   {
+    "ID": "2084",
+    "VALUE": "Uberlândia - MG"
+   },
+   {
+    "ID": "2092",
+    "VALUE": "Vila Velha - ES"
+   },
+   {
+    "ID": "2198",
+    "VALUE": "Venda Nova - MG"
+   },
+   {
+    "ID": "2232",
+    "VALUE": "Vitória da Conquista - BA"
+   },
+   {
+    "ID": "2324",
+    "VALUE": "Viamão - RS"
+   },
+   {
+    "ID": "2326",
+    "VALUE": "Vila Carrão - SP"
+   },
+   {
+    "ID": "2328",
+    "VALUE": "Vila Jacuí - SP"
+   },
+   {
+    "ID": "2330",
+    "VALUE": "Vila Sônia - SP"
+   },
+   {
+    "ID": "2332",
+    "VALUE": "Vila Zeferina - SP"
+   }
+  ]
+ }
+}

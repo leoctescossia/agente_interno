@@ -1,0 +1,1029 @@
+{
+    "formato": 1,
+    "nome": "Análise de arquivos",
+    "descricao": "Lê faturas de energia e documentos de identificação (PDF e imagem) e entrega os dados ao Eduardo, que conduz a adesão.",
+    "versoes_conhecidas": [
+        "4d105e2e7abd8f67a8a376d2957802161b2774f109e1e4849b168a655aab4128",
+        "3697a1332c24eefa752d9320081e81736c4be42cb3330050ea86230a592a6529",
+        "af2d36a0b103e318e25e58926672a74488583e40598cbd0e307168f326750b75",
+        "4f9429cc92ffd9b6e7e1081c18d1416f90c59de04e37a33f3a22c9928111bf0c",
+        "8cdc09bc886ec06e2dbd28af4d397a629b2e43eb15656f112b73c56b7ff03f4d",
+        "539b89a7fb115f9fa251b310d864dbc39a6f12674111b336bd71ddd506dbc635",
+        "31b454f686c661b3cd394bd7644ba72b4b15de5aff06ec6d975415b23c667812",
+        "46cc7d11d10b0eea70c8dd8adbb7882e6210cd4238b199ff4f600c3e37649e67"
+    ],
+    "bitrix": {
+        "category_id": 42,
+        "stage_id": "C42:UC_M3Y7VP",
+        "source_id": "WEBFORM",
+        "title_prefix": "CRM - Allp Fit - Ane",
+        "responsible_id": 412,
+        "notify_user_ids": [
+            352
+        ]
+    },
+    "grafo": {
+        "nodes": [
+            {
+                "id": "gatilho",
+                "type": "gatilho",
+                "position": {
+                    "x": 0,
+                    "y": 160
+                },
+                "data": {
+                    "retomar_responsavel": false
+                }
+            },
+            {
+                "id": "tem_arquivo",
+                "type": "condicao",
+                "position": {
+                    "x": 150,
+                    "y": 160
+                },
+                "data": {
+                    "regras": [
+                        {
+                            "id": "com_arquivo",
+                            "campo": "tem_midia",
+                            "operador": "existe"
+                        }
+                    ]
+                }
+            },
+            {
+                "id": "midia",
+                "type": "midia",
+                "position": {
+                    "x": 300,
+                    "y": 160
+                },
+                "data": {
+                    "mapa": {
+                        "lado": "documento_lado",
+                        "nome": "documento_nome",
+                        "tipo": "documento_tipo"
+                    },
+                    "documentos": {
+                        "identidade": [],
+                        "fatura_energia": {
+                            "campos_obrigatorios": [
+                                "titular_nome",
+                                "unidade_consumidora",
+                                "endereco",
+                                "valor_total",
+                                "mes_referencia"
+                            ]
+                        }
+                    }
+                }
+            },
+            {
+                "id": "eduardo",
+                "type": "agente",
+                "position": {
+                    "x": 620,
+                    "y": 160
+                },
+                "data": {
+                    "agente": "eduardo_atendente_pleno"
+                }
+            },
+            {
+                "id": "grupo_a",
+                "type": "condicao",
+                "position": {
+                    "x": 460,
+                    "y": 160
+                },
+                "data": {
+                    "regras": [
+                        {
+                            "id": "ga_as",
+                            "campo": "dados.grupo_subgrupo",
+                            "valor": "as",
+                            "operador": "igual"
+                        },
+                        {
+                            "id": "ga_0",
+                            "campo": "dados.grupo_subgrupo",
+                            "valor": "grupo a",
+                            "operador": "contem"
+                        },
+                        {
+                            "id": "ga_1",
+                            "campo": "dados.grupo_subgrupo",
+                            "valor": "alta tens",
+                            "operador": "contem"
+                        },
+                        {
+                            "id": "ga_2",
+                            "campo": "dados.grupo_subgrupo",
+                            "valor": "a1",
+                            "operador": "contem"
+                        },
+                        {
+                            "id": "ga_3",
+                            "campo": "dados.grupo_subgrupo",
+                            "valor": "a2",
+                            "operador": "contem"
+                        },
+                        {
+                            "id": "ga_4",
+                            "campo": "dados.grupo_subgrupo",
+                            "valor": "a3",
+                            "operador": "contem"
+                        },
+                        {
+                            "id": "ga_5",
+                            "campo": "dados.grupo_subgrupo",
+                            "valor": "a4",
+                            "operador": "contem"
+                        }
+                    ]
+                }
+            },
+            {
+                "id": "marca_grupo_a",
+                "type": "transformar",
+                "position": {
+                    "x": 620,
+                    "y": 360
+                },
+                "data": {
+                    "atribuicoes": [
+                        {
+                            "campo": "etapa",
+                            "valor": "grupo_a"
+                        },
+                        {
+                            "campo": "nota",
+                            "valor": "Fatura de Grupo A ({{dados.grupo_subgrupo}}): atendimento pausado, sem resposta ao cliente."
+                        }
+                    ]
+                }
+            },
+            {
+                "id": "pede_fatura",
+                "type": "condicao",
+                "position": {
+                    "x": 780,
+                    "y": 20
+                },
+                "data": {
+                    "regras": [
+                        {
+                            "id": "ja_enviado",
+                            "campo": "dados.exemplo_fatura",
+                            "operador": "existe"
+                        },
+                        {
+                            "id": "outra_etapa",
+                            "campo": "etapa",
+                            "valor": "fatura",
+                            "operador": "diferente"
+                        },
+                        {
+                            "id": "ja_tem_fatura",
+                            "campo": "dados.valor_total",
+                            "operador": "existe"
+                        }
+                    ]
+                }
+            },
+            {
+                "id": "exemplo_fatura",
+                "type": "transformar",
+                "position": {
+                    "x": 940,
+                    "y": -100
+                },
+                "data": {
+                    "atribuicoes": [
+                        {
+                            "campo": "imagem",
+                            "valor": "9b2488d3bcce4777c52fb1eb.png"
+                        },
+                        {
+                            "campo": "mensagem",
+                            "valor": "⬆️ Enviei uma imagem de exemplo mostrando como tirar a foto da fatura, caso precise. Mas o ideal é me enviar o *PDF digital da fatura*, pois facilita a análise e garante que todas as informações estejam legíveis! 📄\n\n*Como baixar:* acesse o site ou aplicativo da sua distribuidora, faça login com o CPF ou CNPJ do titular, procure por *\"Faturas\" ou \"2ª Via da Conta\"*, selecione a fatura desejada e escolha *\"Baixar PDF\" ou \"Compartilhar\"*.\n\nDepois, envie o arquivo PDF original por aqui. *Importante: o PDF precisa estar sem senha ou bloqueio de acesso*, para que eu consiga abrir e analisar corretamente.\n\nSe tiver dificuldade para encontrar essa opção, pode me chamar que te ajudo! 😊💚"
+                        },
+                        {
+                            "campo": "dados.exemplo_fatura",
+                            "valor": "sim"
+                        },
+                        {
+                            "campo": "nota",
+                            "valor": "Imagem de exemplo e instruções do PDF da fatura enviadas pelo fluxo; não repita."
+                        }
+                    ]
+                }
+            },
+            {
+                "id": "coleta_completa",
+                "type": "condicao",
+                "position": {
+                    "x": 780,
+                    "y": 160
+                },
+                "data": {
+                    "regras": [
+                        {
+                            "id": "ja_concluida",
+                            "campo": "dados.adesao_concluida",
+                            "operador": "existe"
+                        },
+                        {
+                            "id": "sem_email",
+                            "campo": "dados.email",
+                            "operador": "nao_existe"
+                        },
+                        {
+                            "id": "sem_nome",
+                            "campo": "dados.nome_cliente",
+                            "operador": "nao_existe"
+                        },
+                        {
+                            "id": "sem_unidade",
+                            "campo": "dados.unidade_academia",
+                            "operador": "nao_existe"
+                        },
+                        {
+                            "id": "doc_incompleto",
+                            "campo": "dados.documento_lado",
+                            "valor": "ambos",
+                            "operador": "diferente"
+                        },
+                        {
+                            "id": "sem_fatura",
+                            "campo": "dados.valor_total",
+                            "operador": "nao_existe"
+                        },
+                        {
+                            "id": "valor_baixo",
+                            "campo": "dados.valor_total",
+                            "valor": "200",
+                            "operador": "menor"
+                        },
+                        {
+                            "id": "injetada",
+                            "campo": "dados.energia_injetada_kwh",
+                            "valor": "0",
+                            "operador": "maior"
+                        },
+                        {
+                            "id": "encerrado",
+                            "campo": "etapa",
+                            "valor": "encerrado",
+                            "operador": "igual"
+                        },
+                        {
+                            "id": "pausado",
+                            "campo": "etapa",
+                            "valor": "grupo_a",
+                            "operador": "igual"
+                        }
+                    ]
+                }
+            },
+            {
+                "id": "confere_titular",
+                "type": "condicao",
+                "position": {
+                    "x": 780,
+                    "y": 300
+                },
+                "data": {
+                    "regras": [
+                        {
+                            "id": "confere",
+                            "campo": "dados.documento_nome",
+                            "valor": "{{dados.titular_nome}}",
+                            "operador": "parecido"
+                        }
+                    ]
+                }
+            },
+            {
+                "id": "ultimo_item",
+                "type": "condicao",
+                "position": {
+                    "x": 780,
+                    "y": 440
+                },
+                "data": {
+                    "regras": [
+                        {
+                            "id": "documento",
+                            "campo": "tem_midia",
+                            "operador": "existe"
+                        }
+                    ]
+                }
+            },
+            {
+                "id": "fecha_documento",
+                "type": "transformar",
+                "position": {
+                    "x": 940,
+                    "y": 440
+                },
+                "data": {
+                    "atribuicoes": [
+                        {
+                            "campo": "mensagem",
+                            "valor": "{{dados.nome_cliente}}, recebi seu documento! ✅"
+                        },
+                        {
+                            "campo": "mensagem",
+                            "valor": "Perfeito, {{dados.nome_cliente}}! Que alegria ter você conosco no movimento de Energia Digital! Você acaba de aderir ao nosso programa de economia de energia! Agora seu cadastro passa por nossa análise interna para garantir que tudo está correto. Se tudo for aprovado, você começará a economizar na sua conta em até 90 dias. Fique tranquilo: você será informado de cada etapa e qualquer dúvida que surgir, é só me chamar! Muito obrigado por confiar na gente! Um abraço cheio de energia boa, Eduardo 💚"
+                        },
+                        {
+                            "campo": "etapa",
+                            "valor": "concluido"
+                        },
+                        {
+                            "campo": "dados.adesao_concluida",
+                            "valor": "sim"
+                        },
+                        {
+                            "campo": "nota",
+                            "valor": "Coleta concluída (documento por último): fatura, titular, e-mail e documento completos. Mensagem final do roteiro enviada pelo fluxo; não repita."
+                        }
+                    ],
+                    "substituir_mensagens": true
+                }
+            },
+            {
+                "id": "fecha_email",
+                "type": "transformar",
+                "position": {
+                    "x": 940,
+                    "y": 560
+                },
+                "data": {
+                    "atribuicoes": [
+                        {
+                            "campo": "mensagem",
+                            "valor": "{{dados.nome_cliente}}, recebi seu email: {{dados.email}} ✅"
+                        },
+                        {
+                            "campo": "mensagem",
+                            "valor": "Perfeito, {{dados.nome_cliente}}! Que alegria ter você conosco no movimento de Energia Digital! Você acaba de aderir ao nosso programa de economia de energia! Agora seu cadastro passa por nossa análise interna para garantir que tudo está correto. Se tudo for aprovado, você começará a economizar na sua conta em até 90 dias. Fique tranquilo: você será informado de cada etapa e qualquer dúvida que surgir, é só me chamar! Muito obrigado por confiar na gente! Um abraço cheio de energia boa, Eduardo 💚"
+                        },
+                        {
+                            "campo": "etapa",
+                            "valor": "concluido"
+                        },
+                        {
+                            "campo": "dados.adesao_concluida",
+                            "valor": "sim"
+                        },
+                        {
+                            "campo": "nota",
+                            "valor": "Coleta concluída (e-mail por último): fatura, titular, e-mail e documento completos. Mensagem final do roteiro enviada pelo fluxo; não repita."
+                        }
+                    ],
+                    "substituir_mensagens": true
+                }
+            },
+            {
+                "id": "silencio",
+                "type": "resposta",
+                "position": {
+                    "x": 940,
+                    "y": 360
+                },
+                "data": []
+            },
+            {
+                "id": "resposta",
+                "type": "resposta",
+                "position": {
+                    "x": 1580,
+                    "y": 160
+                },
+                "data": []
+            },
+            {
+                "id": "resposta_erro",
+                "type": "resposta",
+                "position": {
+                    "x": 940,
+                    "y": 0
+                },
+                "data": {
+                    "texto_padrao": "Desculpa, tive um probleminha aqui pra te responder agora. Pode me mandar sua última mensagem de novo? 🙏"
+                }
+            },
+            {
+                "id": "bitrix",
+                "type": "bitrix",
+                "position": {
+                    "x": 1260,
+                    "y": 500
+                },
+                "data": []
+            }
+        ],
+        "edges": [
+            {
+                "id": "e1",
+                "source": "gatilho",
+                "target": "tem_arquivo",
+                "sourceHandle": "saida",
+                "type": "fluxo"
+            },
+            {
+                "id": "e1a",
+                "source": "tem_arquivo",
+                "target": "midia",
+                "sourceHandle": "com_arquivo",
+                "type": "fluxo"
+            },
+            {
+                "id": "e1b",
+                "source": "tem_arquivo",
+                "target": "eduardo",
+                "sourceHandle": "senao",
+                "type": "fluxo"
+            },
+            {
+                "id": "e2",
+                "source": "midia",
+                "target": "grupo_a",
+                "sourceHandle": "saida",
+                "type": "fluxo"
+            },
+            {
+                "id": "ga_ga_as",
+                "source": "grupo_a",
+                "target": "marca_grupo_a",
+                "sourceHandle": "ga_as",
+                "type": "fluxo"
+            },
+            {
+                "id": "ga_ga_0",
+                "source": "grupo_a",
+                "target": "marca_grupo_a",
+                "sourceHandle": "ga_0",
+                "type": "fluxo"
+            },
+            {
+                "id": "ga_ga_1",
+                "source": "grupo_a",
+                "target": "marca_grupo_a",
+                "sourceHandle": "ga_1",
+                "type": "fluxo"
+            },
+            {
+                "id": "ga_ga_2",
+                "source": "grupo_a",
+                "target": "marca_grupo_a",
+                "sourceHandle": "ga_2",
+                "type": "fluxo"
+            },
+            {
+                "id": "ga_ga_3",
+                "source": "grupo_a",
+                "target": "marca_grupo_a",
+                "sourceHandle": "ga_3",
+                "type": "fluxo"
+            },
+            {
+                "id": "ga_ga_4",
+                "source": "grupo_a",
+                "target": "marca_grupo_a",
+                "sourceHandle": "ga_4",
+                "type": "fluxo"
+            },
+            {
+                "id": "ga_ga_5",
+                "source": "grupo_a",
+                "target": "marca_grupo_a",
+                "sourceHandle": "ga_5",
+                "type": "fluxo"
+            },
+            {
+                "id": "e6",
+                "source": "grupo_a",
+                "target": "eduardo",
+                "sourceHandle": "senao",
+                "type": "fluxo"
+            },
+            {
+                "id": "e7",
+                "source": "marca_grupo_a",
+                "target": "silencio",
+                "sourceHandle": "saida",
+                "type": "fluxo"
+            },
+            {
+                "id": "e3",
+                "source": "eduardo",
+                "target": "pede_fatura",
+                "sourceHandle": "saida",
+                "type": "fluxo"
+            },
+            {
+                "id": "pf_ja_enviado",
+                "source": "pede_fatura",
+                "target": "coleta_completa",
+                "sourceHandle": "ja_enviado",
+                "type": "fluxo"
+            },
+            {
+                "id": "pf_outra_etapa",
+                "source": "pede_fatura",
+                "target": "coleta_completa",
+                "sourceHandle": "outra_etapa",
+                "type": "fluxo"
+            },
+            {
+                "id": "pf_ja_tem_fatura",
+                "source": "pede_fatura",
+                "target": "coleta_completa",
+                "sourceHandle": "ja_tem_fatura",
+                "type": "fluxo"
+            },
+            {
+                "id": "pf_pede",
+                "source": "pede_fatura",
+                "target": "exemplo_fatura",
+                "sourceHandle": "senao",
+                "type": "fluxo"
+            },
+            {
+                "id": "ef",
+                "source": "exemplo_fatura",
+                "target": "resposta",
+                "sourceHandle": "saida",
+                "type": "fluxo"
+            },
+            {
+                "id": "cc_ja_concluida",
+                "source": "coleta_completa",
+                "target": "resposta",
+                "sourceHandle": "ja_concluida",
+                "type": "fluxo"
+            },
+            {
+                "id": "cc_sem_email",
+                "source": "coleta_completa",
+                "target": "resposta",
+                "sourceHandle": "sem_email",
+                "type": "fluxo"
+            },
+            {
+                "id": "cc_sem_nome",
+                "source": "coleta_completa",
+                "target": "resposta",
+                "sourceHandle": "sem_nome",
+                "type": "fluxo"
+            },
+            {
+                "id": "cc_sem_unidade",
+                "source": "coleta_completa",
+                "target": "resposta",
+                "sourceHandle": "sem_unidade",
+                "type": "fluxo"
+            },
+            {
+                "id": "cc_doc_incompleto",
+                "source": "coleta_completa",
+                "target": "resposta",
+                "sourceHandle": "doc_incompleto",
+                "type": "fluxo"
+            },
+            {
+                "id": "cc_sem_fatura",
+                "source": "coleta_completa",
+                "target": "resposta",
+                "sourceHandle": "sem_fatura",
+                "type": "fluxo"
+            },
+            {
+                "id": "cc_valor_baixo",
+                "source": "coleta_completa",
+                "target": "resposta",
+                "sourceHandle": "valor_baixo",
+                "type": "fluxo"
+            },
+            {
+                "id": "cc_injetada",
+                "source": "coleta_completa",
+                "target": "resposta",
+                "sourceHandle": "injetada",
+                "type": "fluxo"
+            },
+            {
+                "id": "cc_encerrado",
+                "source": "coleta_completa",
+                "target": "resposta",
+                "sourceHandle": "encerrado",
+                "type": "fluxo"
+            },
+            {
+                "id": "cc_pausado",
+                "source": "coleta_completa",
+                "target": "resposta",
+                "sourceHandle": "pausado",
+                "type": "fluxo"
+            },
+            {
+                "id": "cc_ok",
+                "source": "coleta_completa",
+                "target": "confere_titular",
+                "sourceHandle": "senao",
+                "type": "fluxo"
+            },
+            {
+                "id": "ct_ok",
+                "source": "confere_titular",
+                "target": "ultimo_item",
+                "sourceHandle": "confere",
+                "type": "fluxo"
+            },
+            {
+                "id": "ct_nao",
+                "source": "confere_titular",
+                "target": "resposta",
+                "sourceHandle": "senao",
+                "type": "fluxo"
+            },
+            {
+                "id": "ui_doc",
+                "source": "ultimo_item",
+                "target": "fecha_documento",
+                "sourceHandle": "documento",
+                "type": "fluxo"
+            },
+            {
+                "id": "ui_email",
+                "source": "ultimo_item",
+                "target": "fecha_email",
+                "sourceHandle": "senao",
+                "type": "fluxo"
+            },
+            {
+                "id": "fd",
+                "source": "fecha_documento",
+                "target": "bitrix",
+                "sourceHandle": "saida",
+                "type": "fluxo"
+            },
+            {
+                "id": "fe",
+                "source": "fecha_email",
+                "target": "bitrix",
+                "sourceHandle": "saida",
+                "type": "fluxo"
+            },
+            {
+                "id": "e4",
+                "source": "eduardo",
+                "target": "resposta_erro",
+                "sourceHandle": "erro",
+                "type": "fluxo"
+            },
+            {
+                "id": "e5",
+                "source": "midia",
+                "target": "resposta_erro",
+                "sourceHandle": "erro",
+                "type": "fluxo"
+            },
+            {
+                "id": "bitrix-resposta",
+                "source": "bitrix",
+                "target": "resposta",
+                "sourceHandle": "saida",
+                "type": "fluxo"
+            }
+        ],
+        "stages": [
+            {
+                "key": "recepcao",
+                "label": "Recepção",
+                "description": "Primeiro contato até o cliente dizer o nome e a unidade da Allp Fit.",
+                "color": "#4fbfa8"
+            },
+            {
+                "key": "valor_conta",
+                "label": "Valor da conta",
+                "description": "Pedimos ou recebemos o valor aproximado da conta; inclui a estimativa de economia e a pergunta \"quer receber seu benefício?\".",
+                "color": "#5b8def"
+            },
+            {
+                "key": "fatura",
+                "label": "Fatura",
+                "description": "O cliente aceitou e pedimos a fatura; ou ela chegou ilegível, antiga ou cortada e pedimos outra. Fica aqui até haver uma fatura válida analisada.",
+                "color": "#f2a93b"
+            },
+            {
+                "key": "titularidade",
+                "label": "Titularidade",
+                "description": "Fatura válida em nome de outra pessoa: esclarecendo quem é o titular.",
+                "color": "#e8743b"
+            },
+            {
+                "key": "explicacao",
+                "label": "Explicação",
+                "description": "Fatura analisada e titular esclarecido: explicando o termo de adesão, os dois boletos e o prazo (blocos 1 e 2), até o cliente aceitar seguir.",
+                "color": "#9b6bdf"
+            },
+            {
+                "key": "email",
+                "label": "E-mail",
+                "description": "Pedimos o e-mail ou estamos confirmando um e-mail com erro.",
+                "color": "#3bb3e8"
+            },
+            {
+                "key": "documento",
+                "label": "Documento",
+                "description": "Pedimos o documento com foto do titular, ou falta frente, verso ou um documento legível.",
+                "color": "#2f8fd6"
+            },
+            {
+                "key": "concluido",
+                "label": "Adesão concluída",
+                "description": "Mensagem final enviada: cadastro em análise interna. Dúvidas depois disso continuam nesta etapa.",
+                "color": "#2fa36b"
+            },
+            {
+                "key": "grupo_a",
+                "label": "Grupo A (pausado)",
+                "description": "Fatura de Grupo A (alta tensão): o agente não responde ao cliente por enquanto.",
+                "color": "#d64545"
+            },
+            {
+                "key": "encerrado",
+                "label": "Encerrado",
+                "description": "Não elegível (baixa renda, energia injetada, abaixo do mínimo) sem outra conta da família, ou o cliente recusou.",
+                "color": "#9aa5b1"
+            }
+        ],
+        "fields": [
+            {
+                "key": "nome_cliente",
+                "label": "Nome do cliente",
+                "type": "texto",
+                "description": "Nome que o cliente informou na conversa.",
+                "options": [],
+                "pii": true
+            },
+            {
+                "key": "unidade_academia",
+                "label": "Unidade da Allp Fit",
+                "type": "texto",
+                "description": "Unidade da academia do cliente (ex.: Americana - SP), dita na mensagem inicial ou perguntada depois do nome.",
+                "options": [],
+                "pii": false
+            },
+            {
+                "key": "valor_informado",
+                "label": "Valor informado da conta (R$)",
+                "type": "numero",
+                "description": "Valor aproximado da conta que o cliente informou.",
+                "options": [],
+                "pii": false
+            },
+            {
+                "key": "email",
+                "label": "E-mail",
+                "type": "email",
+                "description": "E-mail do cliente para o termo de adesão.",
+                "options": [],
+                "pii": true
+            },
+            {
+                "key": "titular_nome",
+                "label": "Titular da fatura",
+                "type": "texto",
+                "description": "Nome do titular lido na fatura.",
+                "options": [],
+                "pii": true
+            },
+            {
+                "key": "titular_documento",
+                "label": "CPF/CNPJ do titular",
+                "type": "texto",
+                "description": "CPF ou CNPJ do titular lido na fatura.",
+                "options": [],
+                "pii": true
+            },
+            {
+                "key": "distribuidora",
+                "label": "Distribuidora",
+                "type": "texto",
+                "description": "Distribuidora lida na fatura.",
+                "options": [],
+                "pii": false
+            },
+            {
+                "key": "unidade_consumidora",
+                "label": "Código do cliente / UC",
+                "type": "texto",
+                "description": "Unidade consumidora, instalação ou código do cliente.",
+                "options": [],
+                "pii": false
+            },
+            {
+                "key": "endereco",
+                "label": "Endereço",
+                "type": "texto",
+                "description": "Endereço da unidade consumidora.",
+                "options": [],
+                "pii": true
+            },
+            {
+                "key": "cep",
+                "label": "CEP",
+                "type": "texto",
+                "description": "CEP da unidade consumidora.",
+                "options": [],
+                "pii": true
+            },
+            {
+                "key": "uf",
+                "label": "UF",
+                "type": "texto",
+                "description": "Sigla do estado da unidade consumidora.",
+                "options": [],
+                "pii": false
+            },
+            {
+                "key": "classe",
+                "label": "Classe",
+                "type": "texto",
+                "description": "Classe/subclasse de consumo.",
+                "options": [],
+                "pii": false
+            },
+            {
+                "key": "grupo_subgrupo",
+                "label": "Grupo tarifário",
+                "type": "texto",
+                "description": "Grupo e subgrupo tarifário (B1, B2, B3, A4...).",
+                "options": [],
+                "pii": false
+            },
+            {
+                "key": "mes_referencia",
+                "label": "Mês de referência",
+                "type": "texto",
+                "description": "Mês de referência da fatura (MM/AAAA).",
+                "options": [],
+                "pii": false
+            },
+            {
+                "key": "vencimento",
+                "label": "Vencimento",
+                "type": "texto",
+                "description": "Data de vencimento da fatura.",
+                "options": [],
+                "pii": false
+            },
+            {
+                "key": "valor_total",
+                "label": "Valor da fatura (R$)",
+                "type": "numero",
+                "description": "Valor total a pagar lido na fatura.",
+                "options": [],
+                "pii": false
+            },
+            {
+                "key": "consumo_kwh",
+                "label": "Consumo do mês (kWh)",
+                "type": "numero",
+                "description": "Consumo do mês em kWh.",
+                "options": [],
+                "pii": false
+            },
+            {
+                "key": "historico_consumo",
+                "label": "Histórico de consumo",
+                "type": "texto",
+                "description": "Últimos meses de consumo (MESAA: kWh (dias)).",
+                "options": [],
+                "pii": false
+            },
+            {
+                "key": "itens_fatura",
+                "label": "Itens da fatura",
+                "type": "texto",
+                "description": "Itens discriminados na fatura.",
+                "options": [],
+                "pii": false
+            },
+            {
+                "key": "energia_injetada_kwh",
+                "label": "Energia injetada (kWh)",
+                "type": "numero",
+                "description": "Energia injetada no mês, se houver.",
+                "options": [],
+                "pii": false
+            },
+            {
+                "key": "creditos",
+                "label": "Créditos de energia",
+                "type": "texto",
+                "description": "Saldo de créditos de energia gerada, se houver.",
+                "options": [],
+                "pii": false
+            },
+            {
+                "key": "indicacao_debito",
+                "label": "Débitos anteriores",
+                "type": "texto",
+                "description": "Trecho da fatura sobre débitos anteriores ou quitação.",
+                "options": [],
+                "pii": false
+            },
+            {
+                "key": "baixa_renda",
+                "label": "Baixa renda / tarifa social",
+                "type": "texto",
+                "description": "Trecho da fatura sobre baixa renda ou tarifa social.",
+                "options": [],
+                "pii": false
+            },
+            {
+                "key": "financiamento_parcela",
+                "label": "Parcelamento na fatura",
+                "type": "texto",
+                "description": "Parcelamento ou financiamento cobrado na fatura.",
+                "options": [],
+                "pii": false
+            },
+            {
+                "key": "documento_nome",
+                "label": "Nome no documento",
+                "type": "texto",
+                "description": "Nome do titular lido no documento de identidade.",
+                "options": [],
+                "pii": true
+            },
+            {
+                "key": "documento_tipo",
+                "label": "Tipo de documento",
+                "type": "texto",
+                "description": "CNH, RG, CIN ou outro.",
+                "options": [],
+                "pii": false
+            },
+            {
+                "key": "documento_lado",
+                "label": "Lado do documento",
+                "type": "texto",
+                "description": "Último lado recebido: frente, verso ou ambos.",
+                "options": [],
+                "pii": false
+            },
+            {
+                "key": "cpf",
+                "label": "CPF",
+                "type": "cpf",
+                "description": "CPF lido no documento de identidade.",
+                "options": [],
+                "pii": true
+            },
+            {
+                "key": "numero_documento",
+                "label": "Número do documento",
+                "type": "texto",
+                "description": "Número do RG, registro da CNH ou CIN.",
+                "options": [],
+                "pii": true
+            },
+            {
+                "key": "validade",
+                "label": "Validade do documento",
+                "type": "texto",
+                "description": "Data de validade do documento, se houver.",
+                "options": [],
+                "pii": false
+            },
+            {
+                "key": "exemplo_fatura",
+                "label": "Exemplo da fatura enviado",
+                "type": "texto",
+                "description": "Marcado pelo fluxo quando a imagem de exemplo e as instruções do PDF são enviadas.",
+                "options": [],
+                "pii": false
+            },
+            {
+                "key": "adesao_concluida",
+                "label": "Adesão concluída",
+                "type": "texto",
+                "description": "Marcado pelo fluxo quando a mensagem final (etapa 10) é enviada.",
+                "options": [],
+                "pii": false
+            }
+        ],
+        "params": {
+            "fatura.idade_max_meses": 3
+        }
+    }
+}

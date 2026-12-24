@@ -173,6 +173,11 @@ return [
     'local_mode' => env('APP_ENV') === 'local',
 
     // Follow-up de leads: fuso do horário comercial e quantos contatos saem por equipe a cada ciclo de 10 min.
+    // Bitrix24 (D-170). O webhook é um segredo: só no .env, nunca no código, no banco ou na tela.
+    'bitrix' => [
+        'webhook_url' => env('ANE_BITRIX_WEBHOOK_URL'),
+    ],
+
     'follow_up' => [
         'timezone' => env('ANE_FOLLOW_UP_TIMEZONE', 'America/Sao_Paulo'),
         'per_run' => (int) env('ANE_FOLLOW_UP_PER_RUN', 10),

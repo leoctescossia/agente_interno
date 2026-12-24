@@ -7,6 +7,7 @@ use App\Domain\Ai\Agents\Models\Agent;
 use App\Domain\Ai\Providers\Models\ProviderConnection;
 use App\Domain\Ai\Providers\ProviderType;
 use App\Domain\Ai\Workflows\Models\Workflow;
+use App\Domain\Bitrix\Models\BitrixSettings;
 use App\Domain\Llm\Models\ModelPrice;
 use App\Domain\Tenancy\Models\Tenant;
 use App\Domain\Tenancy\TenantContext;
@@ -179,6 +180,15 @@ final class CheckProduction extends Command
                 'fluxo ativo' => ! Workflow::query()->where('active', true)->whereNotNull('published_version_id')->exists(),
             ])));
             $this->check($missing === [], "tenant {$tenant->slug} pronto para responder", 'falta: '.implode(', ', $missing), warnOnly: true);
+            [$sends, $ready] = $context->runAs($tenant, fn () => [
+                (Workflow::query()->where('active', true)->first()?->publishedVersion?->toGraph()->nodesOfType('bitrix') ?? []) !== [],
+                BitrixSettings::query()->first()?->ready() === true,
+            ]);
+            if ($sends || $ready) {
+                $this->check($sends && $ready, "tenant {$tenant->slug}: envio ao Bitrix24", $sends
+                    ? 'o fluxo tem o nó, mas falta ligar em Configurações ou o ANE_BITRIX_WEBHOOK_URL: nada será enviado'
+                    : 'ligado, mas o fluxo ativo não tem o nó: rode ane:workflow:import', warnOnly: true);
+            }
         }
     }
 

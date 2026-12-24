@@ -26,6 +26,7 @@ use App\Domain\Media\MediaProblem;
 use App\Domain\Media\Models\MediaAnalysis;
 use App\Domain\Media\Pdf\PasswordedFiles;
 use App\Domain\Memory\HistoryLoader;
+use App\Domain\Memory\MemoryWindow;
 use App\Domain\Memory\StateChange;
 use App\Domain\Memory\StateRepository;
 use App\Domain\Memory\StateWorkspace;
@@ -81,6 +82,8 @@ final class AgentTurnHandler implements TurnHandler
             ->get();
         $details = array_values($analyses->map(fn (MediaAnalysis $a) => self::mediaEvent($a))->all());
 
+        $memorySince = MemoryWindow::since($context->tenant, $context->turn->dry_run ? $context->turn->first_message_at : null);
+
         $recorder = new ExecutionRecorder;
         $execution = $recorder->start([
             'workflow_version_id' => $version->id,
@@ -99,10 +102,12 @@ final class AgentTurnHandler implements TurnHandler
             agents: $this->loadAgents($graph, self::draftAgentId($context)),
             media: self::mediaSummary($details),
             mediaDetails: $details,
-            history: $this->history->forTurn($context->turn, (int) $params->get('historico.interacoes')),
+            history: $this->history->forTurn($context->turn, (int) $params->get('historico.interacoes'), $memorySince),
             clientText: trim($context->messages->map(fn (Message $m) => (string) $m->content)->implode("\n")),
         );
 
+        $run->memorySince = $memorySince;
+        $run->forgotMessages = $memorySince !== null && $this->history->hasOlder($context->turn, $memorySince);
         $run->fileNotes = PasswordedFiles::notes($context->turn);
         $run->followUp = $this->followUpAgent($context->conversation->id);
 
@@ -148,6 +153,7 @@ final class AgentTurnHandler implements TurnHandler
             ],
             mediaAnalysisIds: array_values(array_map(fn (MediaAnalysis $a) => $a->id, $analyses->all())),
             workflowVersionId: $version->id,
+            exportToBitrix: $run->exportToBitrix,
         );
     }
 
