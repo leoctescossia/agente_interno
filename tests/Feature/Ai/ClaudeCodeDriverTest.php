@@ -192,3 +192,20 @@ it('manda as imagens em blocos (stream-json) e lê o resultado da última linha'
             && $content[2]['source'] === ['type' => 'base64', 'media_type' => 'image/jpeg', 'data' => 'AAAA'];
     });
 });
+
+it('parada pedida no painel encerra o processo do CLI no meio da chamada', function () {
+    $script = tempnam(sys_get_temp_dir(), 'cc-falso-');
+    file_put_contents($script, "#!/bin/sh\necho $$ > $script.pid\nexec sleep 30\n");
+    chmod($script, 0700);
+    config(['ane.claude_code.command' => $script]);
+    $request = ccRequest()->with(['shouldStop' => fn () => is_file("$script.pid") && trim((string) file_get_contents("$script.pid")) !== '']);
+    $started = microtime(true);
+    try {
+        expect(fn () => (new ClaudeCodeDriver)->chat(ccConnection(), 'sonnet', $request, new Capabilities))->toThrow(LlmException::class, 'Parada pedida no painel.');
+        expect(microtime(true) - $started)->toBeLessThan(8)
+            ->and(posix_kill((int) file_get_contents("$script.pid"), 0))->toBeFalse();
+    } finally {
+        @unlink($script);
+        @unlink("$script.pid");
+    }
+});

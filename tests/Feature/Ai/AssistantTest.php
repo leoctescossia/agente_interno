@@ -174,3 +174,60 @@ it('resultados e argumentos antigos de ferramentas vão encurtados; os recentes,
         ->and($out[10]->text)->toBe($big) // recente: inteiro
         ->and(count($out))->toBe(count($messages));
 });
+
+it('parar: encerra a execução, não roda a próxima ferramenta e deixa seguir a conversa', function () {
+    $this->actingAs($this->admin);
+    $thread = null;
+    $edit = fn (string $id, string $prompt) => new ToolCall($id, 'editar_agente', ['agente' => 'clara', 'prompt' => $prompt]);
+    $this->flow->driver
+        ->push(FakeChatDriver::text('', toolCalls: [$edit('c1', 'Primeira mudança.')]))
+        ->push(function () use (&$thread, $edit) {
+            // A pessoa para enquanto o modelo responde.
+            $this->postJson("{$this->base}/{$thread}/parar")->assertOk()->assertJsonPath('status', 'livre');
+
+            return FakeChatDriver::text('', toolCalls: [$edit('c2', 'Não pode ser salva.')]);
+        });
+    $thread = $this->postJson($this->base, ['text' => 'mude todos', 'model_id' => $this->flow->model->id])->json('id');
+    ($this->work)();
+
+    expect($this->flow->agents['clara']->fresh()->prompt)->toBe('Primeira mudança.');
+    $state = $this->getJson("{$this->base}/{$thread}/estado")->assertJsonPath('status', 'livre')->assertJsonPath('error', null)->json();
+    expect(array_column($state['messages'], 'role'))->toBe(['user', 'assistant', 'tool', 'assistant'])
+        ->and(end($state['messages'])['text'])->toContain('Parei aqui');
+    $this->postJson("{$this->base}/{$thread}/parar")->assertOk(); // de novo: não faz nada
+    expect(AssistantMessage::query()->count())->toBe(4);
+
+    $this->flow->driver->push(FakeChatDriver::text('Continuando.'));
+    $this->postJson($this->base, ['thread_id' => $thread, 'text' => 'continue'])->assertOk();
+    ($this->work)();
+    $this->getJson("{$this->base}/{$thread}/estado")->assertJsonPath('status', 'livre')->assertJsonCount(6, 'messages');
+
+    $this->actingAs(Panel::user(Role::Admin, [], $this->tenant))->postJson("{$this->base}/{$thread}/parar")->assertNotFound();
+});
+
+it('parar na fila: a execução antiga não roda, nem depois de um novo pedido', function () {
+    $this->actingAs($this->admin);
+    $thread = $this->postJson($this->base, ['text' => 'antigo', 'model_id' => $this->flow->model->id])->json('id');
+    $this->postJson("{$this->base}/{$thread}/parar")->assertOk();
+    $this->travel(1)->seconds();
+    $this->postJson($this->base, ['thread_id' => $thread, 'text' => 'novo'])->assertOk();
+    $this->flow->driver->push(FakeChatDriver::text('Resposta ao novo.'));
+    ($this->work)(); // roda os dois jobs
+
+    expect($this->flow->driver->requests)->toHaveCount(1)
+        ->and(AssistantMessage::query()->where('text', 'Resposta ao novo.')->count())->toBe(1);
+});
+
+it('chamada de ferramenta sem resultado (execução parada no meio) vai ao modelo com um resultado', function () {
+    $this->actingAs($this->admin);
+    $thread = AssistantThread::create(['user_id' => $this->admin->id, 'title' => 't', 'provider_model_id' => $this->flow->model->id]);
+    AssistantMessage::create(['thread_id' => $thread->id, 'role' => 'user', 'text' => 'oi']);
+    AssistantMessage::create(['thread_id' => $thread->id, 'role' => 'assistant', 'tool_calls' => [['id' => 'x1', 'name' => 'listar_agentes', 'arguments' => []]]]);
+    $this->travel(1)->seconds();
+    $this->flow->driver->push(FakeChatDriver::text('ok'));
+    $this->postJson($this->base, ['thread_id' => $thread->id, 'text' => 'continue'])->assertOk();
+    ($this->work)();
+
+    $sent = $this->flow->driver->requests[0]['request']->messages;
+    expect(array_map(fn ($m) => $m->role, $sent))->toBe(['user', 'assistant', 'tool', 'user'])->and($sent[2]->text)->toContain('não executada');
+});

@@ -20,6 +20,7 @@ use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Process\Exceptions\ProcessTimedOutException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Process;
+use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
 
 /**
@@ -75,7 +76,7 @@ final class ClaudeCodeDriver implements ChatDriver
         try {
             $timeout = $request->timeoutS ?? (int) config('ane.claude_code.timeout_s');
             $envelope = Cache::lock('ane:claude-code', $timeout + 30)
-                ->block((int) config('ane.claude_code.lock_wait_s'), fn () => $this->run($args, $this->input($request, $images, $caps), $timeout, $this->env($connection)));
+                ->block((int) config('ane.claude_code.lock_wait_s'), fn () => $this->run($args, $this->input($request, $images, $caps), $timeout, $this->env($connection), $request->shouldStop));
         } catch (LockTimeoutException) {
             throw new LlmException('Claude Code: outra chamada ainda está em andamento (uma por vez, para poupar o limite do plano).', retryable: true);
         } finally {
@@ -163,14 +164,23 @@ final class ClaudeCodeDriver implements ChatDriver
      * @param  array<string, string|false>  $env
      * @return array<string, mixed>
      */
-    private function run(array $args, string $input, int $timeout, array $env): array
+    private function run(array $args, string $input, int $timeout, array $env, ?Closure $shouldStop): array
     {
         try {
-            $process = Process::path($this->workDir())
+            $running = Process::path($this->workDir())
                 ->env($env)
                 ->timeout($timeout)
                 ->input($input)
-                ->run($args);
+                ->start($args);
+            while ($shouldStop !== null && $running->running()) {
+                if ($shouldStop()) {
+                    $running->stop(3);
+                    throw new LlmException('Parada pedida no painel.', retryable: false);
+                }
+                $running->ensureNotTimedOut();
+                Sleep::for(500)->milliseconds();
+            }
+            $process = $running->wait();
         } catch (ProcessTimedOutException) {
             throw new LlmException("O Claude Code passou de {$timeout} s nesta chamada (contexto ou resposta grandes demais). Tente de novo ou peça em partes menores.", retryable: false);
         }

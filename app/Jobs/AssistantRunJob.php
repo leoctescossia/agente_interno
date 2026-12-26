@@ -20,7 +20,7 @@ final class AssistantRunJob implements ShouldQueue
 
     public int $tries = 1;
 
-    public function __construct(public readonly string $tenantId, public readonly string $threadId, public readonly int $userId)
+    public function __construct(public readonly string $tenantId, public readonly string $threadId, public readonly int $userId, public readonly ?string $messageId = null)
     {
         $this->onConnection('redis-long')->onQueue('long');
     }
@@ -35,7 +35,7 @@ final class AssistantRunJob implements ShouldQueue
         $tenants->runAs($tenant, function () use ($assistant, $user): void {
             $thread = AssistantThread::query()->find($this->threadId);
             if ($thread !== null) {
-                $assistant->run($thread, $user);
+                $assistant->run($thread, $user, $this->messageId);
             }
         });
     }
@@ -44,7 +44,7 @@ final class AssistantRunJob implements ShouldQueue
     {
         $tenant = Tenant::query()->find($this->tenantId);
         if ($tenant !== null) {
-            app(TenantContext::class)->runAs($tenant, fn () => AssistantThread::query()->whereKey($this->threadId)
+            app(TenantContext::class)->runAs($tenant, fn () => PanelAssistant::isCurrent($this->threadId, $this->messageId) && AssistantThread::query()->whereKey($this->threadId)
                 ->update(['status' => AssistantThread::FAILED, 'error' => 'O assistente parou com um erro interno: '.mb_substr((string) $e?->getMessage(), 0, 500)]));
         }
     }

@@ -1,5 +1,5 @@
 import { router, usePage } from '@inertiajs/react';
-import { AlertTriangle, ArrowUp, Check, ChevronDown, Loader2, Plus, Sparkles, Trash2, Wrench, X } from 'lucide-react';
+import { AlertTriangle, ArrowUp, Check, ChevronDown, Loader2, Plus, Sparkles, Square, Trash2, Wrench, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Badge, Button, IconButton, Select } from '@/components/ui';
 import { AppLayout } from '@/layouts/AppLayout';
@@ -73,6 +73,7 @@ export default function AssistantIndex({ threads, selected, models, defaultModel
     const [draft, setDraft] = useState('');
     const [modelId, setModelId] = useState(selected?.modelId ?? defaultModelId ?? '');
     const [sending, setSending] = useState(false);
+    const [stopping, setStopping] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const endRef = useRef<HTMLDivElement>(null);
     const working = sending || state?.status === 'trabalhando';
@@ -113,6 +114,16 @@ export default function AssistantIndex({ threads, selected, models, defaultModel
         }
         setState(data);
         if (!state) window.history.replaceState({}, '', `${base}/${data.id}`);
+    };
+
+    const stop = async () => {
+        if (!state || stopping) return;
+        setStopping(true);
+        setError(null);
+        const { ok, data } = await postJson<ThreadState>(`${base}/${state.id}/parar`, {});
+        setStopping(false);
+        if (ok) setState(data);
+        else setError('Não foi possível parar. Tente de novo.');
     };
 
     const decide = async (message: Message, decision: 'confirmar' | 'descartar') => {
@@ -235,17 +246,32 @@ export default function AssistantIndex({ threads, selected, models, defaultModel
                                         void send();
                                     }
                                 }}
-                                placeholder={working ? 'Aguarde o assistente terminar…' : 'Peça uma mudança no sistema'}
+                                placeholder={working ? 'Trabalhando… clique em parar para interromper' : 'Peça uma mudança no sistema'}
                                 className="max-h-48 min-h-9 flex-1 resize-none bg-transparent py-2 text-sm outline-none placeholder:text-faint"
                             />
-                            <button
-                                type="submit"
-                                disabled={!draft.trim() || working || !modelId}
-                                aria-label="Enviar"
-                                className="flex size-9 items-center justify-center rounded-full bg-bubble-me text-bubble-me-fg transition disabled:opacity-30"
-                            >
-                                <ArrowUp className="size-4" />
-                            </button>
+                            {state?.status === 'trabalhando' ? (
+                                <button
+                                    key="parar"
+                                    type="button"
+                                    onClick={() => void stop()}
+                                    disabled={stopping}
+                                    aria-label="Parar execução"
+                                    title="Parar execução"
+                                    className="flex size-9 items-center justify-center rounded-full bg-bubble-me text-bubble-me-fg transition disabled:opacity-60"
+                                >
+                                    {stopping ? <Loader2 className="size-4 animate-spin" /> : <Square className="size-3.5 fill-current" />}
+                                </button>
+                            ) : (
+                                <button
+                                    key="enviar"
+                                    type="submit"
+                                    disabled={!draft.trim() || working || !modelId}
+                                    aria-label="Enviar"
+                                    className="flex size-9 items-center justify-center rounded-full bg-bubble-me text-bubble-me-fg transition disabled:opacity-30"
+                                >
+                                    <ArrowUp className="size-4" />
+                                </button>
+                            )}
                         </div>
                     </form>
                 </section>

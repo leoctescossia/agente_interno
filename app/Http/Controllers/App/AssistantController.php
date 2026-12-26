@@ -64,7 +64,7 @@ final class AssistantController
             'text' => ['required', 'string', 'max:20000'],
             'model_id' => ['nullable', 'string', Rule::exists('provider_models', 'id')->where('tenant_id', $this->tenants->id())->where('enabled', true)],
         ]);
-        $thread = DB::transaction(function () use ($data, $user): AssistantThread {
+        [$thread, $message] = DB::transaction(function () use ($data, $user): array {
             $thread = isset($data['thread_id'])
                 ? AssistantThread::query()->where('user_id', $user->id)->lockForUpdate()->findOrFail((string) $data['thread_id'])
                 : AssistantThread::create(['user_id' => $user->id, 'title' => mb_substr(trim((string) preg_replace('/\s+/', ' ', $data['text'])), 0, 80),
@@ -75,12 +75,12 @@ final class AssistantController
             if (isset($data['model_id'])) {
                 $thread->provider_model_id = $data['model_id'];
             }
-            AssistantMessage::create(['thread_id' => $thread->id, 'role' => 'user', 'text' => $data['text']]);
+            $message = AssistantMessage::create(['thread_id' => $thread->id, 'role' => 'user', 'text' => $data['text']]);
             $thread->forceFill(['status' => AssistantThread::WORKING, 'error' => null])->touch();
 
-            return $thread;
+            return [$thread, $message];
         });
-        AssistantRunJob::dispatch($thread->tenant_id, $thread->id, $user->id);
+        AssistantRunJob::dispatch($thread->tenant_id, $thread->id, $user->id, $message->id);
 
         return response()->json($this->state($thread->fresh() ?? $thread));
     }
@@ -91,6 +91,16 @@ final class AssistantController
         $user = $this->ensureAdminUser($request);
 
         return response()->json($this->state(AssistantThread::query()->where('user_id', $user->id)->findOrFail($thread)));
+    }
+
+    /** Botão Parar: interrompe o que o assistente está fazendo. */
+    public function stop(Request $request, string $thread): JsonResponse
+    {
+        $user = $this->ensureAdminUser($request);
+        $model = AssistantThread::query()->where('user_id', $user->id)->findOrFail($thread);
+        PanelAssistant::stop($model);
+
+        return response()->json($this->state($model->fresh() ?? $model));
     }
 
     public function destroy(Request $request, string $thread): JsonResponse

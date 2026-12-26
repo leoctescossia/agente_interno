@@ -2,6 +2,8 @@
 
 namespace App\Domain\Ai\Chat;
 
+use Closure;
+
 /**
  * Pedido a um modelo. Parâmetros que o modelo não suporta são removidos pelo gateway
  * (pelas capacidades cadastradas), nunca enviados às cegas.
@@ -28,13 +30,15 @@ final readonly class ChatRequest
         public ?string $cacheKey = null,
         /** Tempo máximo da chamada, quando o provedor o controla (Claude Code); null = padrão do provedor. */
         public ?int $timeoutS = null,
+        /** Diz se a pessoa pediu para parar: o Claude Code é encerrado no meio da chamada. */
+        public ?Closure $shouldStop = null,
     ) {}
 
     /** @param list<ChatMessage> $messages */
     public function withMessages(array $messages): self
     {
         return new self($this->system, $messages, $this->tools, $this->outputSchema, $this->schemaName,
-            $this->effort, $this->showReasoning, $this->maxOutputTokens, $this->cacheKey, $this->timeoutS);
+            $this->effort, $this->showReasoning, $this->maxOutputTokens, $this->cacheKey, $this->timeoutS, $this->shouldStop);
     }
 
     /** @param array<string, mixed> $changes */

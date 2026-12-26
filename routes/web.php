@@ -101,6 +101,7 @@ Route::middleware(HandleInertiaRequests::class)->group(function (): void {
             Route::get('/assistente/{thread?}', [AssistantController::class, 'index'])->name('panel.assistant');
             Route::post('/assistente', [AssistantController::class, 'send'])->middleware('throttle:30,1')->name('panel.assistant.send');
             Route::get('/assistente/{thread}/estado', [AssistantController::class, 'show'])->name('panel.assistant.state');
+            Route::post('/assistente/{thread}/parar', [AssistantController::class, 'stop'])->name('panel.assistant.stop');
             Route::delete('/assistente/{thread}', [AssistantController::class, 'destroy'])->name('panel.assistant.destroy');
             Route::post('/assistente/acoes/{message}/{decision}', [AssistantController::class, 'decide'])->name('panel.assistant.decide');
             Route::post('/gestao/propostas/{proposal}/aprovar', [ManagementController::class, 'approve'])->name('panel.management.approve');
